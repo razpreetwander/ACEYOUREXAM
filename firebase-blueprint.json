@@ -1,0 +1,203 @@
+{
+  "collections": {
+    "categories": {
+      "description": "Level 1: Main Categories (e.g. Government & Competitive Exams, Subject Wise Study, School Education, Skills, College Degrees).",
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "hindiTitle": "string",
+        "iconUrl": "string",
+        "sortOrder": "number",
+        "level": "number",
+        "description": "string",
+        "updatedAt": "timestamp"
+      },
+      "subcollections": {
+        "exams": {
+          "description": "Level 2: Exam Types / Target Boards (e.g. SSC, UPSC, Mathematics, Class 10, Python, B.Tech).",
+          "fields": {
+            "id": "string",
+            "name": "string",
+            "hindiTitle": "string",
+            "iconUrl": "string",
+            "sortOrder": "number",
+            "level": "number",
+            "categoryId": "string",
+            "description": "string",
+            "updatedAt": "timestamp"
+          },
+          "subcollections": {
+            "folderTypes": {
+              "description": "Level 3: Core Folder Types or Sub-Exams (e.g. SSC CGL, Full Length Mocks, PYQs, Chapter Quizzes, Notes).",
+              "fields": {
+                "id": "string",
+                "name": "string",
+                "hindiTitle": "string",
+                "iconUrl": "string",
+                "sortOrder": "number",
+                "level": "number",
+                "categoryId": "string",
+                "examId": "string",
+                "folderType": "string",
+                "description": "string",
+                "updatedAt": "timestamp"
+              },
+              "subcollections": {
+                "subSeries": {
+                  "description": "Level 4: Sub-Series / Batches / Years (e.g. Avtar Test Batch, 2024 PYQ, Topic Drills, Formula Sheets).",
+                  "fields": {
+                    "id": "string",
+                    "name": "string",
+                    "hindiTitle": "string",
+                    "iconUrl": "string",
+                    "sortOrder": "number",
+                    "level": "number",
+                    "categoryId": "string",
+                    "examId": "string",
+                    "folderTypeId": "string",
+                    "folderType": "string",
+                    "description": "string",
+                    "hasChildren": "boolean",
+                    "updatedAt": "timestamp"
+                  },
+                  "subcollections": {
+                    "tests": {
+                      "description": "Level 5: Mock Test Papers, Practice Sets and Question Files uploaded via Maker X.",
+                      "fields": {
+                        "id": "string",
+                        "title": "string",
+                        "duration": "string",
+                        "durationMinutes": "number",
+                        "questions": "number",
+                        "marksPerCorrect": "number",
+                        "negativeMarks": "number",
+                        "totalMarks": "number",
+                        "status": "string (APPROVED/DRAFT)",
+                        "questionsData": "string?",
+                        "updatedAt": "timestamp"
+                      },
+                      "rules": {
+                        "read": "true",
+                        "write": "true"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "rules": {
+        "read": "true",
+        "write": "true"
+      }
+    },
+    "folder_structure": {
+      "description": "Legacy & fast indexing flat representation for quick search and backward compatibility.",
+      "fields": {
+        "id": "string",
+        "title": "string",
+        "hindiTitle": "string",
+        "level": "number",
+        "folderPath": "string",
+        "folderType": "string",
+        "iconType": "string",
+        "parent_id": "string?"
+      },
+      "rules": {
+        "read": "true",
+        "write": "true"
+      }
+    },
+    "app_directory": {
+      "description": "Clean folder directory created by TestMakerX containing master_tree and individual folder documents.",
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "hindiTitle": "string",
+        "fullPath": "string",
+        "parentPath": "string",
+        "parentName": "string",
+        "sectionType": "string (GOVERNMENT_COMPETITIVE | SUBJECT_WISE)",
+        "sectionTitle": "string",
+        "rootCategory": "string",
+        "depth": "number",
+        "pathSegments": "array",
+        "hasChildren": "boolean",
+        "subfolderNames": "array"
+      },
+      "rules": {
+        "read": "true",
+        "write": "true"
+      }
+    },
+    "admin_submissions": {
+      "description": "Approved tests created in TestMakerX and associated with folders via folderPath.",
+      "fields": {
+        "title": "string",
+        "folderPath": "string",
+        "pathSegments": "array",
+        "examName": "string",
+        "subExam": "string",
+        "isApproved": "boolean",
+        "questions": "array"
+      },
+      "rules": {
+        "read": "true",
+        "write": "true"
+      }
+    },
+    "users": {
+      "description": "Profiles for students and admins.",
+      "fields": {
+        "uid": "string",
+        "name": "string",
+        "email": "string",
+        "handle": "string",
+        "passkey": "string",
+        "targetExam": "string",
+        "streak": "number",
+        "diamonds": "number",
+        "todayStudyMinutes": "number",
+        "isOnline": "boolean",
+        "lastActive": "timestamp",
+        "createdAt": "timestamp"
+      },
+      "rules": {
+        "read": "true",
+        "write": "true"
+      }
+    },
+    "usernames": {
+      "description": "Mapping from unique clean username to student uid.",
+      "fields": {
+        "uid": "string",
+        "handle": "string",
+        "updatedAt": "timestamp"
+      },
+      "rules": {
+        "read": "true",
+        "write": "true"
+      }
+    },
+    "home_banners": {
+      "description": "Top promotional and study banners on Home screen carousel with image URL and action link.",
+      "fields": {
+        "id": "string",
+        "imageUrl": "string",
+        "actionUrl": "string (web URL e.g. https://... or app route)",
+        "title": "string",
+        "subtitle": "string",
+        "badgeText": "string",
+        "sortOrder": "number",
+        "active": "boolean",
+        "createdAt": "timestamp"
+      },
+      "rules": {
+        "read": "true",
+        "write": "true"
+      }
+    }
+  }
+}

@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Main Categories and Exam Hierarchy (recursive wildcard to cover all nesting levels)
+    match /categories/{document=**} {
+      allow read, write: if true;
+    }
+
+    // Flat folder structure representation & file systems
+    match /folder_structure/{node} {
+      allow read, write: if true;
+    }
+
+    match /file_system/{docId} {
+      allow read, write: if true;
+    }
+
+    match /app_folders/{docId} {
+      allow read, write: if true;
+    }
+
+    // New clean folder collection from TestMakerX
+    match /app_directory/{docId} {
+      allow read, write: if true;
+    }
+
+    // Admin/Maker submissions for tests
+    match /admin_submissions/{testId} {
+      allow read, write: if true;
+    }
+
+    match /created_tests/{testId} {
+      allow read, write: if true;
+    }
+
+    match /tests/{testId} {
+      allow read, write: if true;
+    }
+
+    match /mock_tests/{testId} {
+      allow read, write: if true;
+    }
+
+    // Banners on home screen
+    match /home_banners/{bannerId} {
+      allow read, write: if true;
+    }
+
+    // User profiles & settings (realtime student data sync)
+    match /users/{userId} {
+      allow read, write: if true;
+
+      match /test_attempts/{attemptId} {
+        allow read, write: if true;
+      }
+    }
+
+    match /usernames/{username} {
+      allow read, write: if true;
+    }
+
+    // Friend requests and connections
+    match /friend_requests/{requestId} {
+      allow read, write: if true;
+    }
+
+    // Chat systems
+    match /community_chats/{messageId} {
+      allow read, write: if true;
+    }
+
+    match /direct_chats/{chatId} {
+      allow read, write: if true;
+      
+      match /messages/{messageId} {
+        allow read, write: if true;
+      }
+    }
+
+    // Audio and music
+    match /songs/{songId} {
+      allow read, write: if true;
+    }
+
+    match /focus_music/{musicId} {
+      allow read, write: if true;
+    }
+
+    // AdminX & MakerX Users & Access Control shared collections
+    match /user_access_control/{docId} {
+      allow read, write: if true;
+    }
+
+    match /banned_users/{docId} {
+      allow read, write: if true;
+    }
+
+    match /suspended_users/{docId} {
+      allow read, write: if true;
+    }
+
+    match /students/{userId} {
+      allow read, write: if true;
+    }
+
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

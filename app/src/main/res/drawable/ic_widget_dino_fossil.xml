@@ -1,0 +1,104 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="140dp"
+    android:height="100dp"
+    android:viewportWidth="140"
+    android:viewportHeight="100">
+
+    <!-- Desert Sand Dunes Background (Warm terracotta/brown dunes) -->
+    <path
+        android:fillColor="#B45309"
+        android:pathData="M0,62 Q40,48 80,64 T140,58 L140,100 L0,100 Z" />
+    <path
+        android:fillColor="#92400E"
+        android:pathData="M0,72 Q60,56 110,75 T140,70 L140,100 L0,100 Z" />
+    <path
+        android:fillColor="#78350F"
+        android:pathData="M0,82 Q50,72 140,84 L140,100 L0,100 Z" />
+
+    <!-- Skeleton Hand Reaching out of Sand (Right Side) -->
+    <!-- Arm Bone -->
+    <path
+        android:fillColor="#FDFBF7"
+        android:pathData="M116,84 C112,68 116,56 122,46 C126,50 124,66 126,82 Z" />
+    <path
+        android:fillColor="#E2DCD0"
+        android:pathData="M116,84 C114,76 116,66 120,54 C120,62 122,76 124,84 Z" />
+    <!-- Claw Fingers Reaching -->
+    <path
+        android:fillColor="#FDFBF7"
+        android:pathData="M112,48 C108,44 104,36 108,32 C112,32 116,40 118,46 Z" />
+    <path
+        android:fillColor="#FDFBF7"
+        android:pathData="M122,46 C122,38 120,28 126,26 C130,28 130,38 128,46 Z" />
+    <path
+        android:fillColor="#FDFBF7"
+        android:pathData="M128,48 C132,40 136,32 140,32 C142,36 138,44 134,50 Z" />
+
+    <!-- Little hand / wrist joint in front of jaw -->
+    <path
+        android:fillColor="#FDFBF7"
+        android:pathData="M66,80 C68,75 78,74 80,78 C80,82 72,85 66,80 Z" />
+    <path
+        android:fillColor="#FDFBF7"
+        android:pathData="M70,76 L70,82 M74,75 L74,82 M78,76 L78,82"
+        android:strokeColor="#78350F"
+        android:strokeWidth="1.2" />
+
+    <!-- Dinosaur Fossil Skull (Cream White & Shadow) -->
+    <!-- Skull Base Shadow -->
+    <path
+        android:fillColor="#D6C7B2"
+        android:pathData="M38,28 C50,16 82,18 92,30 C98,38 98,54 94,64 C90,74 74,80 50,78 C32,76 28,62 30,48 C32,36 34,30 38,28 Z" />
+
+    <!-- Skull Main Dome Bone (Ivory White) -->
+    <path
+        android:fillColor="#FBF8F1"
+        android:pathData="M40,24 C52,14 80,16 90,26 C96,34 96,48 90,56 C78,58 48,58 34,52 C30,40 32,30 40,24 Z" />
+
+    <!-- Giant Cartoon Fossil Eye Sockets (Dark hollow cavities) -->
+    <!-- Left Eye Socket -->
+    <path
+        android:fillColor="#5A4A42"
+        android:pathData="M52,36 A10,12 0,1,1 32,36 A10,12 0,1,1 52,36" />
+    <path
+        android:fillColor="#3E312A"
+        android:pathData="M48,37 A7,9 0,1,1 34,37 A7,9 0,1,1 48,37" />
+
+    <!-- Right Eye Socket -->
+    <path
+        android:fillColor="#5A4A42"
+        android:pathData="M80,36 A11,13 0,1,1 58,36 A11,13 0,1,1 80,36" />
+    <path
+        android:fillColor="#3E312A"
+        android:pathData="M76,37 A8,10 0,1,1 60,37 A8,10 0,1,1 76,37" />
+
+    <!-- Nasal Cavity Hole -->
+    <path
+        android:fillColor="#5A4A42"
+        android:pathData="M38,45 A3,4 0,1,1 32,45 A3,4 0,1,1 38,45" />
+
+    <!-- Fossil Upper Jaw / Snout -->
+    <path
+        android:fillColor="#FBF8F1"
+        android:pathData="M30,50 C26,52 24,62 36,66 C46,68 76,68 84,62 C88,58 88,52 84,50 Z" />
+
+    <!-- Open Screaming / Crying Fossil Mouth (Dark Cavity) -->
+    <path
+        android:fillColor="#3E312A"
+        android:pathData="M34,60 C40,60 76,60 84,64 C82,78 44,78 34,68 Z" />
+
+    <!-- Upper Fossil Teeth (Sharp cartoon triangles) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,60 L39,64 L42,60 L45,64 L48,60 L51,64 L54,60 L57,64 L60,60 L63,64 L66,60 L69,64 L72,60 L75,64 L78,60 Z" />
+
+    <!-- Lower Jaw Bone (Smiling / dropped in sand) -->
+    <path
+        android:fillColor="#FBF8F1"
+        android:pathData="M36,68 C44,78 78,78 84,70 C88,74 82,82 72,84 C56,86 40,82 34,74 Z" />
+    <!-- Lower Fossil Teeth -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,72 L41,68 L44,72 L47,68 L50,72 L53,68 L56,72 L59,68 L62,72 L65,68 L68,72 L71,68 L74,72 L77,68 L80,72 Z" />
+
+</vector>

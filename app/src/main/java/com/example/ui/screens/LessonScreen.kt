@@ -1,0 +1,1435 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.data.*
+import com.example.ui.components.*
+import com.example.ui.theme.*
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun LessonScreen(
+    repository: AppRepository,
+    onExamClick: (ExamCategory) -> Unit,
+    onSubjectClick: (SubjectCategory) -> Unit,
+    onFeatureClick: (String) -> Unit
+) {
+    val selectedGoalCategory by repository.selectedGoalCategory.collectAsState()
+    val dailyStudyTargetMinutes by repository.dailyStudyTargetMinutes.collectAsState()
+    val todayStudyMinutes by repository.todayStudyMinutes.collectAsState()
+    val examList by repository.examCategoriesFlow.collectAsState()
+    val fileSystemNodes by repository.fileSystemNodes.collectAsState()
+    val subjectList by repository.subjectCategoriesFlow.collectAsState()
+    val adBanners by repository.adBanners.collectAsState()
+    val schoolList = repository.schoolClasses
+
+    val skillTracks = remember {
+        listOf(
+            SkillTrackItem("st_web", "Full-Stack Web Dev", "Engineering", "HTML, CSS, React & Node.js", "Job Ready", Icons.Default.Code, Color(0xFF2563EB), Color(0xFFEFF6FF), "code"),
+            SkillTrackItem("st_python", "Python & Data Science", "Data & AI", "Python 3, Pandas, NumPy", "Beginner to Pro", Icons.Default.Terminal, Color(0xFF059669), Color(0xFFECFDF5), "python"),
+            SkillTrackItem("st_cloud", "Cloud & DevOps (AWS/GCP)", "Infrastructure", "Linux, Docker, CI/CD", "Certification Ready", Icons.Default.Cloud, Color(0xFFD97706), Color(0xFFFFFBEB), "cloud"),
+            SkillTrackItem("st_cyber", "Cyber Security", "Information Security", "Network Security, Ethical Hacking", "Advanced", Icons.Default.Security, Color(0xFFDC2626), Color(0xFFFEF2F2), "security"),
+            SkillTrackItem("st_mobile", "Android App Dev", "Mobile Engineering", "Kotlin, Jetpack Compose, APIs", "Industry Standard", Icons.Default.Smartphone, Color(0xFF7C3AED), Color(0xFFFAF5FF), "android"),
+            SkillTrackItem("st_ai", "AI & Machine Learning", "Artificial Intelligence", "ML Models, Prompting, PyTorch", "Cutting Edge", Icons.Default.AutoAwesome, Color(0xFF0D9488), Color(0xFFF0FDFA), "ai")
+        )
+    }
+
+    val universityPrograms = remember {
+        listOf(
+            UniversityProgramItem("uni_btech", "B.Tech / B.E.", "Engineering & Technology", "Undergraduate", "8 Semesters", Icons.Default.Engineering, Color(0xFF2563EB), Color(0xFFEFF6FF), "AICTE"),
+            UniversityProgramItem("uni_bsc", "B.Sc / M.Sc", "Sciences & Mathematics", "UG / PG", "6 Semesters", Icons.Default.Biotech, Color(0xFF059669), Color(0xFFECFDF5), "UGC"),
+            UniversityProgramItem("uni_bcom", "B.Com / M.Com", "Commerce & Finance", "UG / PG", "6 Semesters", Icons.Default.AccountBalance, Color(0xFFD97706), Color(0xFFFFFBEB), "UGC"),
+            UniversityProgramItem("uni_ba", "B.A. / M.A.", "Humanities & Arts", "UG / PG", "6 Semesters", Icons.Default.HistoryEdu, Color(0xFF7C3AED), Color(0xFFFAF5FF), "UGC"),
+            UniversityProgramItem("uni_bca", "BCA / MCA", "Computer Applications", "UG / PG", "6 Semesters", Icons.Default.Computer, Color(0xFF0D9488), Color(0xFFF0FDFA), "AICTE"),
+            UniversityProgramItem("uni_bba", "BBA / MBA", "Management & Business", "UG / PG", "4-6 Semesters", Icons.Default.BusinessCenter, Color(0xFFEA580C), Color(0xFFFFF7ED), "AICTE")
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AceBackground)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+
+        // ================= 1. RESTORED TOP HERO ANNOUNCEMENT BANNER CAROUSEL =================
+        if (adBanners.isNotEmpty()) {
+            val pagerState = rememberPagerState(pageCount = { adBanners.size })
+
+            LaunchedEffect(pagerState, adBanners.size) {
+                while (true) {
+                    delay(4500)
+                    if (adBanners.isNotEmpty()) {
+                        val nextPage = (pagerState.currentPage + 1) % adBanners.size
+                        pagerState.animateScrollToPage(nextPage)
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth()
+                ) { page ->
+                    val banner = adBanners[page]
+                    CustomAdminBannerItem(
+                        banner = banner,
+                        onFeatureClick = onFeatureClick
+                    )
+                }
+
+                if (adBanners.size > 1) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(adBanners.size) { index ->
+                            val isSelected = pagerState.currentPage == index
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 3.dp)
+                                    .height(5.dp)
+                                    .width(if (isSelected) 18.dp else 6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (isSelected) AceGreenDark else Color(0xFFCBD5E1))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ================= 2. 4-CATEGORY GOAL SELECTOR =================
+        // Competitive Exams, School Education, Professional Skills, University & College
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFFF8FAFC),
+            shadowElevation = 2.dp,
+            border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFFE2E8F0))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 5.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GoalCategoryTab(
+                    title = "Competitive",
+                    icon = Icons.Default.AccountBalance,
+                    isSelected = selectedGoalCategory == MainExamSection.COMPETITIVE,
+                    onClick = { repository.setSelectedGoalCategory(MainExamSection.COMPETITIVE) },
+                    modifier = Modifier.weight(1f)
+                )
+                GoalCategoryTab(
+                    title = "School",
+                    icon = Icons.Default.School,
+                    isSelected = selectedGoalCategory == MainExamSection.SCHOOL,
+                    onClick = { repository.setSelectedGoalCategory(MainExamSection.SCHOOL) },
+                    modifier = Modifier.weight(1f)
+                )
+                GoalCategoryTab(
+                    title = "Skills",
+                    icon = Icons.Default.Code,
+                    isSelected = selectedGoalCategory == MainExamSection.SKILLS,
+                    onClick = { repository.setSelectedGoalCategory(MainExamSection.SKILLS) },
+                    modifier = Modifier.weight(1f)
+                )
+                GoalCategoryTab(
+                    title = "University",
+                    icon = Icons.Default.WorkspacePremium,
+                    isSelected = selectedGoalCategory == MainExamSection.COLLEGE,
+                    onClick = { repository.setSelectedGoalCategory(MainExamSection.COLLEGE) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // ================= 3. ACTIVE SECTION CONTENT =================
+        when (selectedGoalCategory) {
+            // ------------------ CATEGORY 1: GOVERNMENT & COMPETITIVE EXAMS ------------------
+            MainExamSection.COMPETITIVE -> {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF1F5F9))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp, start = 4.dp, end = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Government & Competitive Exams",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AceTextDark
+                            )
+                        }
+
+                        // Clean 2-column Exam Cards strictly from Firebase
+                        val itemsToRender = examList
+                        if (itemsToRender.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No competitive exams available in Firebase yet",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF94A3B8)
+                                )
+                            }
+                        } else {
+                            val nodeLookup = remember(itemsToRender, fileSystemNodes) {
+                                itemsToRender.associate { item ->
+                                    item.id to fileSystemNodes.firstOrNull {
+                                        it.id == item.id || it.title.equals(item.name, ignoreCase = true)
+                                    }
+                                }
+                            }
+                            for (rowIndex in 0 until (itemsToRender.size + 1) / 2) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    for (colIndex in 0 until 2) {
+                                        val itemIndex = rowIndex * 2 + colIndex
+                                        if (itemIndex < itemsToRender.size) {
+                                            val item = itemsToRender[itemIndex]
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                val matchingNode = nodeLookup[item.id]
+                                                val rawIcon = matchingNode?.iconType?.ifBlank { matchingNode.iconName }?.ifBlank { item.iconType } ?: item.iconType
+                                                ExamCard(
+                                                    name = item.name,
+                                                    iconType = resolveFolderIconType(rawIcon, item.name),
+                                                    onClick = { onExamClick(item) },
+                                                    badgeText = matchingNode?.badgeText?.ifBlank { null },
+                                                    badgeColor = matchingNode?.badgeColor?.ifBlank { null },
+                                                    iconBgColorHex = matchingNode?.iconBgColor?.ifBlank { null },
+                                                    iconUrl = matchingNode?.iconUrl?.takeIf {
+                                                        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Subject Wise Study with Micro-Animated Living Icons
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF1F5F9))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp, start = 4.dp, end = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Subject Wise Study Matrix",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AceTextDark
+                            )
+                            if (subjectList.isNotEmpty()) {
+                                Tactile3DButton(
+                                    text = "All Subjects",
+                                    onClick = { onFeatureClick("all_subjects") },
+                                    height = 36.dp,
+                                    fontSize = 11.sp,
+                                    baseColor = Color(0xFF0F4739),
+                                    shadowColor = Color(0xFF10392D),
+                                    horizontalPadding = 10.dp,
+                                    shapeRadius = 10.dp,
+                                    modifier = Modifier.width(120.dp)
+                                )
+                            }
+                        }
+
+                        val realSubjectList = remember(subjectList) {
+                            subjectList.filter { it.id != "all_subjects" && !it.name.contains("View All", ignoreCase = true) }
+                        }
+
+                        if (realSubjectList.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No subjects available in Firebase yet",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF94A3B8)
+                                )
+                            }
+                        } else {
+                            val subjectColors = listOf(
+                                Pair(Color(0xFFFFF1F2), Color(0xFFFECDD3)), // Coral/Rose
+                                Pair(Color(0xFFF0F9FF), Color(0xFFBAE6FD)), // Sky Blue
+                                Pair(Color(0xFFFFFBEB), Color(0xFFFDE68A)), // Amber
+                                Pair(Color(0xFFECFDF5), Color(0xFFA7F3D0)), // Emerald/Mint
+                                Pair(Color(0xFFF5F3FF), Color(0xFFDDD6FE)), // Lavender
+                                Pair(Color(0xFFEEF2FF), Color(0xFFC7D2FE)), // Indigo
+                                Pair(Color(0xFFF0FDFA), Color(0xFF99F6E4)), // Teal
+                                Pair(Color(0xFFFDF2F8), Color(0xFFFBCFE8)), // Pink
+                                Pair(Color(0xFFFFF7ED), Color(0xFFFED7AA)), // Orange
+                                Pair(Color(0xFFECFEFF), Color(0xFFA5F3FC)), // Cyan
+                                Pair(Color(0xFFF8FAFC), Color(0xFFCBD5E1)), // Slate
+                                Pair(Color(0xFFF7FEE7), Color(0xFFD9F99D))  // Lime
+                            )
+
+                            // 3-column Grid of Subjects strictly from Firebase
+                            for (rowIndex in 0 until (realSubjectList.size + 2) / 3) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    for (colIndex in 0 until 3) {
+                                        val itemIndex = rowIndex * 3 + colIndex
+                                        if (itemIndex < realSubjectList.size) {
+                                            val item = realSubjectList[itemIndex]
+                                            val (cardBg, cardBorder) = subjectColors[itemIndex % subjectColors.size]
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                Surface(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .bouncyClick(scaleDown = 0.94f) {
+                                                            onSubjectClick(item)
+                                                        }
+                                                        .shadow(2.dp, RoundedCornerShape(20.dp)),
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    color = Color.White,
+                                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, cardBorder.copy(alpha = 0.5f))
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .background(
+                                                                Brush.verticalGradient(
+                                                                    listOf(cardBg, Color.White)
+                                                                )
+                                                            )
+                                                            .padding(horizontal = 6.dp, vertical = 14.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        SubjectStaticPic(
+                                                            iconType = item.iconType,
+                                                            subjectName = item.name,
+                                                            modifier = Modifier.size(44.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.height(8.dp))
+                                                        Text(
+                                                            text = item.name,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = AceTextDark,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ------------------ CATEGORY 2: SCHOOL EDUCATION (CLASSES 1-12) ------------------
+            MainExamSection.SCHOOL -> {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF1F5F9))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp, start = 4.dp, end = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "School Education Hub",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AceTextDark
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFECFDF5)
+                            ) {
+                                Text(
+                                    text = "NCERT & State Boards",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AceGreenDark,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        // 2-column Grid of School Cards
+                        val itemsToRender = schoolList
+                        for (rowIndex in 0 until (itemsToRender.size + 1) / 2) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                for (colIndex in 0 until 2) {
+                                    val itemIndex = rowIndex * 2 + colIndex
+                                    if (itemIndex < itemsToRender.size) {
+                                        val item = itemsToRender[itemIndex]
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SchoolClassCard(
+                                                grade = itemIndex + 1,
+                                                name = item.name,
+                                                onClick = { onExamClick(item) }
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ------------------ CATEGORY 3: PROFESSIONAL SKILLS & CERTIFICATIONS ------------------
+            MainExamSection.SKILLS -> {
+                val context = LocalContext.current
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF1F5F9))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFFEF3C7),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                        ) {
+                            Text(
+                                text = "🚀 COMING SOON",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFB45309),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "Professional Skills & Tech Hub",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AceTextDark,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = "We are preparing high-quality courses for Web Dev, AI, Cloud, and Cyber Security. This section will launch soon!",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF64748B),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        // 2-column Grid of Skills Cards with Coming Soon click
+                        val itemsToRender = skillTracks
+                        for (rowIndex in 0 until (itemsToRender.size + 1) / 2) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                for (colIndex in 0 until 2) {
+                                    val itemIndex = rowIndex * 2 + colIndex
+                                    if (itemIndex < itemsToRender.size) {
+                                        val item = itemsToRender[itemIndex]
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SkillTrackCard(
+                                                item = item,
+                                                onClick = {
+                                                    android.widget.Toast.makeText(context, "Skills courses are Coming Soon! 🚀", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ------------------ CATEGORY 4: UNIVERSITY & COLLEGE DEGREES ------------------
+            MainExamSection.COLLEGE -> {
+                val context = LocalContext.current
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF1F5F9))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFF3E8FF),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA855F7))
+                        ) {
+                            Text(
+                                text = "🎓 COMING SOON",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF7E22CE),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "University & Higher Education",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AceTextDark,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = "Semester study guides & degree notes for B.Tech, B.Sc, BCA, B.Com & MBA are coming soon!",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF64748B),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        // 2-column Grid of University Cards with Coming Soon click
+                        val itemsToRender = universityPrograms
+                        for (rowIndex in 0 until (itemsToRender.size + 1) / 2) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                for (colIndex in 0 until 2) {
+                                    val itemIndex = rowIndex * 2 + colIndex
+                                    if (itemIndex < itemsToRender.size) {
+                                        val item = itemsToRender[itemIndex]
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            UniversityDegreeCard(
+                                                program = item,
+                                                onClick = {
+                                                    android.widget.Toast.makeText(context, "University modules are Coming Soon! 🎓", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // ================= 4. VIBRANT ORANGE DAILY STUDY TARGET CARD =================
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(3.dp, RoundedCornerShape(22.dp)),
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFFEA580C)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onFeatureClick("set_target") }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Daily Study Target",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit Target",
+                                tint = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = "$todayStudyMinutes / $dailyStudyTargetMinutes Minutes",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onFeatureClick("set_target") },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.25f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Set Target",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = Color.White
+                            )
+                        }
+
+                        Button(
+                            onClick = { onFeatureClick("focus") },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Study Now",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color(0xFFEA580C)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Progress Bar
+                val progressFraction = (todayStudyMinutes.toFloat() / dailyStudyTargetMinutes.toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { progressFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(CircleShape),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.3f)
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                val progressPercent = (progressFraction * 100).toInt()
+                val remainingMins = (dailyStudyTargetMinutes - todayStudyMinutes).coerceAtLeast(0)
+                Text(
+                    text = "🔥 $progressPercent% completed today • ${if (remainingMins > 0) "$remainingMins mins to reach daily goal!" else "Daily goal achieved! Awesome work!"}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.95f)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // ================= 5. FEATURES SECTION (4 Action Cards) =================
+        Text(
+            text = "Features",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = AceTextDark
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Top Row: Paid Tests & Courses (Red) | Notice Board (Vibrant Green)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FeatureActionCard(
+                title = "Paid Tests\n& Courses",
+                iconVector = Icons.Filled.MenuBook,
+                badgeText = "SERIES",
+                bgColor = Color(0xFFDC2626),
+                onClick = { onFeatureClick("courses") },
+                modifier = Modifier.weight(1f)
+            )
+
+            FeatureActionCard(
+                title = "Notice\nBoard",
+                iconVector = Icons.Filled.Campaign,
+                badgeText = "NEW",
+                bgColor = Color(0xFF0F4739),
+                onClick = { onFeatureClick("notice_board") },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Bottom Row: Attempted Tests (Blue) | Video Sessions (Teal)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FeatureActionCard(
+                title = "Attempted\nTests",
+                iconVector = Icons.Filled.Quiz,
+                badgeText = "STATS",
+                bgColor = Color(0xFF2563EB),
+                onClick = { onFeatureClick("attempted_tests") },
+                modifier = Modifier.weight(1f)
+            )
+
+            FeatureActionCard(
+                title = "Video\nSessions",
+                iconVector = Icons.Filled.PlayCircle,
+                badgeText = "LIVE",
+                bgColor = Color(0xFF0D9488),
+                onClick = { onFeatureClick("videos") },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(30.dp))
+
+        // Footer: "With love, from AceYourExam."
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "With love,",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF94A3B8)
+            )
+            Text(
+                text = "from AceYourExam.",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF64748B)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(30.dp))
+    }
+}
+
+@Composable
+fun GoalCategoryTab(
+    title: String,
+    icon: ImageVector,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (isSelected) {
+        // 3D Raised Active Green Slider Pill
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(bottom = 3.dp)
+                .bouncyClick(scaleDown = 0.94f) { onClick() }
+        ) {
+            // Bottom 3D Bevel Extrusion Shadow
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .offset(y = 3.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF047857))
+            )
+            // Raised Top Surface
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AceGreen,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.8f)),
+                shadowElevation = 4.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 8.5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = title,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    } else {
+        // Unselected Tab
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color.Transparent,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(bottom = 3.dp)
+                .bouncyClick(scaleDown = 0.94f) { onClick() }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 8.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = Color(0xFF64748B),
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = title,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF475569),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun FeatureActionCard(
+    title: String,
+    iconVector: ImageVector,
+    badgeText: String,
+    bgColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .height(115.dp)
+            .bouncyClick(scaleDown = 0.94f, onClick = onClick)
+            .shadow(3.dp, RoundedCornerShape(18.dp)),
+        shape = RoundedCornerShape(18.dp),
+        color = bgColor
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    lineHeight = 19.sp
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.25f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.2f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = iconVector,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text = badgeText, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CustomAdminBannerItem(
+    banner: AdBanner,
+    onFeatureClick: (String) -> Unit
+) {
+    val clickTarget = banner.actionUrl.ifBlank { banner.targetUrl }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(150.dp)
+            .shadow(4.dp, RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable {
+                    if (clickTarget.isNotBlank()) {
+                        onFeatureClick(clickTarget)
+                    }
+                }
+        ) {
+            val hasImage = !banner.imageUrl.isNullOrBlank()
+            if (hasImage) {
+                AsyncImage(
+                    model = banner.imageUrl,
+                    contentDescription = banner.title.ifBlank { "Announcement Banner" },
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.FillBounds
+                )
+                // If title is provided, show soft gradient overlay
+                if (banner.title.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.7f)
+                                    )
+                                )
+                            )
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(banner.bgGradientStart),
+                                    Color(banner.bgGradientEnd)
+                                )
+                            )
+                        )
+                )
+            }
+
+            if (banner.title.isNotBlank() || !hasImage) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(end = 45.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        if (banner.badgeText.isNotBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color.White.copy(alpha = 0.25f)
+                                ) {
+                                    Text(
+                                        text = banner.badgeText,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (banner.title.isNotBlank()) {
+                            Text(
+                                text = banner.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (banner.subtitle.isNotBlank()) {
+                            Text(
+                                text = banner.subtitle,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = Color.White.copy(alpha = 0.9f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.3f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open Banner",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ComingSoonCard(title: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xFFF8FAFC),
+        shadowElevation = 2.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.WorkspacePremium,
+                contentDescription = null,
+                tint = Color(0xFF0F4739),
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "$title Hub",
+                fontFamily = MinecraftFontFamily,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = AceTextDark
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFFE8F5E9)
+            ) {
+                Text(
+                    text = "COMING SOON",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0F4739),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "We are building an incredible $title learning experience for you. Stay tuned!",
+                fontSize = 13.sp,
+                color = Color(0xFF64748B),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+
+data class SkillTrackItem(
+    val id: String,
+    val title: String,
+    val category: String,
+    val subtitle: String,
+    val badge: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val bgColor: Color,
+    val iconType: String
+)
+
+data class UniversityProgramItem(
+    val id: String,
+    val title: String,
+    val streamName: String,
+    val level: String,
+    val duration: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val bgColor: Color,
+    val board: String
+)
+
+@Composable
+fun SubjectStaticPic(
+    iconType: String,
+    subjectName: String,
+    modifier: Modifier = Modifier
+) {
+    val icon = when (iconType.lowercase()) {
+        "math", "quant", "calculator" -> Icons.Default.Calculate
+        "history", "book" -> Icons.Default.HistoryEdu
+        "science", "physics", "chemistry", "biology" -> Icons.Default.Science
+        "english", "language" -> Icons.Default.MenuBook
+        "geography", "globe" -> Icons.Default.Public
+        "polity", "constitution" -> Icons.Default.AccountBalance
+        "economy", "finance" -> Icons.Default.TrendingUp
+        "reasoning", "brain" -> Icons.Default.Psychology
+        "computer", "code" -> Icons.Default.Computer
+        else -> Icons.Default.AutoStories
+    }
+    Surface(
+        shape = CircleShape,
+        color = Color(0xFFF0FDF4),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBBF7D0)),
+        modifier = modifier
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = subjectName,
+                tint = AceGreen,
+                modifier = Modifier.fillMaxSize(0.56f)
+            )
+        }
+    }
+}
+
+@Composable
+fun SchoolClassCard(
+    grade: Int,
+    name: String,
+    onClick: () -> Unit
+) {
+    val gradeColor = when (grade % 4) {
+        1 -> Color(0xFF2563EB)
+        2 -> Color(0xFF059669)
+        3 -> Color(0xFFD97706)
+        else -> Color(0xFF7C3AED)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .bouncyClick(scaleDown = 0.95f) { onClick() }
+    ) {
+        // 3D Bottom Bevel Shadow
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(y = 4.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFFCBD5E1))
+        )
+        // 3D Raised Face
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFE2E8F0)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = gradeColor.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, gradeColor.copy(alpha = 0.35f)),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "$grade",
+                            fontFamily = MinecraftFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 18.sp,
+                            color = gradeColor
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AceTextDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SkillTrackCard(
+    item: SkillTrackItem,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFFF8FAFC),
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, item.accentColor.copy(alpha = 0.25f)),
+        shadowElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = item.bgColor,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(item.icon, contentDescription = item.title, tint = item.accentColor, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFFEF3C7)
+                ) {
+                    Text(
+                        text = "COMING SOON 🚀",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFFD97706),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(item.title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = AceTextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.subtitle, fontSize = 11.sp, color = Color(0xFF64748B), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+fun UniversityDegreeCard(
+    program: UniversityProgramItem,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFFF8FAFC),
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, program.accentColor.copy(alpha = 0.25f)),
+        shadowElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = program.bgColor,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(program.icon, contentDescription = program.title, tint = program.accentColor, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFFEF3C7)
+                ) {
+                    Text(
+                        text = "COMING SOON 🚀",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFFD97706),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(program.title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = AceTextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(program.streamName, fontSize = 11.sp, color = Color(0xFF64748B), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

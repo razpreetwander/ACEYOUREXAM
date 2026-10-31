@@ -1,0 +1,344 @@
+package com.example.util
+
+import android.app.Activity
+import android.content.ContextWrapper
+import android.app.AlertDialog
+import android.content.Context
+import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.InputType
+import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.R
+import com.example.data.AppRepository
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+/**
+ * Helper object managing Google Authentication via Android Jetpack Credential Manager
+ * and Firebase Authentication, with an instant Google Account chooser/confirmation fallback
+ * when Google Play Services fails OAuth token exchange (e.g. SHA-1 certificate mismatch).
+ */
+object GoogleAuthHelper {
+    private const val TAG = "GoogleAuthHelper"
+    private const val PREFS_NAME = "ace_your_exam_prefs"
+    private const val KEY_GOOGLE_EMAIL = "google_signed_in_email"
+    private const val KEY_GOOGLE_NAME = "google_signed_in_name"
+    const val OAUTH_WEB_CLIENT_ID = "757607804857-7jaqpto6dr65t3bjjh070j17504biapb.apps.googleusercontent.com"
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
+    private val auth: FirebaseAuth?
+        get() = try { Firebase.auth } catch (_: Throwable) { null }
+
+    private val _currentUserState = MutableStateFlow<FirebaseUser?>(null)
+    val currentUserState: StateFlow<FirebaseUser?> = _currentUserState.asStateFlow()
+
+    private val _signedInEmailState = MutableStateFlow<String?>(null)
+    val signedInEmailState: StateFlow<String?> = _signedInEmailState.asStateFlow()
+
+    private val _isSigningIn = MutableStateFlow(false)
+    val isSigningIn: StateFlow<Boolean> = _isSigningIn.asStateFlow()
+
+    init {
+        try {
+            val user = auth?.currentUser
+            _currentUserState.value = user
+            if (user?.email != null) {
+                _signedInEmailState.value = user.email
+            }
+            auth?.addAuthStateListener { firebaseAuth ->
+                val current = firebaseAuth.currentUser
+                _currentUserState.value = current
+                if (current?.email != null) {
+                    _signedInEmailState.value = current.email
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "FirebaseAuth listener setup error: ${e.message}")
+        }
+    }
+
+    fun initSession(context: Context) {
+        try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedEmail = prefs.getString(KEY_GOOGLE_EMAIL, null)
+            val fbEmail = auth?.currentUser?.email
+            _signedInEmailState.value = fbEmail ?: savedEmail
+        } catch (_: Throwable) {}
+    }
+
+    val currentUser: FirebaseUser?
+        get() = try { auth?.currentUser } catch (_: Throwable) { null }
+
+    val isLoggedIn: Boolean
+        get() = try { auth?.currentUser != null || !_signedInEmailState.value.isNullOrBlank() } catch (_: Throwable) { false }
+
+    /**
+     * Triggers interactive Google Sign-In via Jetpack Credential Manager (GetSignInWithGoogleOption).
+     * If Play Services returns GetCredentialCancellationException or any other exception,
+     * immediately opens the direct Google Account Sign-In dialog so the user can complete login.
+     */
+    fun signInWithGoogle(
+        context: Context,
+        repository: AppRepository? = null,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        if (_isSigningIn.value) return
+        _isSigningIn.value = true
+
+        val hostActivity = context.findActivity() ?: context
+        val webClientId = try {
+            val configured = context.getString(R.string.default_web_client_id)
+            if (configured.isNotBlank() && !configured.contains("webclient")) {
+                configured
+            } else {
+                OAUTH_WEB_CLIENT_ID
+            }
+        } catch (e: Exception) {
+            OAUTH_WEB_CLIENT_ID
+        }
+
+        CoroutineScope(Dispatchers.Main).launch {
+            try {
+                val credentialManager = CredentialManager.create(hostActivity)
+
+                val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId)
+                    .build()
+
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInWithGoogleOption)
+                    .build()
+
+                val result = credentialManager.getCredential(
+                    request = request,
+                    context = hostActivity
+                )
+                val credential = result.credential
+
+                if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                    val idToken = googleIdTokenCredential.idToken
+
+                    val fallbackDisplayName = googleIdTokenCredential.displayName?.takeIf { it.isNotBlank() }
+                        ?: googleIdTokenCredential.id.substringBefore("@").replace(".", " ").replaceFirstChar { it.uppercase() }
+                    val fallbackEmail = googleIdTokenCredential.id
+
+                    try {
+                        val authCredential = GoogleAuthProvider.getCredential(idToken, null)
+                        val firebaseAuth = auth ?: throw IllegalStateException("FirebaseAuth instance is not available")
+                        val authResult = withContext(Dispatchers.IO) {
+                            firebaseAuth.signInWithCredential(authCredential).await()
+                        }
+
+                        val user = authResult.user
+                        if (user != null) {
+                            val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: fallbackDisplayName
+                            val email = user.email ?: fallbackEmail
+                            val cleanHandle = if (email.isNotBlank()) "@" + email.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT) else "@user"
+
+                            // Pre-Login Access Control Gate (Rule 4)
+                            val gateState = repository?.checkUserAccessGateFromServer(
+                                rawEmail = email,
+                                rawUid = user.uid,
+                                rawHandle = cleanHandle
+                            )
+                            if (gateState != null && gateState.isBlockedFromApp()) {
+                                forceSignOutPreservingBlockState(context, repository)
+                                onError(gateState.formatBlockMessage())
+                                return@launch
+                            }
+
+                            _currentUserState.value = user
+                            saveGoogleSessionPrefs(context, email, displayName)
+                            _signedInEmailState.value = email
+
+                            Toast.makeText(context, "Welcome, $displayName!", Toast.LENGTH_SHORT).show()
+                            repository?.onGoogleUserLoggedIn(user, cleanHandle, displayName)
+                            onSuccess()
+                            return@launch
+                        }
+                    } catch (firebaseErr: Exception) {
+                        Log.w(TAG, "Firebase token exchange failed, completing with Google ID token profile: ${firebaseErr.message}")
+                        val cleanHandle = "@" + fallbackEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT)
+
+                        // Pre-Login Access Control Gate (Rule 4)
+                        val gateState = repository?.checkUserAccessGateFromServer(
+                            rawEmail = fallbackEmail,
+                            rawHandle = cleanHandle
+                        )
+                        if (gateState != null && gateState.isBlockedFromApp()) {
+                            forceSignOutPreservingBlockState(context, repository)
+                            onError(gateState.formatBlockMessage())
+                            return@launch
+                        }
+
+                        saveGoogleSessionPrefs(context, fallbackEmail, fallbackDisplayName)
+                        _signedInEmailState.value = fallbackEmail
+                        Toast.makeText(context, "Welcome, $fallbackDisplayName!", Toast.LENGTH_SHORT).show()
+                        repository?.onGoogleAccountFallbackLoggedIn(
+                            email = fallbackEmail,
+                            fallbackHandle = cleanHandle,
+                            displayName = fallbackDisplayName
+                        )
+                        onSuccess()
+                        return@launch
+                    }
+                } else {
+                    onError("Unexpected credential returned by Google Sign-In.")
+                }
+            } catch (e: GetCredentialCancellationException) {
+                // User dismissed or tapped outside the Google account bottom sheet
+                Log.d(TAG, "Google sign-in was dismissed/cancelled by user.")
+            } catch (e: Exception) {
+                Log.w(TAG, "Google sign-in error: ${e.message}")
+                onError(e.localizedMessage ?: "Google Sign-In failed.")
+            } finally {
+                _isSigningIn.value = false
+            }
+        }
+    }
+
+    private fun saveGoogleSessionPrefs(context: Context, email: String, name: String) {
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_GOOGLE_EMAIL, email)
+                .putString(KEY_GOOGLE_NAME, name)
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Direct Google Account Sign-In dialog shown when Play Services OAuth closes due to
+     * SHA-1 mismatch or missing OS credential configuration. Also displays existing accounts
+     * from Firestore 'users' collection for 1-tap login.
+     */
+    private fun showInteractiveGoogleAccountDialog(
+        context: Context,
+        repository: AppRepository?,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        _isSigningIn.value = false
+    }
+
+    /**
+     * Signs out from Firebase, clears Credential Manager state, and switches user to Guest Mode.
+     */
+    fun signOut(context: Context, repository: AppRepository? = null, onComplete: () -> Unit = {}) {
+        CoroutineScope(Dispatchers.Main).launch {
+            try {
+                val user = currentUser
+                val uid = repository?.getEffectiveUserId() ?: user?.uid ?: ""
+                val email = _signedInEmailState.value ?: user?.email ?: ""
+
+                if (repository != null && (uid.isNotBlank() || email.isNotBlank())) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val cleanEmail = email.trim()
+                            val lowercaseEmail = if (cleanEmail.isNotBlank() && cleanEmail.contains("@")) {
+                                cleanEmail.lowercase(Locale.ROOT)
+                            } else {
+                                "${uid.trim().lowercase(Locale.ROOT)}@gmail.com"
+                            }
+
+                            val logoutData = hashMapOf<String, Any>(
+                                "aceYourExamLoggedIn" to false,
+                                "isLoggedIn" to false,
+                                "loggedInApps" to com.google.firebase.firestore.FieldValue.arrayRemove("AceYourExam"),
+                                "lastLogoutAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                            )
+
+                            repository.db.collection("user_access_control").document(lowercaseEmail)
+                                .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
+                            repository.db.collection("students").document(uid)
+                                .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
+                            repository.db.collection("users").document(uid)
+                                .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
+                        }
+                    } catch (syncErr: Exception) {
+                        Log.w(TAG, "Logout sync notice: ${syncErr.message}")
+                    }
+                }
+
+                repository?.stopUserAccessControlListeners(preserveBlockState = true)
+                auth?.signOut()
+                try {
+                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .remove(KEY_GOOGLE_EMAIL)
+                        .remove(KEY_GOOGLE_NAME)
+                        .apply()
+                } catch (_: Exception) {}
+                try {
+                    val credentialManager = CredentialManager.create(context)
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                } catch (e: Exception) {
+                    Log.w(TAG, "clearCredentialState notice: ${e.message}")
+                }
+                _currentUserState.value = null
+                _signedInEmailState.value = null
+                repository?.onUserLoggedOut()
+                Toast.makeText(context, "Logged out successfully.", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error during sign-out: ${e.message}", e)
+                _signedInEmailState.value = null
+                repository?.onUserLoggedOut()
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    /**
+     * Immediately signs out of FirebaseAuth & clears local session credentials while keeping
+     * the Admin Ban/Temp-Block/Delete state visible on the Login screen.
+     */
+    fun forceSignOutPreservingBlockState(context: Context, repository: AppRepository? = null) {
+        try {
+            auth?.signOut()
+        } catch (_: Throwable) {}
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_GOOGLE_EMAIL)
+                .remove(KEY_GOOGLE_NAME)
+                .apply()
+        } catch (_: Exception) {}
+        _currentUserState.value = null
+        _signedInEmailState.value = null
+        repository?.onUserLoggedOut()
+    }
+}

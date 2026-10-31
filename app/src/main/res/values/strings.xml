@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">AceYourExam</string>
+    <string name="widget_dino_wide_title">Rex Astronaut Streak (Wide)</string>
+    <string name="widget_dino_wide_desc">Track your epic streak with Astronaut Rex dodging meteors on a skateboard!</string>
+    <string name="widget_dino_square_title">Desert Fossil Streak (Square)</string>
+    <string name="widget_dino_square_desc">Keep your streak alive so Rex fossil doesn\'t cry Mama help in the dunes!</string>
+</resources>

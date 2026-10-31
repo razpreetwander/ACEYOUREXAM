@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/bg_notification_card"
+    android:padding="14dp">
+
+    <!-- Header with Dino & Branding -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <ImageView
+            android:id="@+id/notif_dino_icon_large"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:src="@drawable/ic_opening_splash_dino"
+            android:scaleType="fitCenter"
+            android:contentDescription="Ace Dino" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingStart="10dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="AceYourExam"
+                android:textStyle="bold"
+                android:textSize="13sp"
+                android:textColor="#0F4739" />
+
+            <TextView
+                android:id="@+id/notif_tagline"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Daily Prep &amp; Focus Tracker"
+                android:textSize="10sp"
+                android:textColor="#64748B" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/notif_large_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🔥 Streak Active"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:background="@drawable/bg_notification_badge"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp" />
+    </LinearLayout>
+
+    <!-- Divider Line -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginBottom="10dp"
+        android:background="#E2E8F0" />
+
+    <!-- Main Title & Body Message -->
+    <TextView
+        android:id="@+id/notif_title_large"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Ready for Today's Target?"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:textColor="#0F172A" />
+
+    <TextView
+        android:id="@+id/notif_message_large"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Keep your streak alive! Complete your daily focus session and test series."
+        android:textSize="13sp"
+        android:textColor="#334155"
+        android:lineSpacingExtra="2dp" />
+
+    <!-- Action / Highlight Footer Pill -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_notification_action_pill"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="8dp">
+
+        <TextView
+            android:id="@+id/notif_action_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="⚡ Open AceYourExam • Boost Your Rank"
+            android:textColor="#0F4739"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:paddingStart="6dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="TAP TO OPEN ➔"
+            android:textColor="#16A34A"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:paddingEnd="6dp" />
+    </LinearLayout>
+</LinearLayout>

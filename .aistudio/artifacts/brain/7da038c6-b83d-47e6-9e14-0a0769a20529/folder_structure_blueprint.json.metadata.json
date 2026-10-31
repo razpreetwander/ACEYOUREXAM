@@ -1,0 +1,5 @@
+{
+  "summary": "Pristine JSON blueprint for the 'Subject Wise' hierarchical folder structure. This configuration maps out the 5-level nesting (Subject -> Level -> Content Type -> Chapter) for Mathematics and Reasoning, ensuring zero redundancy and exact parent-child alignment for the Admin Folder Manager.",
+  "updatedAt": "2026-10-18T12:50:16.238039625Z",
+  "userFacing": true
+}

@@ -1,0 +1,6 @@
+{
+  "name": "AceYourExam",
+  "description": "Comprehensive exam prep & study companion with rotatable focus timer, All-India leaderboards, room-based discussion channels, and full-length tests with folder hierarchy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
