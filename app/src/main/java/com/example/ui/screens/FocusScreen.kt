@@ -211,38 +211,41 @@ fun FocusScreen(
         }
     }
 
-    // Persistent Wall-Clock Countdown Timer (stays on until user manually stops it)
+    // Monotonic Countdown Timer (counts exact seconds, immune to clock changes)
     var targetEndTimeMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(isRunning) {
         if (isRunning) {
-            targetEndTimeMs = System.currentTimeMillis() + (secondsLeft * 1000L)
+            targetEndTimeMs = android.os.SystemClock.elapsedRealtime() + (secondsLeft * 1000L)
             repository.startFocusTimerPersistent(secondsLeft, selectedMinutes, selectedSubject)
 
             while (isRunning) {
-                val now = System.currentTimeMillis()
-                val diffMs = targetEndTimeMs - now
-                if (diffMs <= 0) {
+                delay(250L)
+                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                val diffMs = targetEndTimeMs - nowElapsed
+                if (diffMs <= 0L) {
                     secondsLeft = 0
                     isRunning = false
                     repository.resetFocusTimerState(0)
                     NotificationHelper.cancelFocusNotification(context)
                     if (!isBreakMode) {
-                        repository.logFocusSession(selectedMinutes.coerceAtLeast(1), selectedSubject)
+                        repository.logFocusSessionSeconds((selectedMinutes.coerceAtLeast(1)) * 60, selectedSubject)
                         repository.claimDailyStreak()
                     }
                     break
                 } else {
-                    secondsLeft = (diffMs / 1000L).toInt()
-                    val curMin = secondsLeft / 60
-                    val curSec = secondsLeft % 60
-                    NotificationHelper.showOngoingFocusNotification(
-                        context,
-                        "%02d:%02d".format(curMin, curSec),
-                        selectedSubject
-                    )
+                    val newSecsLeft = ((diffMs + 999L) / 1000L).toInt()
+                    if (newSecsLeft != secondsLeft) {
+                        secondsLeft = newSecsLeft
+                        val curMin = secondsLeft / 60
+                        val curSec = secondsLeft % 60
+                        NotificationHelper.showOngoingFocusNotification(
+                            context,
+                            "%02d:%02d".format(curMin, curSec),
+                            selectedSubject
+                        )
+                    }
                 }
-                delay(1000L)
             }
         } else {
             NotificationHelper.cancelFocusNotification(context)
@@ -258,13 +261,18 @@ fun FocusScreen(
     val currentFraction = if (selectedMinutes <= 0) 0f else (secondsLeft.toFloat() / totalTimeSeconds.toFloat()).coerceIn(0f, 1f)
     val sweepAngle = (selectedMinutes.toFloat() / 60f * 360f) * currentFraction
 
-    val subjectMap by repository.subjectMinutesMap.collectAsState()
+    val subjectSecondsMap by repository.subjectSecondsMap.collectAsState()
 
-    // Sum of activity
-    val totalActivityMins = subjectMap.values.sum()
-    val actHours = totalActivityMins / 60
-    val actMins = totalActivityMins % 60
-    val totalActivityFormatted = "${actHours}h ${actMins}min"
+    // Sum of activity in exact seconds
+    val totalActivitySecs = subjectSecondsMap.values.sum()
+    val actHours = totalActivitySecs / 3600
+    val actMins = (totalActivitySecs % 3600) / 60
+    val actSecs = totalActivitySecs % 60
+    val totalActivityFormatted = when {
+        actHours > 0 -> "${actHours}h ${actMins}m ${actSecs}s"
+        actMins > 0 -> "${actMins}m ${actSecs}s"
+        else -> "${actSecs}s"
+    }
 
     Box(
         modifier = Modifier
@@ -770,7 +778,7 @@ fun FocusScreen(
                         }
                         hasStarted = true
                         isRunning = true
-                        targetEndTimeMs = System.currentTimeMillis() + (secondsLeft * 1000L)
+                        targetEndTimeMs = android.os.SystemClock.elapsedRealtime() + (secondsLeft * 1000L)
                         repository.startFocusTimerPersistent(secondsLeft, selectedMinutes, selectedSubject)
                     }
                 }
@@ -938,14 +946,14 @@ fun FocusScreen(
                         modifier = Modifier.weight(1.4f),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (subjectMap.isEmpty()) {
+                        if (subjectSecondsMap.isEmpty()) {
                             Text(
                                 text = "No activity yet today",
                                 fontSize = 12.sp,
                                 color = Color(0xFF94A3B8)
                             )
                         } else {
-                            subjectMap.entries.forEach { (subj, mins) ->
+                            subjectSecondsMap.entries.forEach { (subj, secs) ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -964,7 +972,7 @@ fun FocusScreen(
                                         )
                                     }
                                     Text(
-                                        text = ": ${mins}min",
+                                        text = ": ${repository.formatDurationExactSeconds(secs)}",
                                         fontSize = 13.sp,
                                         color = if (isTestSubj) Color(0xFF0F4739) else Color(0xFF334155),
                                         fontWeight = FontWeight.Bold

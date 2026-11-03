@@ -281,67 +281,6 @@ fun SideDrawerContent(
             }
         }
 
-        // Discrete Account / Log Out status at the bottom
-        Spacer(modifier = Modifier.height(14.dp))
-        if (!activeAccountLabel.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFEDE9FE).copy(alpha = 0.5f))
-                    .clickable {
-                        com.example.util.GoogleAuthHelper.signOut(context, repository) {
-                            onNavigate("login")
-                        }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = activeAccountLabel,
-                    fontSize = 11.sp,
-                    color = Color(0xFF475569),
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        com.example.util.GoogleAuthHelper.signOut(context, repository) {
-                            onNavigate("login")
-                        }
-                    },
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Logout,
-                        contentDescription = "Log Out",
-                        tint = Color(0xFFDC2626),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable {
-                        onNavigate("login")
-                    }
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isGoogleSigningIn) "Signing in..." else "Go to Login Page",
-                    fontSize = 11.sp,
-                    color = Color(0xFF6B7280),
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
         Spacer(modifier = Modifier.height(12.dp))
     }
 }

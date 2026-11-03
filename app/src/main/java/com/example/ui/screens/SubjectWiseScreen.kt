@@ -69,7 +69,10 @@ data class SubjectWiseFolder(
     val hasChildren: Boolean = false,
     val subfolderNames: List<String> = emptyList(),
     val order: Int = 0,
-    val status: String = "ACTIVE"
+    val status: String = "ACTIVE",
+    val isLocked: Boolean = false,
+    val isPaid: Boolean = false,
+    val price: Int = 0
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -137,7 +140,10 @@ fun SubjectWiseHierarchyScreen(
                     hasChildren = node.hasChildren || node.subfolderNames.isNotEmpty(),
                     subfolderNames = node.subfolderNames,
                     order = node.sortOrder,
-                    status = node.status
+                    status = node.status,
+                    isLocked = node.isLocked,
+                    isPaid = node.isPaid,
+                    price = node.price
                 )
             }
             .sortedWith(compareBy<SubjectWiseFolder> { if (it.order > 0) it.order else Int.MAX_VALUE }.thenBy { it.title.lowercase(Locale.ROOT) })

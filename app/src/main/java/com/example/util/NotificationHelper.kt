@@ -27,10 +27,11 @@ object NotificationHelper {
             val reminderChannel = NotificationChannel(
                 CHANNEL_REMINDERS,
                 "Study Reminders",
-                NotificationManager.IMPORTANCE_HIGH
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Daily study time alerts to keep your prep on track"
-                enableVibration(true)
+                enableVibration(false)
+                setSound(null, null)
             }
 
             val examChannel = NotificationChannel(
@@ -39,15 +40,18 @@ object NotificationHelper {
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Notice board updates and test series announcements"
+                enableVibration(false)
+                setSound(null, null)
             }
 
             val streakChannel = NotificationChannel(
                 CHANNEL_STREAKS,
                 "Streak & Leaderboard",
-                NotificationManager.IMPORTANCE_HIGH
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Friend streak and weekly leaderboard alerts"
-                enableVibration(true)
+                enableVibration(false)
+                setSound(null, null)
             }
 
             val focusTimerChannel = NotificationChannel(
@@ -57,6 +61,8 @@ object NotificationHelper {
             ).apply {
                 description = "Persistent live countdown for your active study sessions"
                 setShowBadge(false)
+                enableVibration(false)
+                setSound(null, null)
             }
 
             notificationManager.createNotificationChannels(
@@ -66,7 +72,7 @@ object NotificationHelper {
     }
 
     /**
-     * Custom Rich Notification featuring AceYourExam branding, Dino mascot, and custom card UI
+     * Clean, reliable notification that renders properly across all OEMs without phantom vibrations
      */
     fun sendNotification(
         context: Context,
@@ -87,62 +93,23 @@ object NotificationHelper {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            // Custom Collapsed RemoteViews
-            val smallViews = RemoteViews(context.packageName, R.layout.custom_notification_small).apply {
-                setTextViewText(R.id.notif_title, title)
-                setTextViewText(R.id.notif_message, message)
-                if (!streakBadgeText.isNullOrBlank()) {
-                    setTextViewText(R.id.notif_badge_streak, streakBadgeText)
-                }
-            }
-
-            // Custom Expanded RemoteViews
-            val largeViews = RemoteViews(context.packageName, R.layout.custom_notification_large).apply {
-                setTextViewText(R.id.notif_title_large, title)
-                setTextViewText(R.id.notif_message_large, message)
-                if (!streakBadgeText.isNullOrBlank()) {
-                    setTextViewText(R.id.notif_large_badge, streakBadgeText)
-                }
-            }
-
+            val fullTitle = if (!streakBadgeText.isNullOrBlank()) "$title ($streakBadgeText)" else title
             val builder = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(R.drawable.ic_opening_splash_dino)
-                .setContentTitle(title)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(fullTitle)
                 .setContentText(message)
-                .setCustomContentView(smallViews)
-                .setCustomBigContentView(largeViews)
-                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setSilent(true)
+                .setVibrate(longArrayOf(0L))
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
 
             val notificationManager = NotificationManagerCompat.from(context)
             notificationManager.notify(notificationId, builder.build())
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             // Permission not yet granted
-        } catch (e: Exception) {
-            // Safe fallback to standard notification if OEM device restricts RemoteViews
-            try {
-                val intent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                val pendingIntent = PendingIntent.getActivity(
-                    context,
-                    notificationId,
-                    intent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-                val fallbackBuilder = NotificationCompat.Builder(context, channelId)
-                    .setSmallIcon(R.drawable.ic_opening_splash_dino)
-                    .setContentTitle(title)
-                    .setContentText(message)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setContentIntent(pendingIntent)
-                    .setAutoCancel(true)
-                NotificationManagerCompat.from(context).notify(notificationId, fallbackBuilder.build())
-            } catch (_: Exception) {}
-        }
+        } catch (_: Exception) {}
     }
 
     /**
@@ -165,18 +132,12 @@ object NotificationHelper {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            val timerViews = RemoteViews(context.packageName, R.layout.custom_notification_timer).apply {
-                setTextViewText(R.id.timer_notif_countdown, timeRemainingFormatted)
-                setTextViewText(R.id.timer_notif_subject, "Subject: $subject")
-            }
-
             val builder = NotificationCompat.Builder(context, CHANNEL_FOCUS_TIMER)
-                .setSmallIcon(R.drawable.ic_opening_splash_dino)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle("Focus Session: $subject")
                 .setContentText("$timeRemainingFormatted remaining")
-                .setCustomContentView(timerViews)
-                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setSilent(true)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(pendingIntent)

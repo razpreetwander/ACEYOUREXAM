@@ -104,9 +104,8 @@ fun SignInScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Prominent Red Error Box when Account is Deleted, Permanently Banned, or Temporarily Blocked by Admin
-        val redBannerText = activeBlockMessage ?: loginError
-        if (!redBannerText.isNullOrBlank()) {
+        // Prominent Red Error Box ONLY when Account is Deleted, Permanently Banned, or Temporarily Blocked by Admin
+        if (!activeBlockMessage.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = Color(0xFFFEF2F2),
@@ -131,11 +130,48 @@ fun SignInScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = redBannerText,
+                        text = activeBlockMessage,
                         color = Color(0xFFB91C1C),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         lineHeight = 18.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        } else if (!loginError.isNullOrBlank() &&
+                   !loginError!!.contains("No credentials available", ignoreCase = true) &&
+                   !loginError!!.contains("no credential", ignoreCase = true) &&
+                   !loginError!!.contains("cancel", ignoreCase = true) &&
+                   !loginError!!.contains("dismiss", ignoreCase = true)) {
+            // General login warning notice (e.g. incorrect passkey)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFFFFFBEB),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Notice",
+                        tint = Color(0xFFD97706),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = loginError!!,
+                        color = Color(0xFF92400E),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
                     )
                 }

@@ -52,11 +52,123 @@ fun LessonScreen(
     val selectedGoalCategory by repository.selectedGoalCategory.collectAsState()
     val dailyStudyTargetMinutes by repository.dailyStudyTargetMinutes.collectAsState()
     val todayStudyMinutes by repository.todayStudyMinutes.collectAsState()
+    val todayStudySeconds by repository.todayStudySeconds.collectAsState()
+    val studyRewardDiamondsPerHour by repository.studyRewardDiamondsPerHour.collectAsState()
+    val customTargetRewardMap by repository.customTargetRewardMap.collectAsState()
     val examList by repository.examCategoriesFlow.collectAsState()
     val fileSystemNodes by repository.fileSystemNodes.collectAsState()
     val subjectList by repository.subjectCategoriesFlow.collectAsState()
+    val unlockedFolderIds by repository.unlockedFolderIds.collectAsState()
+    val purchasedTestIds by repository.purchasedTestIds.collectAsState()
+    val isAllUnlocked by repository.unlockAllTests.collectAsState()
+    val revokedFolderIds by repository.revokedFolderIds.collectAsState()
+    val accessExpiryTimestamps by repository.accessExpiryTimestamps.collectAsState()
+    val latestUserDocSnapshot by repository.latestUserDocSnapshot.collectAsState()
+    val userDiamonds by repository.userDiamonds.collectAsState()
+    val paymentConfig by repository.paymentConfig.collectAsState()
     val adBanners by repository.adBanners.collectAsState()
     val schoolList = repository.schoolClasses
+    val homeContext = LocalContext.current
+
+    var rootNodeToUnlock by remember { mutableStateOf<com.example.data.FileSystemNode?>(null) }
+    var rootPendingActionAfterUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showHomeDiamondStore by remember { mutableStateOf(false) }
+
+    if (rootNodeToUnlock != null) {
+        val node = rootNodeToUnlock!!
+        val effectivePriceInr = node.effectiveBundlePrice
+        val effectiveDiamondPrice = node.effectiveBundleDiamondPrice
+        val folderIdsToGrant = remember(node) {
+            listOf(node.id, node.title, node.fullPath).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        }
+        val folderPathsToGrant = remember(node) {
+            listOf(node.fullPath, node.firestorePath).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        }
+
+        DualUnlockItemDialog(
+            itemTitle = node.title,
+            itemSubtitle = "Unlock full access to all mock tests, PYQs & practice sets inside '${node.title}'.",
+            isFolder = true,
+            priceInr = effectivePriceInr,
+            diamondPrice = effectiveDiamondPrice,
+            studentDiamonds = userDiamonds,
+            paymentConfig = paymentConfig,
+            paymentMode = node.resolvedPaymentMode,
+            allowCash = node.isCashAllowed,
+            allowDiamonds = node.isDiamondsAllowed,
+            onDismiss = {
+                rootNodeToUnlock = null
+                rootPendingActionAfterUnlock = null
+            },
+            onUnlockWithDiamonds = { expMillis, diamondCost ->
+                val unlocked = repository.unlockFolderWithDiamonds(
+                    folderIdsToUnlock = folderIdsToGrant,
+                    diamondPrice = diamondCost,
+                    bundleFolderPaths = folderPathsToGrant,
+                    bundleTestIds = node.bundleTestIds,
+                    expiryMillis = expMillis
+                )
+                if (unlocked) {
+                    val nextAction = rootPendingActionAfterUnlock
+                    rootNodeToUnlock = null
+                    rootPendingActionAfterUnlock = null
+                    android.widget.Toast.makeText(
+                        homeContext,
+                        "🎉 ${node.title} Full Batch is now Unlocked!",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    nextAction?.invoke()
+                }
+            },
+            onOpenDiamondStore = {
+                showHomeDiamondStore = true
+            },
+            onUpiPaymentSuccess = { expMillis, _ ->
+                folderIdsToGrant.forEach { id ->
+                    repository.unlockFolderPurchase(
+                        folderIdOrPath = id,
+                        bundleFolderPath = node.fullPath,
+                        bundleTestIds = node.bundleTestIds,
+                        expiryMillis = expMillis
+                    )
+                }
+                val nextAction = rootPendingActionAfterUnlock
+                rootNodeToUnlock = null
+                rootPendingActionAfterUnlock = null
+                android.widget.Toast.makeText(
+                    homeContext,
+                    "🎉 Payment Successful! ${node.title} Full Batch is now Unlocked!",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                nextAction?.invoke()
+            },
+            onBrowseFreeDemos = if (node.hasAnyDemoTests) {
+                {
+                    val nextAction = rootPendingActionAfterUnlock
+                    rootNodeToUnlock = null
+                    rootPendingActionAfterUnlock = null
+                    nextAction?.invoke()
+                }
+            } else null
+        )
+    }
+
+    if (showHomeDiamondStore) {
+        BuyDiamondsStoreDialog(
+            studentDiamonds = userDiamonds,
+            paymentConfig = paymentConfig,
+            onDismiss = { showHomeDiamondStore = false },
+            onPackagePurchased = { pack ->
+                repository.creditPurchasedDiamonds(pack.diamonds, pack.id, pack.priceInr)
+                showHomeDiamondStore = false
+                android.widget.Toast.makeText(
+                    homeContext,
+                    "🎉 Payment Successful! +${pack.diamonds} 💎 Diamonds added to your wallet!",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        )
+    }
 
     val skillTracks = remember {
         listOf(
@@ -95,9 +207,12 @@ fun LessonScreen(
             LaunchedEffect(pagerState, adBanners.size) {
                 while (true) {
                     delay(4500)
-                    if (adBanners.isNotEmpty()) {
-                        val nextPage = (pagerState.currentPage + 1) % adBanners.size
-                        pagerState.animateScrollToPage(nextPage)
+                    val count = adBanners.size
+                    if (count > 1) {
+                        val nextPage = (pagerState.currentPage + 1) % count
+                        try {
+                            pagerState.animateScrollToPage(nextPage)
+                        } catch (_: Exception) {}
                     }
                 }
             }
@@ -111,7 +226,7 @@ fun LessonScreen(
                     state = pagerState,
                     modifier = Modifier.fillMaxWidth()
                 ) { page ->
-                    val banner = adBanners[page]
+                    val banner = adBanners.getOrNull(page) ?: return@HorizontalPager
                     CustomAdminBannerItem(
                         banner = banner,
                         onFeatureClick = onFeatureClick
@@ -240,9 +355,15 @@ fun LessonScreen(
                         } else {
                             val nodeLookup = remember(itemsToRender, fileSystemNodes) {
                                 itemsToRender.associate { item ->
-                                    item.id to fileSystemNodes.firstOrNull {
+                                    val candidates = fileSystemNodes.filter {
                                         it.id == item.id || it.title.equals(item.name, ignoreCase = true)
                                     }
+                                    item.id to (
+                                        candidates.firstOrNull { it.depth <= 2 && it.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) && (it.isLocked || it.effectiveBundlePrice > 0 || it.effectiveBundleDiamondPrice > 0) }
+                                            ?: candidates.firstOrNull { it.depth <= 2 && it.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) }
+                                            ?: candidates.firstOrNull { it.isLocked || it.effectiveBundlePrice > 0 || it.effectiveBundleDiamondPrice > 0 }
+                                            ?: candidates.firstOrNull()
+                                        )
                                 }
                             }
                             for (rowIndex in 0 until (itemsToRender.size + 1) / 2) {
@@ -259,12 +380,22 @@ fun LessonScreen(
                                             Box(modifier = Modifier.weight(1f)) {
                                                 val matchingNode = nodeLookup[item.id]
                                                 val rawIcon = matchingNode?.iconType?.ifBlank { matchingNode.iconName }?.ifBlank { item.iconType } ?: item.iconType
+                                                val customBadgeText = matchingNode?.badgeText?.trim()?.takeIf {
+                                                    it.isNotBlank() &&
+                                                        !it.contains("Demo", ignoreCase = true) &&
+                                                        !it.contains("🔒") &&
+                                                        !it.contains("₹") &&
+                                                        !it.contains("💎")
+                                                }
+                                                val customBadgeColor = if (customBadgeText != null) matchingNode?.badgeColor?.ifBlank { null } else null
                                                 ExamCard(
                                                     name = item.name,
                                                     iconType = resolveFolderIconType(rawIcon, item.name),
-                                                    onClick = { onExamClick(item) },
-                                                    badgeText = matchingNode?.badgeText?.ifBlank { null },
-                                                    badgeColor = matchingNode?.badgeColor?.ifBlank { null },
+                                                    onClick = {
+                                                        onExamClick(item)
+                                                    },
+                                                    badgeText = customBadgeText,
+                                                    badgeColor = customBadgeColor,
                                                     iconBgColorHex = matchingNode?.iconBgColor?.ifBlank { null },
                                                     iconUrl = matchingNode?.iconUrl?.takeIf {
                                                         it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
@@ -383,32 +514,34 @@ fun LessonScreen(
                                                     color = Color.White,
                                                     border = androidx.compose.foundation.BorderStroke(1.2.dp, cardBorder.copy(alpha = 0.5f))
                                                 ) {
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .background(
-                                                                Brush.verticalGradient(
-                                                                    listOf(cardBg, Color.White)
+                                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .background(
+                                                                    Brush.verticalGradient(
+                                                                        listOf(cardBg, Color.White)
+                                                                    )
                                                                 )
+                                                                .padding(horizontal = 6.dp, vertical = 14.dp),
+                                                            horizontalAlignment = Alignment.CenterHorizontally
+                                                        ) {
+                                                            SubjectStaticPic(
+                                                                iconType = item.iconType,
+                                                                subjectName = item.name,
+                                                                modifier = Modifier.size(44.dp)
                                                             )
-                                                            .padding(horizontal = 6.dp, vertical = 14.dp),
-                                                        horizontalAlignment = Alignment.CenterHorizontally
-                                                    ) {
-                                                        SubjectStaticPic(
-                                                            iconType = item.iconType,
-                                                            subjectName = item.name,
-                                                            modifier = Modifier.size(44.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.height(8.dp))
-                                                        Text(
-                                                            text = item.name,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            color = AceTextDark,
-                                                            maxLines = 1,
-                                                            softWrap = false,
-                                                            textAlign = TextAlign.Center
-                                                        )
+                                                            Spacer(modifier = Modifier.height(8.dp))
+                                                            Text(
+                                                                text = item.name,
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                color = AceTextDark,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                textAlign = TextAlign.Center
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -695,9 +828,11 @@ fun LessonScreen(
                                 modifier = Modifier.size(14.dp)
                             )
                         }
+                        val studiedMinsPart = todayStudySeconds / 60
+                        val studiedSecsPart = todayStudySeconds % 60
                         Text(
-                            text = "$todayStudyMinutes / $dailyStudyTargetMinutes Minutes",
-                            fontSize = 22.sp,
+                            text = "${studiedMinsPart}m %02ds / $dailyStudyTargetMinutes Min".format(studiedSecsPart),
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White
                         )
@@ -736,8 +871,9 @@ fun LessonScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Progress Bar
-                val progressFraction = (todayStudyMinutes.toFloat() / dailyStudyTargetMinutes.toFloat()).coerceIn(0f, 1f)
+                // Progress Bar based on exact foreground seconds
+                val totalTargetSecs = (dailyStudyTargetMinutes * 60).coerceAtLeast(1)
+                val progressFraction = (todayStudySeconds.toFloat() / totalTargetSecs.toFloat()).coerceIn(0f, 1f)
                 LinearProgressIndicator(
                     progress = { progressFraction },
                     modifier = Modifier
@@ -751,13 +887,26 @@ fun LessonScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 val progressPercent = (progressFraction * 100).toInt()
-                val remainingMins = (dailyStudyTargetMinutes - todayStudyMinutes).coerceAtLeast(0)
-                Text(
-                    text = "🔥 $progressPercent% completed today • ${if (remainingMins > 0) "$remainingMins mins to reach daily goal!" else "Daily goal achieved! Awesome work!"}",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.95f)
-                )
+                val remainingSecs = (totalTargetSecs - todayStudySeconds).coerceAtLeast(0)
+                val remainingMins = (remainingSecs + 59) / 60
+                val targetDiamonds = remember(dailyStudyTargetMinutes, studyRewardDiamondsPerHour, customTargetRewardMap) {
+                    repository.calculateDailyTargetDiamondReward(dailyStudyTargetMinutes)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "🔥 $progressPercent% completed • ${if (remainingSecs > 0) "$remainingMins mins left for +$targetDiamonds " else "Goal achieved! +$targetDiamonds "}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.95f)
+                    )
+                    CyanDiamondIcon(modifier = Modifier.size(13.dp))
+                    Text(
+                        text = if (remainingSecs > 0) "!" else " earned!",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.95f)
+                    )
+                }
             }
         }
 
@@ -1237,30 +1386,37 @@ fun SubjectStaticPic(
     subjectName: String,
     modifier: Modifier = Modifier
 ) {
-    val icon = when (iconType.lowercase()) {
-        "math", "quant", "calculator" -> Icons.Default.Calculate
-        "history", "book" -> Icons.Default.HistoryEdu
-        "science", "physics", "chemistry", "biology" -> Icons.Default.Science
-        "english", "language" -> Icons.Default.MenuBook
-        "geography", "globe" -> Icons.Default.Public
-        "polity", "constitution" -> Icons.Default.AccountBalance
-        "economy", "finance" -> Icons.Default.TrendingUp
-        "reasoning", "brain" -> Icons.Default.Psychology
-        "computer", "code" -> Icons.Default.Computer
-        else -> Icons.Default.AutoStories
+    val resolvedType = com.example.ui.components.resolveFolderIconType(iconType, subjectName)
+    val (bgColor, borderColor) = when (resolvedType) {
+        "atom", "physics", "science" -> Color(0xFFE0F2FE) to Color(0xFF7DD3FC)
+        "dna", "bio" -> Color(0xFFDCFCE7) to Color(0xFF86EFAC)
+        "flask", "chem" -> Color(0xFFF3E8FF) to Color(0xFFD8B4FE)
+        "calculate", "pi", "math" -> Color(0xFFFEF3C7) to Color(0xFFFDE68A)
+        "psychology", "brain", "reasoning" -> Color(0xFFFCE7F3) to Color(0xFFF9A8D4)
+        "globe", "geo" -> Color(0xFFE0E7FF) to Color(0xFFA5B4FC)
+        "helmet", "hist" -> Color(0xFFFFEDD5) to Color(0xFFFDBA74)
+        "gavel", "polity" -> Color(0xFFFEE2E2) to Color(0xFFFCA5A5)
+        "rupee", "econ" -> Color(0xFFECFCCB) to Color(0xFFBEF264)
+        "computer" -> Color(0xFFCCFBF1) to Color(0xFF5EEAD4)
+        "leaf", "env" -> Color(0xFFD1FAE5) to Color(0xFF6EE7B7)
+        "landmark", "gk" -> Color(0xFFFEF9C3) to Color(0xFFFDE047)
+        "book", "teacher" -> Color(0xFFEDE9FE) to Color(0xFFC4B5FD)
+        "certificate", "psssb" -> Color(0xFFFFF1F2) to Color(0xFFFECDD3)
+        "school", "10th" -> Color(0xFFE0F2FE) to Color(0xFF93C5FD)
+        "rocket", "neet_jee" -> Color(0xFFFFEDD5) to Color(0xFFFED7AA)
+        else -> Color(0xFFF0FDF4) to Color(0xFFBBF7D0)
     }
     Surface(
         shape = CircleShape,
-        color = Color(0xFFF0FDF4),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBBF7D0)),
+        color = bgColor,
+        border = androidx.compose.foundation.BorderStroke(1.2.dp, borderColor),
         modifier = modifier
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = subjectName,
-                tint = AceGreen,
-                modifier = Modifier.fillMaxSize(0.56f)
+            com.example.ui.components.AceCategoryVectorIcon(
+                iconType = resolvedType,
+                folderName = subjectName,
+                modifier = Modifier.fillMaxSize(0.64f)
             )
         }
     }

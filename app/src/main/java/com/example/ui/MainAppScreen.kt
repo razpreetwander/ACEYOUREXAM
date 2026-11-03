@@ -18,6 +18,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -197,6 +199,7 @@ fun MainAppScreen(
     val reminderActive by repository.reminderActive.collectAsState()
     val reminderHour by repository.reminderHour.collectAsState()
     val reminderMinute by repository.reminderMinute.collectAsState()
+    var setTargetInitialTab by remember { mutableStateOf(0) }
 
     val launchTestWithRewardAd: (String) -> Unit = { testTitle ->
         if (accessControlState.isRestricted || !accessControlState.canAttemptExams) {
@@ -349,6 +352,7 @@ fun MainAppScreen(
                                     currentTab = AppTab.CHAT
                                 },
                                 onTargetClick = {
+                                    setTargetInitialTab = 0
                                     navigateTo(ScreenRoute.SET_TARGET)
                                 }
                             )
@@ -421,7 +425,14 @@ fun MainAppScreen(
                                                 navigateTo(ScreenRoute.VIDEO_SESSIONS)
                                             }
                                             "all_subjects" -> navigateTo(ScreenRoute.ALL_SUBJECTS)
-                                            "set_target" -> navigateTo(ScreenRoute.SET_TARGET)
+                                            "set_target" -> {
+                                                setTargetInitialTab = 1
+                                                navigateTo(ScreenRoute.SET_TARGET)
+                                            }
+                                            "buy_diamonds" -> {
+                                                setTargetInitialTab = 0
+                                                navigateTo(ScreenRoute.SET_TARGET)
+                                            }
                                         }
                                     }
                                 )
@@ -503,6 +514,10 @@ fun MainAppScreen(
                                                 activeExamIcon = "trophy"
                                                 isSubjectModeActive = false
                                                 navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                            }
+                                            "buy_diamonds" -> {
+                                                setTargetInitialTab = 0
+                                                navigateTo(ScreenRoute.SET_TARGET)
                                             }
                                         }
                                     },
@@ -706,7 +721,8 @@ fun MainAppScreen(
                                 routeBackStack.clear()
                                 currentRoute = ScreenRoute.MAIN
                                 currentTab = AppTab.FOCUS
-                            }
+                            },
+                            initialTab = setTargetInitialTab
                         )
                     }
                 }
@@ -915,4 +931,382 @@ fun MainAppScreen(
             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
         )
     }
+
+    // Global Real-Time Force Update & Version Gate Modal
+    val versionControlState by repository.appVersionControlState.collectAsState()
+    var dismissedOptionalVersion by remember { mutableStateOf("") }
+    val isMandatoryUpdate = versionControlState.isMandatoryForceUpdateRequired
+    val showVersionUpdateModal = isMandatoryUpdate ||
+        (versionControlState.isAnyUpdateAvailable && dismissedOptionalVersion != versionControlState.latestVersionName)
+
+    if (showVersionUpdateModal) {
+        ForceAppUpdateDialog(
+            state = versionControlState,
+            isMandatory = isMandatoryUpdate,
+            onDismissOptional = {
+                if (!isMandatoryUpdate) {
+                    dismissedOptionalVersion = versionControlState.latestVersionName
+                }
+            }
+        )
+    }
 }
+
+@Composable
+fun ForceAppUpdateDialog(
+    state: AppVersionControlState,
+    isMandatory: Boolean,
+    onDismissOptional: () -> Unit
+) {
+    val context = LocalContext.current
+    BackHandler(enabled = isMandatory) {
+        // Strictly block back press when mandatory force update is active
+    }
+
+    fun openExternalUrl(rawUrl: String) {
+        val cleanUrl = rawUrl.trim().ifBlank {
+            "https://play.google.com/store/apps/details?id=${context.packageName}"
+        }
+        try {
+            val uri = android.net.Uri.parse(
+                if (cleanUrl.startsWith("http://", true) || cleanUrl.startsWith("https://", true) || cleanUrl.startsWith("market://", true)) {
+                    cleanUrl
+                } else {
+                    "https://$cleanUrl"
+                }
+            )
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(
+                context,
+                "Please update AceYourExam to v${state.latestVersionName}",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = {
+            if (!isMandatory) onDismissOptional()
+        },
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = !isMandatory,
+            dismissOnClickOutside = !isMandatory,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xCC06221A))
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            // 3D Outer Card Container
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .padding(bottom = 6.dp)
+            ) {
+                // 3D Deep Emerald Bottom Bevel Shadow
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .offset(y = 6.dp)
+                        .background(
+                            color = Color(0xFF063326),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
+                        )
+                )
+
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                    color = Color.White,
+                    border = androidx.compose.foundation.BorderStroke(2.5.dp, Color(0xFF16A34A)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        // ================= TOP EMERALD & GOLD HERO BANNER =================
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0xFF0F4739),
+                                            Color(0xFF14532D)
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                // Top Status Pill
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                                    color = if (isMandatory) Color(0xFFFEF3C7) else Color(0xFFDCFCE7),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isMandatory) Color(0xFFF59E0B) else Color(0xFF4ADE80)
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (isMandatory) "⚡ MANDATORY UPDATE REQUIRED" else "✨ NEW VERSION AVAILABLE",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (isMandatory) Color(0xFFB45309) else Color(0xFF166534),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                // 3D Icon Circle
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .background(
+                                            color = Color(0x26FFFFFF),
+                                            shape = androidx.compose.foundation.shape.CircleShape
+                                        )
+                                        .padding(6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                        color = Color(0xFF22C55E),
+                                        border = androidx.compose.foundation.BorderStroke(2.dp, Color.White),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "🚀",
+                                                fontSize = 28.sp
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                Text(
+                                    text = state.updateTitle.ifBlank { "New Update Available! 🚀" },
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                // Version Comparison Pill (Old vs New)
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                    color = Color(0x33000000),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x4D86EFAC))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Old: v${state.currentVersionName} (#${state.currentVersionCode})",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFFCA5A5)
+                                        )
+                                        Text(
+                                            text = "➔",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFFFDE047)
+                                        )
+                                        Text(
+                                            text = "New: v${state.latestVersionName} (#${state.latestVersionCode})",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF86EFAC)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // ================= BODY CONTENT =================
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp)
+                        ) {
+                            // Update Message
+                            Text(
+                                text = state.updateMessage,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF334155),
+                                lineHeight = 20.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (state.whatsNew.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                // What's New Card
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                                    color = Color(0xFFF0FDF4),
+                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFFBBF7D0)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Text(
+                                            text = "WHAT'S NEW IN VERSION ${state.latestVersionName.uppercase()}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFF166534)
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        state.whatsNew.forEach { item ->
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 3.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Text(
+                                                    text = "•",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = Color(0xFF16A34A),
+                                                    modifier = Modifier.padding(end = 6.dp)
+                                                )
+                                                Text(
+                                                    text = item,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFF1E293B),
+                                                    lineHeight = 18.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(18.dp))
+
+                            // Primary 3D Tactile "Update App Now" Button
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp)
+                                    .bouncyClick {
+                                        val targetUrl = if (state.apkDirectUrl.isNotBlank() && state.updateUrl.isBlank()) {
+                                            state.apkDirectUrl
+                                        } else {
+                                            state.updateUrl
+                                        }
+                                        openExternalUrl(targetUrl)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .offset(y = 4.dp)
+                                        .background(
+                                            color = Color(0xFF14532D),
+                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+                                        )
+                                )
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                                    color = Color(0xFF16A34A),
+                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF86EFAC)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 14.dp, horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "🚀 Update to Latest Version Now",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Optional Direct APK Download Button if apkDirectUrl is configured in Firebase
+                            if (state.apkDirectUrl.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = { openExternalUrl(state.apkDirectUrl) },
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF0F4739)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "📥 Download New APK Directly",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F4739),
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (isMandatory) {
+                                // Non-dismissible Warning Banner
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                    color = Color(0xFFFEF2F2),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFECACA)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "🔒 Purana Version (v${state.currentVersionName}) ab band ho chuka hai. App chalaane ke liye naya version install karna zaroori hai.",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB91C1C),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        lineHeight = 16.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = onDismissOptional,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Remind Me Later",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF64748B)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

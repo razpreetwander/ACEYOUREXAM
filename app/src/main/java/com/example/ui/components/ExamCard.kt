@@ -149,7 +149,7 @@ fun ExamCard(
                 .padding(horizontal = 12.dp, vertical = 12.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(end = if (!badgeText.isNullOrBlank()) 30.dp else 0.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Exam Category Icon Container with 3D Ring
@@ -178,33 +178,37 @@ fun ExamCard(
 
                 Spacer(modifier = Modifier.width(10.dp))
 
-                Text(
-                    text = name,
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AceTextDark,
-                    maxLines = 3,
-                    softWrap = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (!badgeText.isNullOrBlank()) {
-                val bBgColor = parseHexColor(badgeColor, accentColor)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 2.dp, y = (-2).dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(bBgColor)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center
                 ) {
+                    if (!badgeText.isNullOrBlank()) {
+                        val bBgColor = parseHexColor(badgeColor, accentColor)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(bBgColor)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                color = Color.White,
+                                fontSize = 8.sp,
+                                lineHeight = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+
                     Text(
-                        text = badgeText,
-                        color = Color.White,
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold
+                        text = name,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AceTextDark,
+                        maxLines = 3,
+                        softWrap = true
                     )
                 }
             }

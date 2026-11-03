@@ -5,9 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,6 +32,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -189,6 +192,7 @@ fun FriendsScreen(
     val myBgThemeIndex by repository.userBgThemeIndex.collectAsState()
     val myAvatarCropMode by repository.userAvatarCropMode.collectAsState()
     val chatNotificationsEnabled by repository.chatNotificationsEnabled.collectAsState()
+    val customQuickChips by repository.chatCustomQuickChips.collectAsState()
 
     var selectedTab by remember { mutableStateOf(ChatMainTab.CHATS) }
     var activeUserId by remember { mutableStateOf<String?>(initialActiveUserId) }
@@ -205,6 +209,7 @@ fun FriendsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchBarExpanded by remember { mutableStateOf(false) }
     var showChatNotificationsDialog by remember { mutableStateOf(false) }
+    var userToDeleteFriend by remember { mutableStateOf<DirectChatUser?>(null) }
 
     // Phone Contacts state hoisted so both Chats & Requests search across Phone Contacts + App Users
     var phoneContacts by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -349,6 +354,11 @@ fun FriendsScreen(
                 messages = messages,
                 testAttempts = testAttempts,
                 showQuickChips = chatQuickChipsEnabled,
+                customQuickChips = customQuickChips,
+                onAddQuickChip = { repository.addCustomQuickChip(it) },
+                onUpdateQuickChip = { idx, txt -> repository.updateCustomQuickChip(idx, txt) },
+                onRemoveQuickChip = { repository.removeCustomQuickChip(it) },
+                onResetQuickChips = { repository.resetCustomQuickChips() },
                 enterToSend = chatEnterToSend,
                 onBack = { activeUserId = null },
                 onSendMessage = { text, replySender, replyText ->
@@ -360,11 +370,19 @@ fun FriendsScreen(
                 onDeleteMessage = { messageId ->
                     repository.deleteDirectMessage(activeUser.id, messageId)
                 },
+                onDeleteMessages = { messageIds ->
+                    repository.deleteDirectMessages(activeUser.id, messageIds)
+                    Toast.makeText(context, "${messageIds.size} message(s) deleted", Toast.LENGTH_SHORT).show()
+                },
                 onEditMessage = { messageId, newText ->
                     repository.editDirectMessage(activeUser.id, messageId, newText)
                 },
                 onClearChat = {
                     repository.clearChatHistory(activeUser.id)
+                    Toast.makeText(context, "Chat cleared permanently", Toast.LENGTH_SHORT).show()
+                },
+                onDeleteFriend = {
+                    userToDeleteFriend = activeUser
                 },
                 onBlockUser = {
                     val blockedName = activeUser.name
@@ -432,7 +450,7 @@ fun FriendsScreen(
                         // Compact Search Icon + Notification Bell Icon with Badge
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             // Compact Search Icon Button (expands full search bar on tap)
                             Box(
@@ -868,6 +886,78 @@ fun FriendsScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ================= DELETE FRIEND CONFIRMATION DIALOG (TRASH ICON + DELETE FOREVER) =================
+        userToDeleteFriend?.let { targetFriend ->
+            Dialog(onDismissRequest = { userToDeleteFriend = null }) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White,
+                    border = BorderStroke(2.dp, Color(0xFFEF4444)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFFEE2E2),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.DeleteForever, contentDescription = null, tint = Color(0xFFEF4444))
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Delete Friend ${targetFriend.name}?",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF0F172A)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "${targetFriend.name} (${targetFriend.uidDisplay}) will be removed from your active Chats list and moved to 'Deleted Friends' in Chat Settings. You can restore them anytime from Settings -> Chat Settings.",
+                            fontSize = 13.sp,
+                            color = Color(0xFF475569),
+                            lineHeight = 18.sp
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { userToDeleteFriend = null },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Cancel", color = Color(0xFF475569), fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = {
+                                    repository.deleteFriend(targetFriend.id)
+                                    if (activeUserId == targetFriend.id) {
+                                        activeUserId = null
+                                    }
+                                    userToDeleteFriend = null
+                                    Toast.makeText(
+                                        context,
+                                        "${targetFriend.name} moved to Deleted Friends in Chat Settings",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Delete Forever", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -2214,6 +2304,24 @@ private fun ChatsListContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        if (user.unreadCount > 0) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = AceGreen,
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (user.unreadCount > 9) "9+" else user.unreadCount.toString(),
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2773,13 +2881,20 @@ private fun DirectMessagingScreen(
     messages: List<ChatMessage>,
     testAttempts: List<TestAttemptRecord>,
     showQuickChips: Boolean = true,
+    customQuickChips: List<String> = emptyList(),
+    onAddQuickChip: (String) -> Unit = {},
+    onUpdateQuickChip: (Int, String) -> Unit = { _, _ -> },
+    onRemoveQuickChip: (Int) -> Unit = {},
+    onResetQuickChips: () -> Unit = {},
     enterToSend: Boolean = false,
     onBack: () -> Unit,
     onSendMessage: (String, String?, String?) -> Unit,
     onAddReaction: (String, String) -> Unit,
     onDeleteMessage: (String) -> Unit,
+    onDeleteMessages: (Collection<String>) -> Unit = {},
     onEditMessage: (String, String) -> Unit,
     onClearChat: () -> Unit,
+    onDeleteFriend: () -> Unit = {},
     onBlockUser: () -> Unit,
     onOpenProfile: () -> Unit
 ) {
@@ -2789,23 +2904,129 @@ private fun DirectMessagingScreen(
     var showAttachmentsMenu by remember { mutableStateOf(false) }
     var showScoreCardPickerDialog by remember { mutableStateOf(false) }
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
+    var showClearChatConfirmDialog by remember { mutableStateOf(false) }
+    var showCustomizeChipsDialog by remember { mutableStateOf(false) }
+    var showHeaderMoreMenu by remember { mutableStateOf(false) }
+    var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedScoreCardMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var selectedPhotoMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var selectedPdfMessage by remember { mutableStateOf<ChatMessage?>(null) }
+
+    BackHandler(enabled = selectedMessageIds.isNotEmpty()) {
+        selectedMessageIds = emptySet()
+    }
 
     val inputFocusRequester = remember { FocusRequester() }
 
-    // Voice Note Recording state
+    // Real Voice Note Recording state with MediaRecorder
     var isRecordingAudio by remember { mutableStateOf(false) }
     var recordingDuration by remember { mutableIntStateOf(0) }
+    var activeRecorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
+    var activeVoiceFile by remember { mutableStateOf<java.io.File?>(null) }
 
     val listState = rememberLazyListState()
+    val chatCoroutineScope = rememberCoroutineScope()
+    val showScrollToBottomButton by remember {
+        derivedStateOf { listState.canScrollForward }
+    }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
 
-    // 1. Real System PDF Picker (OpenDocument)
+    fun startRealAudioRecording() {
+        try {
+            val outFile = java.io.File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+            val recorder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                android.media.MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                android.media.MediaRecorder()
+            }
+            recorder.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioEncodingBitRate(64000)
+            recorder.setAudioSamplingRate(22050)
+            recorder.setOutputFile(outFile.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            activeRecorder = recorder
+            activeVoiceFile = outFile
+            recordingDuration = 0
+            isRecordingAudio = true
+        } catch (e: Exception) {
+            isRecordingAudio = false
+            activeRecorder = null
+            activeVoiceFile = null
+            Toast.makeText(context, "Could not start microphone: ${e.localizedMessage ?: "Error"}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun stopAndSendRealAudioRecording(send: Boolean) {
+        val dur = recordingDuration
+        val rec = activeRecorder
+        val file = activeVoiceFile
+        isRecordingAudio = false
+        activeRecorder = null
+        activeVoiceFile = null
+        try {
+            rec?.stop()
+        } catch (_: Exception) {}
+        try {
+            rec?.release()
+        } catch (_: Exception) {}
+
+        if (send && file != null && file.exists() && file.length() > 0L) {
+            val bytes = try { file.readBytes() } catch (_: Exception) { null }
+            val b64 = if (bytes != null && bytes.size <= 700_000) {
+                android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            } else ""
+            val durLabel = "0:${dur.coerceAtLeast(1).toString().padStart(2, '0')}"
+            val msgPayload = buildString {
+                append("🎙️ Voice Note ($durLabel)")
+                append("\n[[VOICE_URI:${file.absolutePath}]]")
+                if (b64.isNotBlank()) {
+                    append("\n[[VOICE_DATA:$b64]]")
+                }
+            }
+            onSendMessage(msgPayload, null, null)
+            Toast.makeText(context, "Voice note sent! 🎙️", Toast.LENGTH_SHORT).show()
+        } else if (!send) {
+            try { file?.delete() } catch (_: Exception) {}
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                activeRecorder?.stop()
+            } catch (_: Exception) {}
+            try {
+                activeRecorder?.release()
+            } catch (_: Exception) {}
+        }
+    }
+
+    val audioPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startRealAudioRecording()
+        } else {
+            Toast.makeText(context, "Microphone permission is required to record voice notes", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // 1. Real System PDF Picker (OpenDocument) — encodes PDF so both sender & receiver can open & save
     val pdfPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
             var pdfName = "Study_Note.pdf"
             try {
                 context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -2817,12 +3038,13 @@ private fun DirectMessagingScreen(
             } catch (_: Exception) {
                 pdfName = uri.lastPathSegment ?: "Study_Note.pdf"
             }
-            onSendMessage("📄 [PDF Note Shared: $pdfName]", null, null)
+            val payload = buildPdfAttachmentMessage(context, uri, pdfName)
+            onSendMessage(payload, null, null)
             Toast.makeText(context, "PDF Note shared: $pdfName", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // 2. Real System Photo Picker (PickVisualMedia)
+    // 2. Real System Photo Picker (PickVisualMedia) — encodes image so both sender & receiver can open & save
     val photoPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -2833,14 +3055,20 @@ private fun DirectMessagingScreen(
                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (_: Exception) {}
-            onSendMessage("📷 [Photo Shared]\n$uri", null, null)
-            Toast.makeText(context, "Photo shared! 📷", Toast.LENGTH_SHORT).show()
+            val b64 = encodePhotoUriToBase64(context, uri)
+            val payload = if (!b64.isNullOrBlank()) {
+                "📷 [Photo Shared]\n$uri\n[[PHOTO_DATA:$b64]]"
+            } else {
+                "📷 [Photo Shared]\n$uri"
+            }
+            onSendMessage(payload, null, null)
+            Toast.makeText(context, "Photo shared! Tap photo anytime to open or save 📷", Toast.LENGTH_SHORT).show()
         }
     }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            listState.animateScrollToItem(messages.size)
         }
     }
 
@@ -2860,7 +3088,7 @@ private fun DirectMessagingScreen(
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     LaunchedEffect(isImeVisible) {
         if (isImeVisible && messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            listState.animateScrollToItem(messages.size)
         }
     }
 
@@ -2871,127 +3099,257 @@ private fun DirectMessagingScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Chat Header with WhatsApp-like Last Seen, Bio, Clear Chat & Block Button
+        // Chat Header with Multi-Select Mode OR Profile + 3-Dots Menu (Clear Chat, Delete Friend, Block)
         Surface(
-            color = Color.White,
+            color = if (selectedMessageIds.isNotEmpty()) Color(0xFFF0FDF4) else Color.White,
             shadowElevation = 2.dp
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = AceTextDark)
-                }
-
+            if (selectedMessageIds.isNotEmpty()) {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenProfile() }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    UserAvatarBox(
-                        userCharId = user.userCharId,
-                        userPoseIndex = user.userPoseIndex,
-                        avatarBgColor = user.avatarBgColor,
-                        photoUrl = user.photoUrl,
-                        name = user.name,
-                        bgThemeIndex = user.bgThemeIndex,
-                        avatarCropMode = user.avatarCropMode,
-                        modifier = Modifier.size(40.dp)
-                    )
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = user.name,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AceTextDark,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFFF0FDF4),
-                                border = BorderStroke(1.dp, Color(0xFFBBF7D0))
-                            ) {
-                                Text(
-                                    text = user.uidDisplay,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = AceGreenDark,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                )
-                            }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { selectedMessageIds = emptySet() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel Selection", tint = AceTextDark)
                         }
-                        // Real Online / Last Seen Status
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (user.isOnline) "online • ${user.targetExam}" else "${user.lastSeen} • ${user.targetExam}",
-                            fontSize = 11.sp,
-                            color = if (user.isOnline) Color(0xFF16A34A) else Color(0xFF64748B),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "${selectedMessageIds.size} Selected",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0F4739)
                         )
-                        // Instagram-style Bio in Chat Header
-                        if (user.bio.isNotBlank()) {
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                val allIds = messages.map { it.id }.toSet()
+                                selectedMessageIds = if (selectedMessageIds.size == allIds.size) emptySet() else allIds
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SelectAll,
+                                contentDescription = "Select All Messages",
+                                tint = Color(0xFF0F4739)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val idsToDelete = selectedMessageIds.toList()
+                                selectedMessageIds = emptySet()
+                                onDeleteMessages(idsToDelete)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteForever,
+                                contentDescription = "Delete Selected",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = user.bio,
-                                fontSize = 11.sp,
-                                color = Color(0xFF334155),
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Delete",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
                             )
                         }
                     }
                 }
-
-                // Clear / Delete Chat Button
-                IconButton(
-                    onClick = onClearChat,
-                    modifier = Modifier.size(38.dp)
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.Default.DeleteOutline,
-                        contentDescription = "Clear Chat",
-                        tint = Color(0xFF64748B),
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = AceTextDark)
+                    }
 
-                // Block Friend Button (next to Delete Chat)
-                IconButton(
-                    onClick = { showBlockConfirmDialog = true },
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Block,
-                        contentDescription = "Block Student",
-                        tint = Color(0xFFEF4444),
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onOpenProfile() }
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UserAvatarBox(
+                            userCharId = user.userCharId,
+                            userPoseIndex = user.userPoseIndex,
+                            avatarBgColor = user.avatarBgColor,
+                            photoUrl = user.photoUrl,
+                            name = user.name,
+                            bgThemeIndex = user.bgThemeIndex,
+                            avatarCropMode = user.avatarCropMode,
+                            modifier = Modifier.size(40.dp)
+                        )
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = user.name,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AceTextDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFF0FDF4),
+                                    border = BorderStroke(1.dp, Color(0xFFBBF7D0))
+                                ) {
+                                    Text(
+                                        text = user.uidDisplay,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = AceGreenDark,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            // Real Online / Last Seen Status
+                            Text(
+                                text = if (user.isOnline) "online • ${user.targetExam}" else "${user.lastSeen} • ${user.targetExam}",
+                                fontSize = 11.sp,
+                                color = if (user.isOnline) Color(0xFF16A34A) else Color(0xFF64748B),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            // Instagram-style Bio in Chat Header
+                            if (user.bio.isNotBlank()) {
+                                Text(
+                                    text = user.bio,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF334155),
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // 3-Dots Menu Button for Clear Chat, Delete Friend, and Block
+                    Box {
+                        IconButton(
+                            onClick = { showHeaderMoreMenu = true },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More Chat Options",
+                                tint = AceTextDark,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showHeaderMoreMenu,
+                            onDismissRequest = { showHeaderMoreMenu = false },
+                            modifier = Modifier.background(Color.White)
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Clear Chat",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF0F172A)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.CleaningServices,
+                                        contentDescription = "Clear Chat",
+                                        tint = Color(0xFFD97706)
+                                    )
+                                },
+                                onClick = {
+                                    showHeaderMoreMenu = false
+                                    showClearChatConfirmDialog = true
+                                }
+                            )
+
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Delete Friend",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFEF4444)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteForever,
+                                        contentDescription = "Delete Friend",
+                                        tint = Color(0xFFEF4444)
+                                    )
+                                },
+                                onClick = {
+                                    showHeaderMoreMenu = false
+                                    onDeleteFriend()
+                                }
+                            )
+
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Block Student",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFEF4444)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Block,
+                                        contentDescription = "Block Student",
+                                        tint = Color(0xFFEF4444)
+                                    )
+                                },
+                                onClick = {
+                                    showHeaderMoreMenu = false
+                                    showBlockConfirmDialog = true
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Messages Stream (with Instagram-style Profile + Bio intro card at top)
-        LazyColumn(
-            state = listState,
+        // Messages Stream (with Instagram-style Profile + Bio intro card at top) + Scroll-to-Bottom Button
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             item(key = "instagram_profile_header_${user.id}") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -3061,40 +3419,109 @@ private fun DirectMessagingScreen(
             }
 
             items(messages, key = { it.id }) { msg ->
+                val isMsgSelected = msg.id in selectedMessageIds
                 MessageBubbleItem(
                     message = msg,
                     otherUserName = user.name,
+                    isSelected = isMsgSelected,
+                    isSelectionMode = selectedMessageIds.isNotEmpty(),
+                    onToggleSelect = {
+                        selectedMessageIds = if (isMsgSelected) {
+                            selectedMessageIds - msg.id
+                        } else {
+                            selectedMessageIds + msg.id
+                        }
+                    },
+                    onLongPressSelect = {
+                        selectedMessageIds = selectedMessageIds + msg.id
+                    },
                     onReply = { replyingToMessage = msg },
                     onEdit = { editingMessage = msg },
                     onReact = { emoji -> onAddReaction(msg.id, emoji) },
                     onDelete = { onDeleteMessage(msg.id) },
                     onCopy = {
-                        clipboardManager.setText(AnnotatedString(msg.text.substringBefore("\n[[SCORECARD_DATA:")))
+                        val cleanCopy = msg.text
+                            .substringBefore("\n[[SCORECARD_DATA:")
+                            .substringBefore("\n[[PHOTO_DATA:")
+                            .substringBefore("\n[[PDF_URI:")
+                            .substringBefore("\n[[PDF_DATA:")
+                            .substringBefore("\n[[VOICE_URI:")
+                            .substringBefore("\n[[VOICE_DATA:")
+                        clipboardManager.setText(AnnotatedString(cleanCopy))
                         Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                     },
                     onOpenScoreCardSolutions = {
                         selectedScoreCardMessage = msg
+                    },
+                    onOpenPhoto = {
+                        selectedPhotoMessage = msg
+                    },
+                    onOpenPdf = {
+                        selectedPdfMessage = msg
                     }
                 )
             }
+            }
+
+            // Floating Dropdown-Style Scroll-to-Bottom Button at Bottom-Right when scrolled up
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScrollToBottomButton,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.5.dp, Color(0xFFCBD5E1)),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            chatCoroutineScope.launch {
+                                val targetIndex = (listState.layoutInfo.totalItemsCount - 1)
+                                    .coerceAtLeast(messages.size)
+                                    .coerceAtLeast(0)
+                                listState.animateScrollToItem(targetIndex)
+                            }
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Scroll to bottom",
+                            tint = Color(0xFF0F4739),
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
         }
 
-        // Quick Suggestion Chips (Populates into message input box with cursor at the END of text)
+        // Quick Suggestion Chips (Customizable + Populates into message input box with cursor at the END of text)
         if (showQuickChips) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.White)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val chips = listOf(
-                    "Daily Target done? 🎯",
-                    "Share mock score 📊",
-                    "Doubt in Maths? 📐",
-                    "Polity Quiz ready? 📚",
-                    "Let's focus 25m ⏱️"
-                )
+                val chips = if (customQuickChips.isNotEmpty()) {
+                    customQuickChips
+                } else {
+                    listOf(
+                        "Daily Target done? 🎯",
+                        "Share mock score 📊",
+                        "Doubt in Maths? 📐",
+                        "Polity Quiz ready? 📚",
+                        "Let's focus 25m ⏱️"
+                    )
+                }
                 items(chips) { chip ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -3117,6 +3544,33 @@ private fun DirectMessagingScreen(
                             color = Color(0xFF334155),
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
+                    }
+                }
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFF0FDF4),
+                        border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                        modifier = Modifier.clickable { showCustomizeChipsDialog = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Customize Quick Suggestions",
+                                tint = Color(0xFF0F4739),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Customize",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F4739)
+                            )
+                        }
                     }
                 }
             }
@@ -3229,7 +3683,7 @@ private fun DirectMessagingScreen(
             }
         }
 
-        // Voice Note Recording Indicator
+        // Real Voice Note Recording Indicator with Cancel & Send
         if (isRecordingAudio) {
             Surface(
                 color = Color(0xFFFEF2F2),
@@ -3246,22 +3700,38 @@ private fun DirectMessagingScreen(
                         Icon(Icons.Default.Mic, contentDescription = null, tint = Color(0xFFEF4444))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Recording Voice Note... 0:${recordingDuration.toString().padStart(2, '0')}",
+                            text = "Recording Audio... 0:${recordingDuration.toString().padStart(2, '0')}",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFB91C1C)
                         )
                     }
 
-                    Button(
-                        onClick = {
-                            isRecordingAudio = false
-                            onSendMessage("🎙️ Voice Note (0:${recordingDuration.toString().padStart(2, '0')})", null, null)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                        shape = RoundedCornerShape(10.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Send Voice Note", fontSize = 12.sp)
+                        IconButton(
+                            onClick = { stopAndSendRealAudioRecording(send = false) },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = "Cancel Recording",
+                                tint = Color(0xFF64748B)
+                            )
+                        }
+
+                        Button(
+                            onClick = { stopAndSendRealAudioRecording(send = true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Send Voice", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -3337,7 +3807,23 @@ private fun DirectMessagingScreen(
 
                 Spacer(modifier = Modifier.width(6.dp))
 
-                IconButton(onClick = { isRecordingAudio = !isRecordingAudio }) {
+                IconButton(
+                    onClick = {
+                        if (isRecordingAudio) {
+                            stopAndSendRealAudioRecording(send = true)
+                        } else {
+                            val hasPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                                context,
+                                android.Manifest.permission.RECORD_AUDIO
+                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                startRealAudioRecording()
+                            } else {
+                                audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
+                ) {
                     Icon(
                         Icons.Default.Mic,
                         contentDescription = "Record Voice Note",
@@ -3530,7 +4016,7 @@ private fun DirectMessagingScreen(
         }
     }
 
-    // Shared Scorecard Full Answer Key & Solutions Viewer Dialog
+    // Shared Scorecard Full Answer Key & Solutions Viewer Dialog (View Only — No Save to Phone)
     selectedScoreCardMessage?.let { scoreMsg ->
         SharedScoreCardSolutionsDialog(
             message = scoreMsg,
@@ -3538,6 +4024,100 @@ private fun DirectMessagingScreen(
             localAttempts = testAttempts,
             onDismiss = { selectedScoreCardMessage = null }
         )
+    }
+
+    // Full-Screen Photo Viewer & Save to Gallery Dialog
+    selectedPhotoMessage?.let { photoMsg ->
+        SharedPhotoViewerDialog(
+            message = photoMsg,
+            senderName = if (photoMsg.isFromUser) "You" else user.name,
+            onDismiss = { selectedPhotoMessage = null }
+        )
+    }
+
+    // Full-Screen PDF Viewer & Save to Downloads Dialog
+    selectedPdfMessage?.let { pdfMsg ->
+        SharedPdfViewerDialog(
+            message = pdfMsg,
+            senderName = if (pdfMsg.isFromUser) "You" else user.name,
+            onDismiss = { selectedPdfMessage = null }
+        )
+    }
+
+    // Customize Quick Suggestion Chips Dialog
+    if (showCustomizeChipsDialog) {
+        CustomizeQuickChipsDialog(
+            chips = customQuickChips,
+            onAddChip = onAddQuickChip,
+            onUpdateChip = onUpdateQuickChip,
+            onRemoveChip = onRemoveQuickChip,
+            onResetDefault = onResetQuickChips,
+            onDismiss = { showCustomizeChipsDialog = false }
+        )
+    }
+
+    // Permanent Clear Chat Confirmation Dialog (with CleaningServices Icon)
+    if (showClearChatConfirmDialog) {
+        Dialog(onDismissRequest = { showClearChatConfirmDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color.White,
+                border = BorderStroke(2.dp, Color(0xFFD97706)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFFFEF3C7),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.CleaningServices, contentDescription = null, tint = Color(0xFFD97706))
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Clear All Chat Messages?",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0F172A)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "All messages in this conversation with ${user.name} will be permanently cleared and will not reappear when new messages are sent.",
+                        fontSize = 13.sp,
+                        color = Color(0xFF475569),
+                        lineHeight = 18.sp
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showClearChatConfirmDialog = false },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Cancel", color = Color(0xFF475569), fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = {
+                                showClearChatConfirmDialog = false
+                                onClearChat()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Clear Chat", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Block Friend Confirmation Dialog
@@ -3649,36 +4229,81 @@ private fun DirectMessagingScreen(
 /**
  * Individual 3D Tactile Message Bubble ("Ubhri Hui" stress-free card) with WhatsApp Ticks
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubbleItem(
     message: ChatMessage,
     otherUserName: String,
+    isSelected: Boolean = false,
+    isSelectionMode: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onLongPressSelect: () -> Unit = {},
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onReact: (String) -> Unit,
     onDelete: () -> Unit,
     onCopy: () -> Unit,
-    onOpenScoreCardSolutions: () -> Unit = {}
+    onOpenScoreCardSolutions: () -> Unit = {},
+    onOpenPhoto: () -> Unit = {},
+    onOpenPdf: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
     val isScoreCardMsg = message.text.startsWith("📊 [Test Score Card:")
+    val isPhotoMsg = message.text.startsWith("📷 [Photo Shared]")
+    val isPdfMsg = message.text.startsWith("📄 [PDF Note Shared:")
+    val isVoiceMsg = message.text.startsWith("🎙️ Voice Note")
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isSelected) Color(0xFFDCFCE7).copy(alpha = 0.65f) else Color.Transparent)
+            .padding(horizontal = if (isSelectionMode) 4.dp else 0.dp, vertical = if (isSelectionMode) 2.dp else 0.dp),
         horizontalAlignment = if (message.isFromUser) Alignment.End else Alignment.Start
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (message.isFromUser) Arrangement.End else Arrangement.Start
+        ) {
+            if (isSelectionMode && !message.isFromUser) {
+                IconButton(
+                    onClick = onToggleSelect,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = "Select Message",
+                        tint = if (isSelected) Color(0xFF0F4739) else Color(0xFF94A3B8),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+
         // 3D Tactile Stress-Free Message Bubble
         Box(
             modifier = Modifier
-                .widthIn(max = 295.dp)
+                .widthIn(max = 305.dp)
                 .padding(bottom = 3.dp)
-                .clickable {
-                    if (isScoreCardMsg) {
-                        onOpenScoreCardSolutions()
-                    } else {
-                        showMenu = true
+                .combinedClickable(
+                    onClick = {
+                        if (isSelectionMode) {
+                            onToggleSelect()
+                        } else {
+                            when {
+                                isScoreCardMsg -> onOpenScoreCardSolutions()
+                                isPhotoMsg -> onOpenPhoto()
+                                isPdfMsg -> onOpenPdf()
+                                else -> showMenu = true
+                            }
+                        }
+                    },
+                    onLongClick = {
+                        onLongPressSelect()
                     }
-                }
+                )
         ) {
             // 3D Bottom Bevel Shadow ("Ubhri Hui" Extrusion)
             Box(
@@ -3693,7 +4318,7 @@ private fun MessageBubbleItem(
                             bottomEnd = if (message.isFromUser) 4.dp else 18.dp
                         )
                     )
-                    .background(if (message.isFromUser) Color(0xFF86EFAC) else Color(0xFFCBD5E1))
+                    .background(if (isSelected) Color(0xFF0F4739) else if (message.isFromUser) Color(0xFF86EFAC) else Color(0xFFCBD5E1))
             )
 
             // Top Card Face
@@ -3710,8 +4335,8 @@ private fun MessageBubbleItem(
                     )
                     .background(if (message.isFromUser) Color(0xFFDCFCE7) else Color.White)
                     .border(
-                        1.2.dp,
-                        if (message.isFromUser) Color(0xFFBBF7D0) else Color(0xFFE2E8F0),
+                        if (isSelected) 2.dp else 1.2.dp,
+                        if (isSelected) Color(0xFF0F4739) else if (message.isFromUser) Color(0xFFBBF7D0) else Color(0xFFE2E8F0),
                         RoundedCornerShape(
                             topStart = 18.dp,
                             topEnd = 18.dp,
@@ -3739,7 +4364,13 @@ private fun MessageBubbleItem(
                                     color = AceGreenDark
                                 )
                                 Text(
-                                    text = message.replyToText.substringBefore("\n[[SCORECARD_DATA:"),
+                                    text = message.replyToText
+                                        .substringBefore("\n[[SCORECARD_DATA:")
+                                        .substringBefore("\n[[PHOTO_DATA:")
+                                        .substringBefore("\n[[PDF_URI:")
+                                        .substringBefore("\n[[PDF_DATA:")
+                                        .substringBefore("\n[[VOICE_URI:")
+                                        .substringBefore("\n[[VOICE_DATA:"),
                                     fontSize = 11.sp,
                                     color = Color(0xFF64748B),
                                     maxLines = 1,
@@ -3749,26 +4380,190 @@ private fun MessageBubbleItem(
                         }
                     }
 
-                    if (message.text.startsWith("📷 [Photo Shared]\n")) {
-                        val photoUriStr = message.text.substringAfter("📷 [Photo Shared]\n").trim()
-                        Text(
-                            text = "📷 Photo Shared",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AceGreenDark
-                        )
+                    if (isPhotoMsg) {
+                        val (photoUriStr, photoB64) = remember(message.text) { parseChatPhotoPayload(message.text) }
+                        val decodedBitmap = remember(photoB64) { decodeBase64ToBitmap(photoB64) }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "📷 Photo Shared",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AceGreenDark
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFF0F4739),
+                                    modifier = Modifier.clickable { onOpenPhoto() }
+                                ) {
+                                    Text(
+                                        text = "Open",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFDCFCE7),
+                                    border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                                    modifier = Modifier.clickable {
+                                        saveChatPhotoToGallery(context, photoUriStr, photoB64)
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = "Save Photo",
+                                            tint = Color(0xFF0F4739),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "Save",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0F4739)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
-                        AsyncImage(
-                            model = photoUriStr,
-                            contentDescription = "Shared Photo",
-                            contentScale = ContentScale.Crop,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 120.dp, max = 210.dp)
+                                .heightIn(min = 140.dp, max = 220.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    onClick = { if (isSelectionMode) onToggleSelect() else onOpenPhoto() },
+                                    onLongClick = { onLongPressSelect() }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (decodedBitmap != null) {
+                                Image(
+                                    bitmap = decodedBitmap.asImageBitmap(),
+                                    contentDescription = "Shared Photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                AsyncImage(
+                                    model = photoUriStr,
+                                    contentDescription = "Shared Photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    } else if (isPdfMsg) {
+                        val (pdfName, pdfUriStr, pdfB64) = remember(message.text) { parseChatPdfPayload(message.text) }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (message.isFromUser) Color(0xFFF0FDF4) else Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = { if (isSelectionMode) onToggleSelect() else onOpenPdf() },
+                                    onLongClick = { onLongPressSelect() }
+                                )
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFFE0F2FE),
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.PictureAsPdf,
+                                                contentDescription = "PDF Document",
+                                                tint = Color(0xFF0284C7),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = pdfName,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF0F172A),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "PDF Study Note • Tap to Open",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF64748B)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = onOpenPdf,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Open PDF", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            saveChatPdfToDownloads(context, pdfName, pdfUriStr, pdfB64)
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF0284C7)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Download,
+                                            contentDescription = null,
+                                            tint = Color(0xFF0284C7),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0284C7))
+                                    }
+                                }
+                            }
+                        }
+                    } else if (isVoiceMsg) {
+                        VoiceNoteBubblePlayer(
+                            message = message,
+                            onSaveVoiceNote = {
+                                val (_, vUri, vData) = parseChatVoicePayload(message.text)
+                                saveChatVoiceNoteToDownloads(context, message.id, vUri, vData)
+                            }
                         )
                     } else if (isScoreCardMsg) {
+                        // Score Card: View Answer Key & Solutions in-app ONLY (cannot be saved to phone)
                         val visibleScoreText = message.text.substringBefore("\n[[SCORECARD_DATA:").trim()
                         Text(
                             text = visibleScoreText,
@@ -3872,6 +4667,22 @@ private fun MessageBubbleItem(
             }
         }
 
+            if (isSelectionMode && message.isFromUser) {
+                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(
+                    onClick = onToggleSelect,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = "Select Message",
+                        tint = if (isSelected) Color(0xFF0F4739) else Color(0xFF94A3B8),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
         // Reactions Display Badges
         if (message.reactions.isNotEmpty() || message.userReaction != null) {
             Row(
@@ -3968,6 +4779,15 @@ private fun MessageBubbleItem(
                 }
             )
 
+            DropdownMenuItem(
+                text = { Text("Select Messages") },
+                leadingIcon = { Icon(Icons.Default.Checklist, contentDescription = null) },
+                onClick = {
+                    showMenu = false
+                    onLongPressSelect()
+                }
+            )
+
             if (message.isFromUser) {
                 DropdownMenuItem(
                     text = { Text("Edit Message") },
@@ -3977,16 +4797,16 @@ private fun MessageBubbleItem(
                         showMenu = false
                     }
                 )
-
-                DropdownMenuItem(
-                    text = { Text("Delete", color = Color(0xFFEF4444)) },
-                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFEF4444)) },
-                    onClick = {
-                        onDelete()
-                        showMenu = false
-                    }
-                )
             }
+
+            DropdownMenuItem(
+                text = { Text("Delete Message", color = Color(0xFFEF4444)) },
+                leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = Color(0xFFEF4444)) },
+                onClick = {
+                    onDelete()
+                    showMenu = false
+                }
+            )
         }
     }
 }

@@ -47,11 +47,18 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    appRepository?.onAppForegrounded()
     appRepository?.setUserOnlineStatus(true)
+  }
+
+  override fun onPause() {
+    super.onPause()
+    appRepository?.onAppBackgrounded()
   }
 
   override fun onStop() {
     super.onStop()
+    appRepository?.onAppBackgrounded()
     appRepository?.setUserOnlineStatus(false)
   }
 }

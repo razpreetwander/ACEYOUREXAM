@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,8 +75,22 @@ data class TestItem(
     val testNumber: Int = 0,
     val alternateIds: List<String> = emptyList(),
     val isPaid: Boolean = false,
+    val isFree: Boolean = false,
     val price: Int = 0,
-    val seriesName: String = ""
+    val diamondPrice: Int = 0,
+    val seriesName: String = "",
+    val isDemo: Boolean = false,
+    val isFreeDemo: Boolean = false,
+    val isBatchBundle: Boolean = false,
+    val bundlePrice: Int = price,
+    val bundleDiamondPrice: Int = diamondPrice,
+    val bundleFolderId: String = folderId,
+    val bundleFolderPath: String = folderPath,
+    val bundleTestIds: List<String> = emptyList(),
+    val demoTestIds: List<String> = emptyList(),
+    val paymentMode: String = "",
+    val allowCash: Boolean = true,
+    val allowDiamonds: Boolean = true
 ) {
     val marksPerCorrectFormatted: String
         get() = try { if (marksPerCorrect % 1.0 == 0.0) marksPerCorrect.toInt().toString() else String.format(Locale.US, "%.2f", marksPerCorrect).trimEnd('0').trimEnd('.') } catch (_: Exception) { "1" }
@@ -83,8 +101,90 @@ data class TestItem(
     val totalMarksFormatted: String
         get() = try { if (totalMarks % 1.0 == 0.0) totalMarks.toInt().toString() else String.format(Locale.US, "%.2f", totalMarks).trimEnd('0').trimEnd('.') } catch (_: Exception) { "100" }
 
+    val isFreeDemoTest: Boolean
+        get() = isFree || isDemo || isFreeDemo || !isPaid || !isLocked || (price <= 0 && diamondPrice <= 0 && bundlePrice <= 0 && bundleDiamondPrice <= 0)
+
+    val resolvedPaymentMode: String
+        get() = resolvePaymentMode(
+            rawPaymentMode = paymentMode,
+            allowCash = allowCash,
+            allowDiamonds = allowDiamonds,
+            priceInr = if (bundlePrice > 0) bundlePrice else price,
+            diamondPrice = if (bundleDiamondPrice > 0) bundleDiamondPrice else diamondPrice
+        )
+
+    val isCashAllowed: Boolean
+        get() = resolvedPaymentMode != "DIAMOND_ONLY"
+
+    val isDiamondsAllowed: Boolean
+        get() = resolvedPaymentMode != "CASH_ONLY"
+
+    val effectivePrice: Int
+        get() = if (isFreeDemoTest || !isCashAllowed) 0 else if (bundlePrice > 0) bundlePrice else price
+
+    val effectiveDiamondPrice: Int
+        get() = if (isFreeDemoTest || !isDiamondsAllowed) 0 else if (bundleDiamondPrice > 0) bundleDiamondPrice else diamondPrice
+
     val priceFormatted: String
-        get() = "₹$price"
+        get() = "₹$effectivePrice"
+
+    val hasAnyLockPrice: Boolean
+        get() = !isFreeDemoTest && isLocked && (effectivePrice > 0 || effectiveDiamondPrice > 0)
+
+    val dualLockBadgeText: String
+        get() = if (isFreeDemoTest) "🟢 FREE DEMO" else formatDualLockBadge(effectivePrice, effectiveDiamondPrice, resolvedPaymentMode)
+}
+
+/**
+ * Dynamic Exam & Folder Hierarchy Screen driven by Firestore `app_directory`,
+ * `admin_submissions`, and `tests`.
+ */
+fun FileSystemNode.toSubExamItem(fallbackParentName: String = ""): SubExamItem {
+    val resolvedFull = FolderStructureSyncService.normalizeFullPath(
+        fullPath.ifBlank {
+            if (sectionType.contains("SUBJECT")) "Subject Wise Study / $title" else "Competitive / $title"
+        }
+    )
+    val resolvedParent = FolderStructureSyncService.normalizeFullPath(
+        parentPath.ifBlank {
+            resolvedFull.substringBeforeLast(" / ", "")
+        }
+    )
+    return SubExamItem(
+        id = id.ifBlank { resolvedFull },
+        name = title,
+        hindiName = subtitle,
+        iconType = if (iconType.isNotBlank()) iconType else "folder",
+        description = if (subtitle.isNotBlank()) subtitle else parentName.ifBlank { fallbackParentName },
+        fullPath = resolvedFull,
+        firestorePath = firestorePath.ifBlank {
+            FolderStructureSyncService.buildCandidateFirestorePaths(resolvedFull, sectionType).firstOrNull().orEmpty()
+        },
+        parentPath = resolvedParent,
+        parentName = parentName.ifBlank { fallbackParentName },
+        sectionType = sectionType.ifBlank { if (resolvedFull.contains("Subject", true)) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE" },
+        depth = if (depth > 0) depth else level,
+        pathSegments = pathSegments,
+        hasChildren = hasChildren || subfolderNames.isNotEmpty(),
+        subfolderNames = subfolderNames,
+        order = sortOrder,
+        status = status,
+        isLocked = isLocked,
+        isPaid = isPaid,
+        isBatchBundle = isBatchBundle,
+        hasDemoTests = hasDemoTests,
+        allowFreeDemo = allowFreeDemo,
+        demoTestIds = demoTestIds,
+        bundleTestIds = bundleTestIds,
+        price = price,
+        bundlePrice = bundlePrice,
+        diamondPrice = diamondPrice,
+        bundleDiamondPrice = bundleDiamondPrice,
+        testCount = testCount,
+        paymentMode = paymentMode,
+        allowCash = allowCash,
+        allowDiamonds = allowDiamonds
+    )
 }
 
 /**
@@ -101,15 +201,25 @@ fun ExamTestsListScreen(
     repository: AppRepository? = null,
     isSubjectMode: Boolean = false
 ) {
-    if (isSubjectMode) {
-        val initialSubject = if (examName.equals("All Subjects", ignoreCase = true) || examName.equals("all_subjects", ignoreCase = true)) "" else examName
-        SubjectWiseHierarchyScreen(
-            initialSubjectName = initialSubject,
-            repository = repository,
-            onBack = onBack,
-            onAttemptTest = onAttemptTest
-        )
-        return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val cleanInitialExam = if (examName.equals("All Subjects", ignoreCase = true) || examName.equals("all_subjects", ignoreCase = true)) "" else examName.trim()
+
+    val isPaidCoursesOnlyMode = remember(cleanInitialExam) {
+        cleanInitialExam.equals("Paid Courses", ignoreCase = true) ||
+            cleanInitialExam.equals("Paid Tests & Courses", ignoreCase = true)
+    }
+
+    val isRootExplorer = remember(cleanInitialExam) {
+        cleanInitialExam.isBlank() ||
+            cleanInitialExam.equals("Competitive", ignoreCase = true) ||
+            cleanInitialExam.equals("Courses", ignoreCase = true) ||
+            cleanInitialExam.equals("Paid Courses", ignoreCase = true) ||
+            cleanInitialExam.equals("Paid Tests & Courses", ignoreCase = true) ||
+            cleanInitialExam.equals("All", ignoreCase = true) ||
+            cleanInitialExam.equals("All Exams", ignoreCase = true) ||
+            cleanInitialExam.equals("Root", ignoreCase = true) ||
+            cleanInitialExam.equals("Tests", ignoreCase = true) ||
+            cleanInitialExam.equals("Mock Tests", ignoreCase = true)
     }
 
     val db = remember(repository) {
@@ -128,189 +238,172 @@ fun ExamTestsListScreen(
     }
     val savedAttempts by repository?.testAttempts?.collectAsState() ?: remember { mutableStateOf(emptyList()) }
     val allNodes by repository?.fileSystemNodes?.collectAsState() ?: remember { mutableStateOf(emptyList()) }
+    val unlockedFolderIds by repository?.unlockedFolderIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
+    val purchasedTestIds by repository?.purchasedTestIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
+    val isAllUnlocked by repository?.unlockAllTests?.collectAsState() ?: remember { mutableStateOf(false) }
+    val revokedTestIds by repository?.revokedTestIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
+    val revokedFolderIds by repository?.revokedFolderIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
+    val accessExpiryTimestamps by repository?.accessExpiryTimestamps?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
+    val latestUserDocSnapshot by repository?.latestUserDocSnapshot?.collectAsState() ?: remember { mutableStateOf(null) }
 
-    val rootExamNode = remember(examName, allNodes) {
-        val cleanCatSlug = cleanSlug(examName)
-        val targetExamPath = "Competitive / ${examName.trim()}"
-        allNodes.firstOrNull { node ->
-            node.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) &&
-                node.depth == 2 && (
-                    FolderStructureSyncService.pathsMatch(node.fullPath, targetExamPath) ||
-                    node.title.equals(examName.trim(), ignoreCase = true) ||
-                    node.id.equals(examName.trim(), ignoreCase = true) ||
+    val rootExamNode = remember(cleanInitialExam, allNodes, isRootExplorer, isSubjectMode) {
+        if (isRootExplorer) {
+            null
+        } else {
+            val cleanCatSlug = cleanSlug(cleanInitialExam)
+            val targetCompPath = "Competitive / $cleanInitialExam"
+            val targetSubjPath = "Subject Wise Study / $cleanInitialExam"
+            val candidates = allNodes.filter { node ->
+                (node.depth <= 2) && (
+                    FolderStructureSyncService.pathsMatch(node.fullPath, targetCompPath) ||
+                    FolderStructureSyncService.pathsMatch(node.fullPath, targetSubjPath) ||
+                    node.title.equals(cleanInitialExam, ignoreCase = true) ||
+                    node.id.equals(cleanInitialExam, ignoreCase = true) ||
                     cleanSlug(node.title) == cleanCatSlug ||
                     cleanSlug(node.id) == cleanCatSlug
                 )
-        }
-    }
-
-    val rootExamFullPath = remember(examName, rootExamNode) {
-        rootExamNode?.fullPath?.takeIf { it.isNotBlank() }
-            ?: FolderStructureSyncService.normalizeFullPath("Competitive / ${examName.trim()}")
-    }
-
-    val subExams = remember(examName, allNodes, rootExamNode, rootExamFullPath) {
-        val normRootPath = FolderStructureSyncService.normalizeFullPath(rootExamFullPath)
-
-        // Direct children where parentPath == rootExamFullPath in app_directory
-        val directChildren = allNodes.filter { node ->
-            val nodeFull = FolderStructureSyncService.normalizeFullPath(node.fullPath)
-            node.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) &&
-                nodeFull.isNotBlank() &&
-                !FolderStructureSyncService.pathsMatch(nodeFull, normRootPath) &&
-                FolderStructureSyncService.pathsMatch(node.parentPath, normRootPath)
-        }.map { node ->
-            val resolvedFull = FolderStructureSyncService.normalizeFullPath(node.fullPath)
-            SubExamItem(
-                id = node.id.ifBlank { resolvedFull },
-                name = node.title,
-                hindiName = node.subtitle,
-                iconType = if (node.iconType.isNotBlank()) node.iconType else "folder",
-                description = if (node.subtitle.isNotBlank()) node.subtitle else node.parentName.ifBlank { examName },
-                fullPath = resolvedFull,
-                firestorePath = node.firestorePath.ifBlank {
-                    FolderStructureSyncService.buildCandidateFirestorePaths(resolvedFull, "GOVERNMENT_COMPETITIVE").firstOrNull().orEmpty()
-                },
-                parentPath = FolderStructureSyncService.normalizeFullPath(node.parentPath).ifBlank { normRootPath },
-                parentName = node.parentName.ifBlank { examName },
-                sectionType = "GOVERNMENT_COMPETITIVE",
-                depth = if (node.depth > 0) node.depth else 3,
-                hasChildren = node.hasChildren || node.subfolderNames.isNotEmpty(),
-                subfolderNames = node.subfolderNames,
-                order = node.sortOrder,
-                status = node.status
-            )
-        }.toMutableList()
-
-        // Also include any subfolderNames declared on the root exam node
-        rootExamNode?.subfolderNames?.forEachIndexed { idx, subTitle ->
-            val cleanSub = subTitle.trim()
-            if (cleanSub.isNotBlank()) {
-                val expectedPath = "$normRootPath / $cleanSub"
-                if (directChildren.none {
-                        FolderStructureSyncService.pathsMatch(it.fullPath, expectedPath) ||
-                            it.name.equals(cleanSub, ignoreCase = true)
-                    }) {
-                    directChildren.add(
-                        SubExamItem(
-                            id = expectedPath.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "_").trim('_'),
-                            name = cleanSub,
-                            hindiName = "",
-                            iconType = "folder",
-                            description = examName,
-                            fullPath = expectedPath,
-                            parentPath = normRootPath,
-                            parentName = examName,
-                            sectionType = "GOVERNMENT_COMPETITIVE",
-                            depth = 3,
-                            order = 1000 + idx
-                        )
-                    )
-                }
+            }
+            if (isSubjectMode) {
+                candidates.firstOrNull { it.sectionType.equals("SUBJECT_WISE", ignoreCase = true) }
+                    ?: candidates.firstOrNull()
+            } else {
+                candidates.firstOrNull { it.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) }
+                    ?: candidates.firstOrNull()
             }
         }
+    }
+
+    val rootExamFullPath = remember(cleanInitialExam, rootExamNode, isRootExplorer, isSubjectMode) {
+        if (rootExamNode != null && rootExamNode.fullPath.isNotBlank()) {
+            rootExamNode.fullPath
+        } else if (!isRootExplorer && cleanInitialExam.isNotBlank()) {
+            FolderStructureSyncService.normalizeFullPath(
+                if (isSubjectMode || rootExamNode?.sectionType == "SUBJECT_WISE") {
+                    "Subject Wise Study / $cleanInitialExam"
+                } else {
+                    "Competitive / $cleanInitialExam"
+                }
+            )
+        } else {
+            ""
+        }
+    }
+
+    val subExams = remember(cleanInitialExam, allNodes, rootExamNode, rootExamFullPath, isSubjectMode) {
+        val normRootPath = FolderStructureSyncService.normalizeFullPath(rootExamFullPath)
+        if (normRootPath.isBlank() && cleanInitialExam.isBlank()) return@remember emptyList<SubExamItem>()
+
+        val rootId = rootExamNode?.id.orEmpty()
+        val rootSlug = cleanSlug(cleanInitialExam)
+        val rootIdSlug = cleanSlug(rootId)
+        val expectedChildDepth = (rootExamNode?.depth ?: 2) + 1
+        val targetSecType = rootExamNode?.sectionType?.ifBlank {
+            if (isSubjectMode) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
+        } ?: if (isSubjectMode) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
+
+        val directChildren = allNodes.filter { node ->
+            val nodeFull = FolderStructureSyncService.normalizeFullPath(node.fullPath)
+            val nodeParent = FolderStructureSyncService.normalizeFullPath(node.parentPath)
+            val nodeParentIdSlug = cleanSlug(node.parentId)
+            val nodeParentNameSlug = cleanSlug(node.parentName)
+            val meaningfulSegs = FolderStructureSyncService.extractMeaningfulSegments(nodeFull)
+
+            val secMatches = node.sectionType.isBlank() || node.sectionType.equals(targetSecType, ignoreCase = true)
+
+            secMatches &&
+                nodeFull.isNotBlank() &&
+                node.depth >= 3 &&
+                nodeFull != normRootPath &&
+                node.id != rootId &&
+                !node.title.equals(cleanInitialExam, ignoreCase = true) &&
+                (
+                    (normRootPath.isNotBlank() && FolderStructureSyncService.pathsMatch(nodeParent, normRootPath)) ||
+                    (meaningfulSegs.size == 2 && cleanSlug(meaningfulSegs[0]) == rootSlug) ||
+                    (node.parentId.isNotBlank() && (
+                        node.parentId.equals(rootId, ignoreCase = true) ||
+                        node.parentId.equals(cleanInitialExam, ignoreCase = true) ||
+                        (rootIdSlug.isNotBlank() && nodeParentIdSlug == rootIdSlug) ||
+                        (rootSlug.isNotBlank() && nodeParentIdSlug == rootSlug)
+                    ) && node.depth <= expectedChildDepth) ||
+                    (node.parentName.isNotBlank() && (
+                        node.parentName.equals(cleanInitialExam, ignoreCase = true) ||
+                        (rootSlug.isNotBlank() && nodeParentNameSlug == rootSlug)
+                    ) && node.depth <= expectedChildDepth)
+                )
+        }.map { it.toSubExamItem(cleanInitialExam) }
 
         directChildren
-            .distinctBy { FolderStructureSyncService.canonicalizeFolderPath(it.fullPath) }
+            .distinctBy { FolderStructureSyncService.canonicalizeFolderPath(it.fullPath).ifBlank { cleanSlug(it.name) } }
             .sortedWith(compareBy<SubExamItem> { if (it.order > 0) it.order else Int.MAX_VALUE }.thenBy { it.name.lowercase(Locale.ROOT) })
     }
 
-    var selectedSubExam by remember(examName, isSubjectMode) {
+    var selectedSubExam by remember(cleanInitialExam, isSubjectMode) {
         mutableStateOf<SubExamItem?>(null)
     }
 
-    val subjectStack = remember(examName) { mutableStateListOf<SubExamItem>() }
+    val subjectStack = remember(cleanInitialExam) { mutableStateListOf<SubExamItem>() }
 
-    // Direct child folders of the currently selected folder in app_directory (parentPath == selectedFolder.fullPath)
-    val nestedSubjects = remember(selectedSubExam, allNodes, rootExamFullPath) {
+    // Direct child folders of the currently selected folder across all nesting depths (levels 3, 4, 5, 6+)
+    val nestedSubjects = remember(selectedSubExam, allNodes) {
         val currentSub = selectedSubExam ?: return@remember emptyList<SubExamItem>()
-        val normCurrentPath = FolderStructureSyncService.normalizeFullPath(
-            currentSub.fullPath.ifBlank { "$rootExamFullPath / ${currentSub.name}" }
-        )
+        val normCurrentPath = FolderStructureSyncService.normalizeFullPath(currentSub.fullPath)
+        val currentMeaningful = FolderStructureSyncService.extractMeaningfulSegments(normCurrentPath)
+        val currentMeaningfulSlugs = currentMeaningful.map { cleanSlug(it) }
+        val currentSubId = currentSub.id
+        val currentSubSlug = cleanSlug(currentSub.name)
+        val currentSubIdSlug = cleanSlug(currentSubId)
+        val expectedChildDepth = currentSub.depth + 1
 
-        val children = allNodes.filter { node ->
+        val directChildren = allNodes.filter { node ->
             val nodeFull = FolderStructureSyncService.normalizeFullPath(node.fullPath)
-            node.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) &&
-                nodeFull.isNotBlank() &&
-                !FolderStructureSyncService.pathsMatch(nodeFull, normCurrentPath) &&
-                FolderStructureSyncService.pathsMatch(node.parentPath, normCurrentPath)
-        }.map { node ->
-            val resolvedFull = FolderStructureSyncService.normalizeFullPath(node.fullPath)
-            SubExamItem(
-                id = node.id.ifBlank { resolvedFull },
-                name = node.title,
-                hindiName = node.subtitle,
-                iconType = if (node.iconType.isNotBlank()) node.iconType else "folder",
-                description = if (node.subtitle.isNotBlank()) node.subtitle else node.parentName.ifBlank { currentSub.name },
-                fullPath = resolvedFull,
-                firestorePath = node.firestorePath.ifBlank {
-                    FolderStructureSyncService.buildCandidateFirestorePaths(resolvedFull, "GOVERNMENT_COMPETITIVE").firstOrNull().orEmpty()
-                },
-                parentPath = normCurrentPath,
-                parentName = currentSub.name,
-                sectionType = "GOVERNMENT_COMPETITIVE",
-                depth = if (node.depth > 0) node.depth else (currentSub.depth + 1),
-                hasChildren = node.hasChildren || node.subfolderNames.isNotEmpty(),
-                subfolderNames = node.subfolderNames,
-                order = node.sortOrder,
-                status = node.status
-            )
-        }.toMutableList()
+            val nodeParent = FolderStructureSyncService.normalizeFullPath(node.parentPath)
+            val nodeMeaningful = FolderStructureSyncService.extractMeaningfulSegments(nodeFull)
+            val nodeMeaningfulSlugs = nodeMeaningful.map { cleanSlug(it) }
+            val nodeParentIdSlug = cleanSlug(node.parentId)
+            val nodeParentNameSlug = cleanSlug(node.parentName)
 
-        // Also check if currentSub or its matching node in allNodes has subfolderNames
-        val currentNodeInAll = allNodes.firstOrNull {
-            it.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) &&
-                FolderStructureSyncService.pathsMatch(it.fullPath, normCurrentPath)
-        }
-        val extraSubNames = (currentSub.subfolderNames + (currentNodeInAll?.subfolderNames ?: emptyList())).distinct()
-        extraSubNames.forEachIndexed { idx, subName ->
-            val cleanSub = subName.trim()
-            if (cleanSub.isNotBlank()) {
-                val expectedPath = "$normCurrentPath / $cleanSub"
-                if (children.none {
-                        FolderStructureSyncService.pathsMatch(it.fullPath, expectedPath) ||
-                            it.name.equals(cleanSub, ignoreCase = true)
-                    }) {
-                    children.add(
-                        SubExamItem(
-                            id = expectedPath.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "_").trim('_'),
-                            name = cleanSub,
-                            hindiName = "",
-                            iconType = "folder",
-                            description = currentSub.name,
-                            fullPath = expectedPath,
-                            parentPath = normCurrentPath,
-                            parentName = currentSub.name,
-                            sectionType = "GOVERNMENT_COMPETITIVE",
-                            depth = currentSub.depth + 1,
-                            order = 1000 + idx
-                        )
-                    )
+            val isDirectSegmentChild = currentMeaningfulSlugs.isNotEmpty() &&
+                nodeMeaningfulSlugs.size == currentMeaningfulSlugs.size + 1 &&
+                nodeMeaningfulSlugs.subList(0, currentMeaningfulSlugs.size).indices.all { idx ->
+                    val a = nodeMeaningfulSlugs[idx]
+                    val b = currentMeaningfulSlugs[idx]
+                    a == b || FolderStructureSyncService.normalizeFormatSlug(a) == FolderStructureSyncService.normalizeFormatSlug(b)
                 }
-            }
-        }
 
-        children
-            .distinctBy { FolderStructureSyncService.canonicalizeFolderPath(it.fullPath) }
+            nodeFull.isNotBlank() &&
+                nodeFull != normCurrentPath &&
+                node.id != currentSubId &&
+                (
+                    isDirectSegmentChild ||
+                    (node.depth > currentSub.depth && FolderStructureSyncService.pathsMatch(nodeParent, normCurrentPath)) ||
+                    (node.parentId.isNotBlank() && (
+                        node.parentId.equals(currentSubId, ignoreCase = true) ||
+                        node.parentId.equals(currentSub.name, ignoreCase = true) ||
+                        (currentSubIdSlug.isNotBlank() && nodeParentIdSlug == currentSubIdSlug) ||
+                        (currentSubSlug.isNotBlank() && nodeParentIdSlug == currentSubSlug)
+                    ) && node.depth == expectedChildDepth) ||
+                    (node.parentName.isNotBlank() && (
+                        node.parentName.equals(currentSub.name, ignoreCase = true) ||
+                        (currentSubSlug.isNotBlank() && nodeParentNameSlug == currentSubSlug)
+                    ) && node.depth == expectedChildDepth)
+                )
+        }.map { it.toSubExamItem(currentSub.name) }
+
+        directChildren
+            .distinctBy { FolderStructureSyncService.canonicalizeFolderPath(it.fullPath).ifBlank { cleanSlug(it.name) } }
             .sortedWith(compareBy<SubExamItem> { if (it.order > 0) it.order else Int.MAX_VALUE }.thenBy { it.name.lowercase(Locale.ROOT) })
     }
 
     // Active fullPath for fetching tests from admin_submissions & tests
     val activeFolderFullPath = remember(selectedSubExam, rootExamFullPath) {
-        val currentSub = selectedSubExam
-        if (currentSub != null) {
-            FolderStructureSyncService.normalizeFullPath(
-                currentSub.fullPath.ifBlank { "$rootExamFullPath / ${currentSub.name}" }
-            )
-        } else {
-            FolderStructureSyncService.normalizeFullPath(rootExamFullPath)
-        }
+        selectedSubExam?.fullPath?.takeIf { it.isNotBlank() } ?: rootExamFullPath
     }
 
-    val activeFolderFirestorePath = remember(selectedSubExam, rootExamNode, activeFolderFullPath) {
+    val activeFolderFirestorePath = remember(selectedSubExam, rootExamNode, activeFolderFullPath, isSubjectMode) {
+        val defaultSec = if (isSubjectMode) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
         selectedSubExam?.firestorePath?.takeIf { it.isNotBlank() }
             ?: rootExamNode?.firestorePath?.takeIf { selectedSubExam == null && it.isNotBlank() }
-            ?: FolderStructureSyncService.buildCandidateFirestorePaths(activeFolderFullPath, "GOVERNMENT_COMPETITIVE").firstOrNull().orEmpty()
+            ?: FolderStructureSyncService.buildCandidateFirestorePaths(activeFolderFullPath, selectedSubExam?.sectionType ?: (rootExamNode?.sectionType ?: defaultSec)).firstOrNull().orEmpty()
     }
 
     val activeFolderId = remember(selectedSubExam, rootExamNode) {
@@ -325,23 +418,39 @@ fun ExamTestsListScreen(
         }
     }
 
-    var liveFolderTests by remember(activeFolderFullPath) { mutableStateOf<List<TestItem>>(emptyList()) }
-    var isLoadingFolderTests by remember(activeFolderFullPath) { mutableStateOf(true) }
+    var rawLiveFolderTests by remember(activeFolderFullPath, isPaidCoursesOnlyMode) { mutableStateOf<List<TestItem>>(emptyList()) }
+    var isLoadingFolderTests by remember(activeFolderFullPath, isPaidCoursesOnlyMode) { mutableStateOf(true) }
 
-    DisposableEffect(activeFolderFullPath, activeFolderFirestorePath, activeChildFolderNames) {
-        if (activeFolderFullPath.isNotBlank()) {
+    DisposableEffect(activeFolderFullPath, activeFolderFirestorePath, activeChildFolderNames, isPaidCoursesOnlyMode, selectedSubExam) {
+        if (isPaidCoursesOnlyMode && selectedSubExam == null) {
             isLoadingFolderTests = true
+            val listener = FolderStructureSyncService.listenAllPaidTests(
+                db = db,
+                onResult = { tests ->
+                    rawLiveFolderTests = tests
+                    isLoadingFolderTests = false
+                }
+            )
+            onDispose { listener.remove() }
+        } else if (activeFolderFullPath.isNotBlank()) {
+            isLoadingFolderTests = true
+            val defaultSec = if (isSubjectMode) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
             val listener = FolderStructureSyncService.listenApprovedTestsForFullPath(
                 db = db,
                 fullPath = activeFolderFullPath,
-                examName = examName,
-                subExamName = selectedSubExam?.name ?: examName,
+                examName = selectedSubExam?.name ?: cleanInitialExam,
+                subExamName = selectedSubExam?.name ?: cleanInitialExam,
                 firestorePath = activeFolderFirestorePath,
                 folderId = activeFolderId,
-                sectionType = "GOVERNMENT_COMPETITIVE",
+                sectionType = selectedSubExam?.sectionType ?: (rootExamNode?.sectionType ?: defaultSec),
                 childFolderNames = activeChildFolderNames,
                 onResult = { tests ->
-                    liveFolderTests = FolderStructureSyncService.deduplicateTests(tests, activeFolderFullPath)
+                    val deduplicated = FolderStructureSyncService.deduplicateTests(tests, activeFolderFullPath)
+                    rawLiveFolderTests = if (isPaidCoursesOnlyMode) {
+                        deduplicated.filter { !it.isFreeDemoTest && it.hasAnyLockPrice }
+                    } else {
+                        deduplicated
+                    }
                     isLoadingFolderTests = false
                 }
             )
@@ -349,6 +458,15 @@ fun ExamTestsListScreen(
         } else {
             isLoadingFolderTests = false
             onDispose { }
+        }
+    }
+
+    // Folders themselves are never locked; only individual Tests have lock/price status when starting a test!
+    val liveFolderTests = remember(rawLiveFolderTests, isPaidCoursesOnlyMode) {
+        if (isPaidCoursesOnlyMode) {
+            rawLiveFolderTests.filter { !it.isFreeDemoTest && it.hasAnyLockPrice }
+        } else {
+            rawLiveFolderTests
         }
     }
 
@@ -366,6 +484,151 @@ fun ExamTestsListScreen(
 
     BackHandler {
         handleBackNavigation()
+    }
+
+    // Modal Dialogs for AdminX Locks, Dual Unlock (₹ UPI + 💎 Diamonds) & Live Diamond Store
+    var lockedAlertMessage by remember { mutableStateOf<String?>(null) }
+    var folderToUnlock by remember { mutableStateOf<SubExamItem?>(null) }
+    var showDiamondStoreForFolder by remember { mutableStateOf(false) }
+
+    if (lockedAlertMessage != null) {
+        AlertDialog(
+            onDismissRequest = { lockedAlertMessage = null },
+            icon = {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(36.dp))
+            },
+            title = {
+                Text("Content Locked by Admin", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = AceTextDark)
+            },
+            text = {
+                Text(
+                    lockedAlertMessage!!,
+                    fontSize = 14.sp,
+                    color = Color(0xFF475569),
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { lockedAlertMessage = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark)
+                ) {
+                    Text("Understood", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (folderToUnlock != null) {
+        val f = folderToUnlock!!
+        val userDiamonds by repository?.userDiamonds?.collectAsState() ?: remember { mutableStateOf(0) }
+        val paymentConfig by repository?.paymentConfig?.collectAsState() ?: remember { mutableStateOf(PaymentConfig()) }
+        val effectivePriceInr = f.effectiveBundlePrice
+        val effectiveDiamondPrice = f.effectiveBundleDiamondPrice
+        val folderIdsToGrant = remember(f) {
+            buildList {
+                add(f.id.ifBlank { f.fullPath })
+                if (f.fullPath.isNotBlank()) add(f.fullPath)
+                if (f.name.isNotBlank()) add(f.name)
+                val fsDocId = f.firestorePath.substringAfterLast("/").trim()
+                if (fsDocId.isNotBlank()) add(fsDocId)
+            }.distinct()
+        }
+        val folderPathsToGrant = remember(f) {
+            listOf(f.fullPath, f.firestorePath).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        }
+        val allBatchTestIds = remember(f, liveFolderTests) {
+            (f.bundleTestIds + liveFolderTests.filter { !it.isFreeDemoTest }.flatMap { listOf(it.id) + it.alternateIds })
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+        }
+
+        DualUnlockItemDialog(
+            itemTitle = f.name,
+            itemSubtitle = "Unlock full access to all mock tests, PYQs & practice sets inside '${f.name}'.",
+            isFolder = true,
+            priceInr = effectivePriceInr,
+            diamondPrice = effectiveDiamondPrice,
+            studentDiamonds = userDiamonds,
+            paymentConfig = paymentConfig,
+            paymentMode = f.resolvedPaymentMode,
+            allowCash = f.isCashAllowed,
+            allowDiamonds = f.isDiamondsAllowed,
+            isExpired = isItemExpired(f.id, accessExpiryTimestamps, latestUserDocSnapshot) || isItemExpired(f.fullPath, accessExpiryTimestamps, latestUserDocSnapshot),
+            onDismiss = { folderToUnlock = null },
+            onUnlockWithDiamonds = { expMillis, diamondCost ->
+                val unlocked = repository?.unlockFolderWithDiamonds(
+                    folderIdsToUnlock = folderIdsToGrant,
+                    diamondPrice = diamondCost,
+                    bundleFolderPaths = folderPathsToGrant,
+                    bundleTestIds = allBatchTestIds,
+                    expiryMillis = expMillis
+                ) ?: false
+                if (unlocked) {
+                    folderToUnlock = null
+                    selectedSubExam = f
+                    android.widget.Toast.makeText(
+                        context,
+                        "🎉 ${f.name} Full Batch is now Unlocked!",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            },
+            onOpenDiamondStore = {
+                showDiamondStoreForFolder = true
+            },
+            onUpiPaymentSuccess = { expMillis, _ ->
+                folderIdsToGrant.forEach { id ->
+                    repository?.unlockFolderPurchase(
+                        folderIdOrPath = id,
+                        bundleFolderPath = f.fullPath,
+                        bundleTestIds = allBatchTestIds,
+                        expiryMillis = expMillis
+                    )
+                }
+                folderToUnlock = null
+                selectedSubExam = f
+                android.widget.Toast.makeText(
+                    context,
+                    "🎉 Payment Successful! ${f.name} Full Batch is now Unlocked!",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            },
+            onBrowseFreeDemos = if (f.hasAnyDemoTests) {
+                {
+                    folderToUnlock = null
+                    selectedSubExam = f
+                }
+            } else null
+        )
+    }
+
+    if (showDiamondStoreForFolder) {
+        val userDiamonds by repository?.userDiamonds?.collectAsState() ?: remember { mutableStateOf(0) }
+        val paymentConfig by repository?.paymentConfig?.collectAsState() ?: remember { mutableStateOf(PaymentConfig()) }
+        BuyDiamondsStoreDialog(
+            studentDiamonds = userDiamonds,
+            paymentConfig = paymentConfig,
+            onDismiss = { showDiamondStoreForFolder = false },
+            onPackagePurchased = { pack ->
+                repository?.creditPurchasedDiamonds(pack.diamonds, pack.id, pack.priceInr)
+                showDiamondStoreForFolder = false
+                android.widget.Toast.makeText(
+                    context,
+                    "🎉 Payment Successful! +${pack.diamonds} 💎 Diamonds added to your wallet!",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        )
+    }
+
+    val topBarTitle = when {
+        selectedSubExam != null -> selectedSubExam?.name.orEmpty()
+        isPaidCoursesOnlyMode -> "Paid Tests & Courses"
+        isRootExplorer && isSubjectMode -> "Subject Wise Study Matrix"
+        isRootExplorer -> "Courses & Test Series"
+        else -> cleanInitialExam
     }
 
     Scaffold(
@@ -386,15 +649,21 @@ fun ExamTestsListScreen(
                     title = {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = selectedSubExam?.name ?: examName,
+                                text = topBarTitle,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
                                 color = AceTextDark,
-                                maxLines = 2,
-                                softWrap = true
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (selectedSubExam != null) examName else "AceYourExam Test Series",
+                                text = if (selectedSubExam != null) {
+                                    selectedSubExam?.parentName?.ifBlank { cleanInitialExam.ifBlank { "Folder Explorer" } } ?: "Folder Explorer"
+                                } else if (isSubjectMode) {
+                                    "Subject Wise Study Matrix"
+                                } else {
+                                    "Government & Competitive Exams"
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AceGreenDark
@@ -428,15 +697,45 @@ fun ExamTestsListScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = examName,
+                            text = "Home",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (selectedSubExam == null) AceGreenDark else Color(0xFF64748B),
+                            color = if (selectedSubExam == null && isRootExplorer) AceGreenDark else Color(0xFF64748B),
                             modifier = Modifier.clickable {
-                                subjectStack.clear()
-                                selectedSubExam = null
+                                if (!isRootExplorer) {
+                                    onBack()
+                                } else {
+                                    subjectStack.clear()
+                                    selectedSubExam = null
+                                }
                             }
                         )
+
+                        if (isRootExplorer && isSubjectMode) {
+                            Text(text = " › ", fontSize = 13.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "All Subjects",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selectedSubExam == null) AceGreenDark else Color(0xFF64748B),
+                                modifier = Modifier.clickable {
+                                    subjectStack.clear()
+                                    selectedSubExam = null
+                                }
+                            )
+                        } else if (!isRootExplorer && cleanInitialExam.isNotBlank()) {
+                            Text(text = " › ", fontSize = 13.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.Bold)
+                            Text(
+                                text = rootExamNode?.title ?: cleanInitialExam,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selectedSubExam == null) AceGreenDark else Color(0xFF64748B),
+                                modifier = Modifier.clickable {
+                                    subjectStack.clear()
+                                    selectedSubExam = null
+                                }
+                            )
+                        }
 
                         if (selectedSubExam != null) {
                             subjectStack.forEach { stackItem ->
@@ -478,88 +777,201 @@ fun ExamTestsListScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            if (selectedSubExam == null) {
+            val combinedFolderAndTestEntitlements = remember(unlockedFolderIds, purchasedTestIds) {
+                unlockedFolderIds + purchasedTestIds
+            }
+            if (isPaidCoursesOnlyMode && selectedSubExam == null) {
+                if (isLoadingFolderTests) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = AceGreenDark)
+                    }
+                } else {
+                    TestsListView(
+                        title = "Paid Tests & Courses",
+                        subtitle = if (liveFolderTests.isNotEmpty()) {
+                            "${liveFolderTests.size} Paid Tests Available"
+                        } else {
+                            "Only paid & locked tests appear here"
+                        },
+                        tests = liveFolderTests,
+                        savedAttempts = savedAttempts,
+                        onAttemptTest = onAttemptTest,
+                        repository = repository,
+                        paidOnlyMode = true,
+                        onLockedClick = { title ->
+                            lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
+                        }
+                    )
+                }
+            } else if (selectedSubExam == null && isRootExplorer) {
+                RootFolderExplorerView(
+                    allNodes = allNodes,
+                    unlockedFolderIds = combinedFolderAndTestEntitlements,
+                    isAllUnlocked = isAllUnlocked,
+                    subjectOnlyMode = isSubjectMode,
+                    onSelectFolder = { folder ->
+                        selectedSubExam = folder
+                    },
+                    onLockedFolderClick = { folder ->
+                        selectedSubExam = folder
+                    },
+                    onUnlockPaidFolder = { folder ->
+                        selectedSubExam = folder
+                    },
+                    revokedFolderIds = revokedFolderIds,
+                    accessExpiryTimestamps = accessExpiryTimestamps,
+                    userDoc = latestUserDocSnapshot
+                )
+            } else if (selectedSubExam == null) {
+                // Specific exam or subject root (e.g. GENERAL SCIENCE, SSC, CHANDIGARH POLICE)
                 if (subExams.isNotEmpty() && liveFolderTests.isEmpty()) {
                     SubExamsListView(
-                        examName = examName,
+                        examName = cleanInitialExam,
                         subExams = subExams,
+                        unlockedFolderIds = combinedFolderAndTestEntitlements,
+                        isAllUnlocked = isAllUnlocked,
                         onSelectSubExam = { subExam ->
                             selectedSubExam = subExam
-                        }
+                        },
+                        onLockedFolderClick = { folder ->
+                            lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
+                        },
+                        onUnlockPaidFolder = { folder ->
+                            folderToUnlock = folder
+                        },
+                        revokedFolderIds = revokedFolderIds,
+                        accessExpiryTimestamps = accessExpiryTimestamps,
+                        userDoc = latestUserDocSnapshot
                     )
                 } else if (subExams.isNotEmpty() && liveFolderTests.isNotEmpty()) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Box(modifier = Modifier.weight(1f)) {
                             SubExamsListView(
-                                examName = examName,
+                                examName = cleanInitialExam,
                                 subExams = subExams,
+                                unlockedFolderIds = combinedFolderAndTestEntitlements,
+                                isAllUnlocked = isAllUnlocked,
                                 onSelectSubExam = { subExam ->
                                     selectedSubExam = subExam
-                                }
+                                },
+                                onLockedFolderClick = { folder ->
+                                    lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
+                                },
+                                onUnlockPaidFolder = { folder ->
+                                    folderToUnlock = folder
+                                },
+                                revokedFolderIds = revokedFolderIds,
+                                accessExpiryTimestamps = accessExpiryTimestamps,
+                                userDoc = latestUserDocSnapshot
                             )
                         }
                         HorizontalDivider(color = Color(0xFFE2E8F0))
                         Box(modifier = Modifier.weight(1f)) {
                             TestsListView(
-                                title = "$examName Direct Tests",
+                                title = "$cleanInitialExam Direct Tests",
                                 subtitle = activeFolderFullPath,
                                 tests = liveFolderTests,
                                 savedAttempts = savedAttempts,
                                 onAttemptTest = onAttemptTest,
-                                repository = repository
+                                repository = repository,
+                                onLockedClick = { title ->
+                                    lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
+                                }
                             )
                         }
                     }
                 } else if (liveFolderTests.isNotEmpty()) {
                     TestsListView(
-                        title = "$examName Tests",
+                        title = "$cleanInitialExam Tests",
                         subtitle = activeFolderFullPath,
                         tests = liveFolderTests,
                         savedAttempts = savedAttempts,
                         onAttemptTest = onAttemptTest,
-                        repository = repository
+                        repository = repository,
+                        onLockedClick = { title ->
+                            lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
+                        }
                     )
                 } else {
                     SubExamsListView(
-                        examName = examName,
+                        examName = cleanInitialExam,
                         subExams = subExams,
+                        unlockedFolderIds = combinedFolderAndTestEntitlements,
+                        isAllUnlocked = isAllUnlocked,
                         onSelectSubExam = { subExam ->
                             selectedSubExam = subExam
-                        }
+                        },
+                        onLockedFolderClick = { folder ->
+                            lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
+                        },
+                        onUnlockPaidFolder = { folder ->
+                            folderToUnlock = folder
+                        },
+                        revokedFolderIds = revokedFolderIds,
+                        accessExpiryTimestamps = accessExpiryTimestamps,
+                        userDoc = latestUserDocSnapshot
                     )
                 }
             } else {
                 val currentSubExam = selectedSubExam
                 if (nestedSubjects.isNotEmpty() && liveFolderTests.isEmpty()) {
                     SubExamsListView(
-                        examName = currentSubExam?.name ?: examName,
+                        examName = currentSubExam?.name ?: cleanInitialExam,
                         subExams = nestedSubjects,
+                        unlockedFolderIds = combinedFolderAndTestEntitlements,
+                        isAllUnlocked = isAllUnlocked,
                         onSelectSubExam = { childFolder ->
                             currentSubExam?.let { subjectStack.add(it) }
                             selectedSubExam = childFolder
-                        }
+                        },
+                        onLockedFolderClick = { folder ->
+                            lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
+                        },
+                        onUnlockPaidFolder = { folder ->
+                            folderToUnlock = folder
+                        },
+                        revokedFolderIds = revokedFolderIds,
+                        accessExpiryTimestamps = accessExpiryTimestamps,
+                        userDoc = latestUserDocSnapshot
                     )
                 } else if (nestedSubjects.isNotEmpty() && liveFolderTests.isNotEmpty()) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Box(modifier = Modifier.weight(1f)) {
                             SubExamsListView(
-                                examName = currentSubExam?.name ?: examName,
+                                examName = currentSubExam?.name ?: cleanInitialExam,
                                 subExams = nestedSubjects,
+                                unlockedFolderIds = combinedFolderAndTestEntitlements,
+                                isAllUnlocked = isAllUnlocked,
                                 onSelectSubExam = { childFolder ->
                                     currentSubExam?.let { subjectStack.add(it) }
                                     selectedSubExam = childFolder
-                                }
+                                },
+                                onLockedFolderClick = { folder ->
+                                    lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
+                                },
+                                onUnlockPaidFolder = { folder ->
+                                    folderToUnlock = folder
+                                },
+                                revokedFolderIds = revokedFolderIds,
+                                accessExpiryTimestamps = accessExpiryTimestamps,
+                                userDoc = latestUserDocSnapshot
                             )
                         }
                         HorizontalDivider(color = Color(0xFFE2E8F0))
                         Box(modifier = Modifier.weight(1f)) {
                             TestsListView(
-                                title = "${currentSubExam?.name ?: examName} Tests",
+                                title = "${currentSubExam?.name ?: cleanInitialExam} Tests",
                                 subtitle = activeFolderFullPath,
                                 tests = liveFolderTests,
                                 savedAttempts = savedAttempts,
                                 onAttemptTest = onAttemptTest,
-                                repository = repository
+                                repository = repository,
+                                onLockedClick = { title ->
+                                    lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
+                                }
                             )
                         }
                     }
@@ -568,11 +980,11 @@ fun ExamTestsListScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = AceGreen)
+                        CircularProgressIndicator(color = AceGreenDark)
                     }
                 } else {
                     TestsListView(
-                        title = "${currentSubExam?.name ?: examName} Tests",
+                        title = "${currentSubExam?.name ?: cleanInitialExam} Tests",
                         subtitle = if (liveFolderTests.isNotEmpty()) {
                             "${liveFolderTests.size} Approved Tests • $activeFolderFullPath"
                         } else {
@@ -581,8 +993,692 @@ fun ExamTestsListScreen(
                         tests = liveFolderTests,
                         savedAttempts = savedAttempts,
                         onAttemptTest = onAttemptTest,
-                        repository = repository
+                        repository = repository,
+                        onLockedClick = { title ->
+                            lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
+                        }
                     )
+                }
+            }
+        }
+    }
+}
+
+private fun isStrictRootNode(node: FileSystemNode): Boolean {
+    if (node.title.isBlank()) return false
+    if (FolderStructureSyncService.isSectionContainerSegment(node.title)) return false
+    if (FolderStructureSyncService.isFormatBoxSlug(node.title)) return false
+    if (node.depth != 2) return false
+    if (FolderStructureSyncService.extractMeaningfulSegments(node.fullPath).size > 1) return false
+    return true
+}
+
+/**
+ * Root View showing Government & Competitive Exams and/or Subject Wise Study Matrix
+ */
+@Composable
+fun RootFolderExplorerView(
+    allNodes: List<FileSystemNode>,
+    unlockedFolderIds: Set<String>,
+    isAllUnlocked: Boolean,
+    subjectOnlyMode: Boolean = false,
+    onSelectFolder: (SubExamItem) -> Unit,
+    onLockedFolderClick: (SubExamItem) -> Unit,
+    onUnlockPaidFolder: (SubExamItem) -> Unit,
+    revokedFolderIds: Set<String> = emptySet(),
+    accessExpiryTimestamps: Map<String, Long> = emptyMap(),
+    userDoc: com.google.firebase.firestore.DocumentSnapshot? = null
+) {
+    val subjectFolders = remember(allNodes) {
+        allNodes.filter {
+            it.sectionType.equals("SUBJECT_WISE", ignoreCase = true) && isStrictRootNode(it)
+        }.distinctBy { cleanSlug(it.title) }
+        .sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
+        .map { it.toSubExamItem("Subject Wise Study") }
+    }
+
+    val subjectSlugs = remember(subjectFolders) {
+        subjectFolders.map { cleanSlug(it.name) }.toSet()
+    }
+
+    val competitiveFolders = remember(allNodes, subjectSlugs) {
+        allNodes.filter {
+            it.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) &&
+                isStrictRootNode(it) &&
+                cleanSlug(it.title) !in subjectSlugs
+        }.distinctBy { cleanSlug(it.title) }
+        .sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
+        .map { it.toSubExamItem("Competitive") }
+    }
+
+    var selectedRootTab by remember(subjectOnlyMode) { mutableStateOf(if (subjectOnlyMode) 2 else 0) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Tab Pills Row for Quick Switch (only shown when not strictly in Subject-Only view)
+        if (!subjectOnlyMode) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("All Categories", "🏆 Competitive", "📚 Subject-Wise").forEachIndexed { index, label ->
+                        val isSelected = selectedRootTab == index
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) AceGreenDark else Color.White,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) AceGreenDark else Color(0xFFCBD5E1)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { selectedRootTab = index }
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) Color.White else Color(0xFF334155),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // SECTION 1: Government & Competitive Exams
+        if (!subjectOnlyMode && (selectedRootTab == 0 || selectedRootTab == 1)) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFEF3C7)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("🏆", fontSize = 16.sp)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Government & Competitive Exams",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AceTextDark
+                        )
+                        Text(
+                            text = "${competitiveFolders.size} Exam Categories available",
+                            fontSize = 11.sp,
+                            color = Color(0xFF64748B)
+                        )
+                    }
+                }
+            }
+
+            items(competitiveFolders, key = { "comp_${it.id}" }) { folder ->
+                FolderCardItem(
+                    folder = folder,
+                    unlockedFolderIds = unlockedFolderIds,
+                    isAllUnlocked = isAllUnlocked,
+                    onSelect = { onSelectFolder(folder) },
+                    onLockedClick = { onLockedFolderClick(folder) },
+                    onUnlockPaid = { onUnlockPaidFolder(folder) },
+                    revokedFolderIds = revokedFolderIds,
+                    accessExpiryTimestamps = accessExpiryTimestamps,
+                    userDoc = userDoc
+                )
+            }
+        }
+
+        // SECTION 2: Subject Wise Study Matrix
+        if (subjectOnlyMode || selectedRootTab == 0 || selectedRootTab == 2) {
+            item {
+                Spacer(modifier = Modifier.height(if (subjectOnlyMode) 0.dp else 8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = if (subjectOnlyMode) 2.dp else 8.dp, bottom = 4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFE0E7FF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("📚", fontSize = 16.sp)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Subject Wise Study Matrix",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AceTextDark
+                        )
+                        Text(
+                            text = "${subjectFolders.size} Subjects available",
+                            fontSize = 11.sp,
+                            color = Color(0xFF64748B)
+                        )
+                    }
+                }
+            }
+
+            items(subjectFolders, key = { "subj_${it.id}" }) { folder ->
+                FolderCardItem(
+                    folder = folder,
+                    unlockedFolderIds = unlockedFolderIds,
+                    isAllUnlocked = isAllUnlocked,
+                    onSelect = { onSelectFolder(folder) },
+                    onLockedClick = { onLockedFolderClick(folder) },
+                    onUnlockPaid = { onUnlockPaidFolder(folder) },
+                    revokedFolderIds = revokedFolderIds,
+                    accessExpiryTimestamps = accessExpiryTimestamps,
+                    userDoc = userDoc
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Checks whether a Folder / Sub-Folder is unlocked for the current student via
+ * `allTestsUnlocked == true`, `unlockedFolderIds`, or `purchasedTestIds` (including parent folder IDs
+ * or all `bundleTestIds` in the batch).
+ */
+fun isItemExpired(
+    key: String,
+    accessExpiryTimestamps: Map<String, Long> = emptyMap(),
+    userDoc: com.google.firebase.firestore.DocumentSnapshot? = null
+): Boolean {
+    if (key.isBlank()) return false
+    val cleanKey = key.trim()
+    val remoteExpiryMap = userDoc?.get("accessExpiryTimestamps") as? Map<*, *>
+    val exp = when {
+        remoteExpiryMap != null && remoteExpiryMap.containsKey(cleanKey) -> when (val v = remoteExpiryMap[cleanKey]) {
+            is Number -> v.toLong()
+            is String -> v.toLongOrNull() ?: 0L
+            is com.google.firebase.Timestamp -> v.toDate().time
+            else -> 0L
+        }
+        accessExpiryTimestamps.containsKey(cleanKey) -> accessExpiryTimestamps[cleanKey] ?: 0L
+        else -> 0L
+    }
+    return exp > 0L && System.currentTimeMillis() >= exp
+}
+
+/**
+ * Checks whether a Folder / Sub-Folder is unlocked for the current student via:
+ * STEP 1: Revocation Check (Band/Blocked) - Highest Priority
+ * STEP 2: VIP Master Pass Check
+ * STEP 3: Active Validity & Folder Purchase Check
+ */
+fun isFolderEntitledForUser(
+    folder: SubExamItem,
+    unlockedFolderIds: Set<String>,
+    purchasedTestIds: Set<String> = emptySet(),
+    isAllUnlocked: Boolean = false,
+    revokedFolderIds: Set<String> = emptySet(),
+    accessExpiryTimestamps: Map<String, Long> = emptyMap(),
+    userDoc: com.google.firebase.firestore.DocumentSnapshot? = null
+): Boolean {
+    val now = System.currentTimeMillis()
+    val remoteRevoked = buildList {
+        listOf("revokedItemIds", "revokedItems", "revokedFolderIds", "revokedFolders", "revokedFolderPaths", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { field ->
+            val raw = userDoc?.get(field)
+            if (raw is List<*>) {
+                raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+            } else if (raw is Map<*, *>) {
+                raw.filter { it.value == true || it.value == "true" || it.value == 1 || it.value == 1L }.keys.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+            }
+        }
+    }
+    val allRevoked = (revokedFolderIds + remoteRevoked).map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }.toSet()
+
+    val fsDocId = folder.firestorePath.substringAfterLast("/").trim()
+    val folderKeys = listOf(folder.id, fsDocId, folder.name, folder.fullPath)
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+
+    val remoteExpiryMaps = listOf(
+        userDoc?.get("accessExpiryTimestamps") as? Map<*, *>,
+        userDoc?.get("planExpiryTimestamps") as? Map<*, *>,
+        userDoc?.get("batchExpiryTimestamps") as? Map<*, *>,
+        userDoc?.get("folderExpiryMap") as? Map<*, *>,
+        userDoc?.get("testExpiryMap") as? Map<*, *>
+    )
+
+    fun getExpiry(key: String): Long {
+        val cleanKey = key.trim()
+        if (cleanKey.isBlank()) return 0L
+        for (m in remoteExpiryMaps) {
+            if (m != null && m.containsKey(cleanKey)) {
+                return when (val v = m[cleanKey]) {
+                    is Number -> v.toLong()
+                    is String -> v.toLongOrNull() ?: 0L
+                    is com.google.firebase.Timestamp -> v.toDate().time
+                    else -> 0L
+                }
+            }
+        }
+        return accessExpiryTimestamps[cleanKey] ?: 0L
+    }
+
+    // STEP 1: Revocation & Early Expiry Check (Highest Priority)
+    val isAnyRevoked = folderKeys.any { it.lowercase(Locale.ROOT) in allRevoked || cleanSlug(it) in allRevoked.map { s -> cleanSlug(s) } }
+    val isAnyExpired = folderKeys.any { k -> val exp = getExpiry(k); exp in 1L..now }
+    if (isAnyRevoked || isAnyExpired) {
+        return false
+    }
+
+    // STEP 2: VIP Master Pass Check
+    val isVip = isAllUnlocked || userDoc?.getBoolean("unlockAllTests") == true || userDoc?.getBoolean("allTestsUnlocked") == true
+    if (isVip) return true
+
+    if (unlockedFolderIds.isEmpty() && purchasedTestIds.isEmpty()) return false
+
+    // Check validity helper
+    val remoteExpiryMap = userDoc?.get("accessExpiryTimestamps") as? Map<*, *>
+    fun isItemValid(key: String): Boolean {
+        if (key.isBlank()) return true
+        val cleanKey = key.trim()
+        val exp = when {
+            remoteExpiryMap != null && remoteExpiryMap.containsKey(cleanKey) -> when (val v = remoteExpiryMap[cleanKey]) {
+                is Number -> v.toLong()
+                is String -> v.toLongOrNull() ?: 0L
+                is com.google.firebase.Timestamp -> v.toDate().time
+                else -> 0L
+            }
+            accessExpiryTimestamps.containsKey(cleanKey) -> accessExpiryTimestamps[cleanKey] ?: 0L
+            else -> 0L // Grandfathered older purchase without expiry timestamp recorded
+        }
+        return exp == 0L || now < exp
+    }
+
+    val remoteUnlocked = (userDoc?.get("unlockedFolderIds") as? List<*>)?.mapNotNull { it?.toString()?.trim() } ?: emptyList()
+    val remotePurchased = (userDoc?.get("purchasedTestIds") as? List<*>)?.mapNotNull { it?.toString()?.trim() } ?: emptyList()
+
+    val combinedLower = (unlockedFolderIds + purchasedTestIds + remoteUnlocked + remotePurchased)
+        .map { it.trim().lowercase(Locale.ROOT) }
+        .filter { it.isNotBlank() }
+        .toSet()
+    val combinedSlugs = combinedLower.map { cleanSlug(it) }.filter { it.isNotBlank() }.toSet()
+
+    val candidateValues = folderKeys.filter {
+        !FolderStructureSyncService.isSectionContainerSegment(it) &&
+            !FolderStructureSyncService.isFormatBoxSlug(it)
+    }
+
+    val matchedCandidate = candidateValues.firstOrNull { it.lowercase(Locale.ROOT) in combinedLower || cleanSlug(it) in combinedSlugs }
+    if (matchedCandidate != null) {
+        return isItemValid(matchedCandidate)
+    }
+
+    // If all paid tests in this batch are in purchasedTestIds, the folder batch itself is unlocked
+    val nonBlankBundleIds = folder.bundleTestIds.map { it.trim() }.filter { it.isNotBlank() }
+    if (nonBlankBundleIds.isNotEmpty() && nonBlankBundleIds.all { it.lowercase(Locale.ROOT) in combinedLower }) {
+        return nonBlankBundleIds.all { isItemValid(it) }
+    }
+
+    val meaningful = FolderStructureSyncService.extractMeaningfulSegments(folder.fullPath)
+    for (i in meaningful.indices) {
+        val seg = meaningful[i]
+        val prefixSlug = cleanSlug(meaningful.subList(0, i + 1).joinToString("_"))
+        val isRootExamSeg = i == 0 && !FolderStructureSyncService.isFormatBoxSlug(seg)
+        if (prefixSlug in combinedSlugs || (isRootExamSeg && (seg.lowercase(Locale.ROOT) in combinedLower || cleanSlug(seg) in combinedSlugs))) {
+            return isItemValid(seg)
+        }
+    }
+    return false
+}
+
+/**
+ * Checks whether an individual Mock Test is accessible for the current student in strict priority:
+ * STEP 1: Revocation Check (Band/Blocked) - Highest Priority
+ * STEP 2: Free Demo Test Check - !test.isPaid || test.isDemo || test.isFree || test.isFreeDemo
+ * STEP 3: VIP Master Pass Check
+ * STEP 4: Expiry & Active Validity Check (accessExpiryTimestamps)
+ * STEP 5: Folder Level Purchase / Unlock Check
+ * STEP 6: Individual Test Purchase / Unlock Check
+ */
+fun isTestUnlockedForStudent(
+    test: TestItem,
+    activeFolderFullPath: String = "",
+    unlockedFolderIds: Set<String> = emptySet(),
+    purchasedTestIds: Set<String> = emptySet(),
+    isAllUnlocked: Boolean = false,
+    revokedTestIds: Set<String> = emptySet(),
+    revokedFolderIds: Set<String> = emptySet(),
+    accessExpiryTimestamps: Map<String, Long> = emptyMap(),
+    userDoc: com.google.firebase.firestore.DocumentSnapshot? = null,
+    parentFolder: SubExamItem? = null
+): Boolean {
+    val now = System.currentTimeMillis()
+    val testId = test.id.trim()
+
+    // STEP 1: Revocation & Early Expiry Check (Highest Priority)
+    val remoteRevokedTests = buildList {
+        listOf("revokedItemIds", "revokedItems", "revokedTestIds", "revokedTests", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { field ->
+            val raw = userDoc?.get(field)
+            if (raw is List<*>) {
+                raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+            } else if (raw is Map<*, *>) {
+                raw.filter { it.value == true || it.value == "true" || it.value == 1 || it.value == 1L }.keys.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+            }
+        }
+    }.mapNotNull { it?.toString()?.trim() }.filter { it.isNotBlank() }
+    val allRevokedTests = (revokedTestIds + remoteRevokedTests).map { it.lowercase(Locale.ROOT) }.toSet()
+
+    val remoteRevokedFolders = buildList {
+        listOf("revokedItemIds", "revokedItems", "revokedFolderIds", "revokedFolders", "revokedFolderPaths", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { field ->
+            val raw = userDoc?.get(field)
+            if (raw is List<*>) {
+                raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+            } else if (raw is Map<*, *>) {
+                raw.filter { it.value == true || it.value == "true" || it.value == 1 || it.value == 1L }.keys.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+            }
+        }
+    }.mapNotNull { it?.toString()?.trim() }.filter { it.isNotBlank() }
+    val allRevokedFolders = (revokedFolderIds + remoteRevokedFolders).map { it.lowercase(Locale.ROOT) }.toSet()
+
+    val remoteExpiryMaps = listOf(
+        userDoc?.get("accessExpiryTimestamps") as? Map<*, *>,
+        userDoc?.get("planExpiryTimestamps") as? Map<*, *>,
+        userDoc?.get("batchExpiryTimestamps") as? Map<*, *>,
+        userDoc?.get("folderExpiryMap") as? Map<*, *>,
+        userDoc?.get("testExpiryMap") as? Map<*, *>
+    )
+
+    fun testKeyExpiry(key: String): Long {
+        val cleanKey = key.trim()
+        if (cleanKey.isBlank()) return 0L
+        for (m in remoteExpiryMaps) {
+            if (m != null && m.containsKey(cleanKey)) {
+                return when (val v = m[cleanKey]) {
+                    is Number -> v.toLong()
+                    is String -> v.toLongOrNull() ?: 0L
+                    is com.google.firebase.Timestamp -> v.toDate().time
+                    else -> 0L
+                }
+            }
+        }
+        return accessExpiryTimestamps[cleanKey] ?: 0L
+    }
+
+    val isTestDirectlyRevoked = testId.lowercase(Locale.ROOT) in allRevokedTests || test.alternateIds.any { it.trim().lowercase(Locale.ROOT) in allRevokedTests }
+    val isTestDirectlyExpired = (listOf(testId) + test.alternateIds).any { k -> val exp = testKeyExpiry(k); exp in 1L..now }
+    if (isTestDirectlyRevoked || isTestDirectlyExpired) {
+        return false
+    }
+
+    val folderCandidates = listOfNotNull(
+        parentFolder?.id,
+        parentFolder?.fullPath,
+        parentFolder?.name,
+        test.bundleFolderId.takeIf { it.isNotBlank() },
+        test.bundleFolderPath.takeIf { it.isNotBlank() },
+        test.folderId.takeIf { it.isNotBlank() },
+        test.folderPath.takeIf { it.isNotBlank() }
+    ).map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }
+
+    val isFolderRevoked = folderCandidates.any { it in allRevokedFolders || cleanSlug(it) in allRevokedFolders.map { s -> cleanSlug(s) } }
+    val isFolderExpired = folderCandidates.any { k -> val exp = testKeyExpiry(k); exp in 1L..now }
+    if (isFolderRevoked || isFolderExpired) {
+        return false
+    }
+
+    // STEP 2: Free Demo Test Check
+    // If it's a demo or marked free, it must play without paying - even inside a locked folder!
+    val isDemoInParentFolder = parentFolder != null && (test.id in parentFolder.demoTestIds || (parentFolder.hasDemoTests && test.testNumber <= 1))
+    if (!test.isPaid || test.isDemo || test.isFree || test.isFreeDemo || test.isFreeDemoTest || isDemoInParentFolder) {
+        return true
+    }
+
+    // STEP 3: VIP Master Pass Check
+    val isVip = isAllUnlocked || userDoc?.getBoolean("unlockAllTests") == true || userDoc?.getBoolean("allTestsUnlocked") == true
+    if (isVip) return true
+
+    // STEP 4: Expiry & Active Validity Check Helper
+    val remoteExpiryMap = userDoc?.get("accessExpiryTimestamps") as? Map<*, *>
+    fun isItemValid(key: String): Boolean {
+        if (key.isBlank()) return true
+        val cleanKey = key.trim()
+        val exp = when {
+            remoteExpiryMap != null && remoteExpiryMap.containsKey(cleanKey) -> when (val v = remoteExpiryMap[cleanKey]) {
+                is Number -> v.toLong()
+                is String -> v.toLongOrNull() ?: 0L
+                is com.google.firebase.Timestamp -> v.toDate().time
+                else -> 0L
+            }
+            accessExpiryTimestamps.containsKey(cleanKey) -> accessExpiryTimestamps[cleanKey] ?: 0L
+            else -> 0L // 0L means Lifetime / Grandfathered
+        }
+        return exp == 0L || now < exp
+    }
+
+    // STEP 5: Folder Level Purchase / Unlock Check
+    val remoteUnlockedFolders = (userDoc?.get("unlockedFolderIds") as? List<*>)?.mapNotNull { it?.toString()?.trim() } ?: emptyList()
+    val allUnlockedFolders = (unlockedFolderIds + remoteUnlockedFolders).map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }.toSet()
+    val allUnlockedFolderSlugs = allUnlockedFolders.map { cleanSlug(it) }.filter { it.isNotBlank() }.toSet()
+
+    for (fCandidate in folderCandidates) {
+        if (fCandidate in allUnlockedFolders || cleanSlug(fCandidate) in allUnlockedFolderSlugs) {
+            if (isItemValid(fCandidate)) return true
+        }
+    }
+
+    val pathsToInspect = listOf(test.bundleFolderPath, test.folderPath, activeFolderFullPath, parentFolder?.fullPath.orEmpty())
+        .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    for (pathCandidate in pathsToInspect) {
+        val meaningful = FolderStructureSyncService.extractMeaningfulSegments(pathCandidate)
+        for (i in meaningful.indices) {
+            val seg = meaningful[i]
+            val prefixSlug = cleanSlug(meaningful.subList(0, i + 1).joinToString("_"))
+            val isRootExamSeg = i == 0 && !FolderStructureSyncService.isFormatBoxSlug(seg)
+            if (prefixSlug in allUnlockedFolderSlugs || (isRootExamSeg && (seg.lowercase(Locale.ROOT) in allUnlockedFolders || cleanSlug(seg) in allUnlockedFolderSlugs))) {
+                if (isItemValid(seg)) return true
+            }
+        }
+    }
+
+    // STEP 6: Individual Test Purchase / Unlock Check
+    val remotePurchasedTests = (userDoc?.get("purchasedTestIds") as? List<*>)?.mapNotNull { it?.toString()?.trim() } ?: emptyList()
+    val allPurchasedTests = (purchasedTestIds + remotePurchasedTests).map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }.toSet()
+
+    if (testId.lowercase(Locale.ROOT) in allPurchasedTests && isItemValid(testId)) {
+        return true
+    }
+    for (alt in test.alternateIds) {
+        val cleanAlt = alt.trim().lowercase(Locale.ROOT)
+        if (cleanAlt in allPurchasedTests && isItemValid(cleanAlt)) {
+            return true
+        }
+    }
+    for (bundleId in test.bundleTestIds) {
+        val cleanBundleId = bundleId.trim().lowercase(Locale.ROOT)
+        if (cleanBundleId in allPurchasedTests && isItemValid(cleanBundleId)) {
+            return true
+        }
+    }
+
+    return false // Locked
+}
+
+fun isTestEntitledForUser(
+    test: TestItem,
+    activeFolderFullPath: String,
+    unlockedFolderIds: Set<String>,
+    purchasedTestIds: Set<String>,
+    isAllUnlocked: Boolean,
+    revokedTestIds: Set<String> = emptySet(),
+    revokedFolderIds: Set<String> = emptySet(),
+    accessExpiryTimestamps: Map<String, Long> = emptyMap(),
+    userDoc: com.google.firebase.firestore.DocumentSnapshot? = null,
+    parentFolder: SubExamItem? = null
+): Boolean = isTestUnlockedForStudent(
+    test = test,
+    activeFolderFullPath = activeFolderFullPath,
+    unlockedFolderIds = unlockedFolderIds,
+    purchasedTestIds = purchasedTestIds,
+    isAllUnlocked = isAllUnlocked,
+    revokedTestIds = revokedTestIds,
+    revokedFolderIds = revokedFolderIds,
+    accessExpiryTimestamps = accessExpiryTimestamps,
+    userDoc = userDoc,
+    parentFolder = parentFolder
+)
+
+/**
+ * Standard Folder Item Card supporting AdminX Real-Time Lock / Free Demo Status & Batch Pricing (₹ / 💎)
+ */
+@Composable
+fun FolderCardItem(
+    folder: SubExamItem,
+    unlockedFolderIds: Set<String>,
+    isAllUnlocked: Boolean,
+    onSelect: () -> Unit,
+    onLockedClick: () -> Unit,
+    onUnlockPaid: () -> Unit,
+    revokedFolderIds: Set<String> = emptySet(),
+    accessExpiryTimestamps: Map<String, Long> = emptyMap(),
+    userDoc: com.google.firebase.firestore.DocumentSnapshot? = null
+) {
+    // Folders themselves are never locked; only individual tests inside are locked when starting a test.
+    val isFolderLockedForUser = false
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .bouncyClick(scaleDown = 0.96f) {
+                onSelect()
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(y = 3.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(AceGreenDark.copy(alpha = 0.85f))
+        )
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White,
+            border = androidx.compose.foundation.BorderStroke(
+                1.2.dp,
+                if (isFolderLockedForUser) Color(0xFFFDE68A) else Color(0xFFC8DCD3)
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val resolvedSubIcon = resolveFolderIconType(folder.iconType, folder.name)
+                    val (iconBg, iconBorder) = when {
+                        resolvedSubIcon in setOf("atom", "physics", "science", "globe", "geo") -> Color(0xFFE0F2FE) to Color(0xFF38BDF8).copy(alpha = 0.4f)
+                        resolvedSubIcon in setOf("trophy", "pyq", "calculate", "pi", "landmark") -> Color(0xFFFEF3C7) to Color(0xFFF59E0B).copy(alpha = 0.4f)
+                        resolvedSubIcon in setOf("flask", "chem", "psychology", "brain", "book") -> Color(0xFFF3E8FF) to Color(0xFFA855F7).copy(alpha = 0.35f)
+                        resolvedSubIcon in setOf("gavel", "polity", "helmet", "hist", "rocket") -> Color(0xFFFFEDD5) to Color(0xFFF97316).copy(alpha = 0.35f)
+                        folder.sectionType.contains("SUBJECT") -> Color(0xFFEFF6FF) to Color(0xFF3B82F6).copy(alpha = 0.3f)
+                        else -> Color(0xFFDCFCE7) to AceGreen.copy(alpha = 0.28f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(iconBg)
+                            .border(1.dp, iconBorder, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AceCategoryVectorIcon(
+                            iconType = resolvedSubIcon,
+                            folderName = folder.name,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        if (folder.testCount > 0) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = Color(0xFFECFDF5),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA7F3D0))
+                                ) {
+                                    Text(
+                                        text = if (folder.testCount == 1) "1 Test" else "${folder.testCount} Tests",
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AceGreenDark,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = folder.name,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AceTextDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (folder.hindiName.isNotBlank() && folder.hindiName != folder.name) {
+                            Text(
+                                text = folder.hindiName,
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF64748B),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Right side: clean arrow
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(AceCardBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForwardIos,
+                            contentDescription = "Open",
+                            tint = AceGreenDark,
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
                 }
             }
         }
@@ -596,7 +1692,14 @@ fun ExamTestsListScreen(
 private fun SubExamsListView(
     examName: String,
     subExams: List<SubExamItem>,
-    onSelectSubExam: (SubExamItem) -> Unit
+    unlockedFolderIds: Set<String> = emptySet(),
+    isAllUnlocked: Boolean = false,
+    onSelectSubExam: (SubExamItem) -> Unit,
+    onLockedFolderClick: ((SubExamItem) -> Unit)? = null,
+    onUnlockPaidFolder: ((SubExamItem) -> Unit)? = null,
+    revokedFolderIds: Set<String> = emptySet(),
+    accessExpiryTimestamps: Map<String, Long> = emptyMap(),
+    userDoc: com.google.firebase.firestore.DocumentSnapshot? = null
 ) {
     if (subExams.isEmpty()) {
         Box(
@@ -619,126 +1722,18 @@ private fun SubExamsListView(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(subExams) { subExam ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 4.dp)
-                        .bouncyClick(scaleDown = 0.95f) { onSelectSubExam(subExam) }
-                ) {
-                    // 3D Bottom Bevel Shadow Extrusion
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .offset(y = 4.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(AceGreenDark.copy(alpha = 0.85f))
-                    )
-
-                    // Top Card Face
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.White)
-                            .border(1.5.dp, Color(0xFFC8DCD3), RoundedCornerShape(20.dp))
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                val resolvedSubIcon = resolveFolderIconType(subExam.iconType, subExam.name)
-                                val iconBg = when (resolvedSubIcon) {
-                                    "school", "10th", "10th_level", "shield", "building", "leaf" -> Color(0xFFDCFCE7)
-                                    "+2", "12th", "history_edu", "workspace_premium", "columns" -> Color(0xFFE0E7FF)
-                                    "calculate", "swords", "trophy", "certificate", "book" -> Color(0xFFFEF3C7)
-                                    "psychology", "gavel", "rocket" -> Color(0xFFF3E8FF)
-                                    "police", "clipboard", "mock_test", "railway", "computer" -> Color(0xFFE0F2FE)
-                                    "medical" -> Color(0xFFFCE7F3)
-                                    else -> Color(0xFFE8F5E9)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(iconBg)
-                                        .border(1.dp, AceGreen.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AceCategoryVectorIcon(
-                                        iconType = resolvedSubIcon,
-                                        folderName = subExam.name,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(14.dp))
-
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    val badgeLabel = when {
-                                        subExam.name.contains("10th", true) -> "MATRICULATION LEVEL"
-                                        subExam.name.contains("+2", true) || subExam.name.contains("12th", true) -> "INTERMEDIATE (+2) LEVEL"
-                                        else -> null
-                                    }
-                                    if (badgeLabel != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = if (badgeLabel.contains("MATRIC")) Color(0xFFECFDF5) else Color(0xFFEEF2FF),
-                                            modifier = Modifier.padding(bottom = 3.dp)
-                                        ) {
-                                            Text(
-                                                text = badgeLabel,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = if (badgeLabel.contains("MATRIC")) Color(0xFF047857) else Color(0xFF4338CA),
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Text(
-                                        text = subExam.name,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AceTextDark,
-                                        softWrap = true
-                                    )
-                                    if (subExam.hindiName.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = subExam.hindiName,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Normal,
-                                            color = Color(0xFF64748B),
-                                            softWrap = true
-                                        )
-                                    }
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(AceCardBg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-                                    contentDescription = "Open",
-                                    tint = AceGreenDark,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+            items(subExams, key = { it.id }) { subExam ->
+                FolderCardItem(
+                    folder = subExam,
+                    unlockedFolderIds = unlockedFolderIds,
+                    isAllUnlocked = isAllUnlocked,
+                    onSelect = { onSelectSubExam(subExam) },
+                    onLockedClick = { onLockedFolderClick?.invoke(subExam) ?: onSelectSubExam(subExam) },
+                    onUnlockPaid = { onUnlockPaidFolder?.invoke(subExam) ?: onSelectSubExam(subExam) },
+                    revokedFolderIds = revokedFolderIds,
+                    accessExpiryTimestamps = accessExpiryTimestamps,
+                    userDoc = userDoc
+                )
             }
         }
     }
@@ -754,110 +1749,155 @@ private fun TestsListView(
     tests: List<TestItem>,
     savedAttempts: List<TestAttemptRecord>,
     onAttemptTest: (String) -> Unit,
-    repository: AppRepository?
+    repository: AppRepository?,
+    paidOnlyMode: Boolean = false,
+    onLockedClick: ((String) -> Unit)? = null
 ) {
     val purchasedTestIds by repository?.purchasedTestIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
+    val unlockedFolderIds by repository?.unlockedFolderIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
+    val isAllUnlocked by repository?.unlockAllTests?.collectAsState() ?: remember { mutableStateOf(false) }
+    val revokedTestIds by repository?.revokedTestIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
+    val revokedFolderIds by repository?.revokedFolderIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
+    val accessExpiryTimestamps by repository?.accessExpiryTimestamps?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
+    val latestUserDocSnapshot by repository?.latestUserDocSnapshot?.collectAsState() ?: remember { mutableStateOf(null) }
+    val studentDiamonds by repository?.userDiamonds?.collectAsState() ?: remember { mutableStateOf(0) }
+    val paymentConfig by repository?.paymentConfig?.collectAsState() ?: remember { mutableStateOf(PaymentConfig()) }
     var paidTestToUnlock by remember { mutableStateOf<TestItem?>(null) }
-    var selectedFilter by remember { mutableStateOf("All") } // "All", "Free", "Paid"
+    var showDiamondStoreSheet by remember { mutableStateOf(false) }
+    var selectedFilter by remember(paidOnlyMode) { mutableStateOf(if (paidOnlyMode) "Paid" else "All") } // "All", "Free", "Paid"
 
-    val filteredTests = remember(tests, selectedFilter) {
-        when (selectedFilter) {
-            "Free" -> tests.filter { !it.isPaid }
-            "Paid" -> tests.filter { it.isPaid }
-            else -> tests
+    val filteredTests = remember(tests, selectedFilter, paidOnlyMode) {
+        if (paidOnlyMode) {
+            tests.filter { !it.isFreeDemoTest && it.hasAnyLockPrice }
+        } else {
+            when (selectedFilter) {
+                "Free" -> tests.filter { it.isFreeDemoTest }
+                "Paid" -> tests.filter { !it.isFreeDemoTest && it.hasAnyLockPrice }
+                else -> tests
+            }
         }
+    }
+
+    val lockedTestsForStudent = remember(tests, subtitle, unlockedFolderIds, purchasedTestIds, isAllUnlocked, revokedTestIds, revokedFolderIds, accessExpiryTimestamps, latestUserDocSnapshot) {
+        tests.filter { t ->
+            t.hasAnyLockPrice && !isTestEntitledForUser(
+                test = t,
+                activeFolderFullPath = subtitle,
+                unlockedFolderIds = unlockedFolderIds,
+                purchasedTestIds = purchasedTestIds,
+                isAllUnlocked = isAllUnlocked,
+                revokedTestIds = revokedTestIds,
+                revokedFolderIds = revokedFolderIds,
+                accessExpiryTimestamps = accessExpiryTimestamps,
+                userDoc = latestUserDocSnapshot
+            )
+        }
+    }
+
+    val freeDemoCount = remember(tests) {
+        tests.count { it.isFreeDemoTest }
     }
 
     if (paidTestToUnlock != null) {
         val test = paidTestToUnlock!!
         val context = androidx.compose.ui.platform.LocalContext.current
-        AlertDialog(
-            onDismissRequest = { paidTestToUnlock = null },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.WorkspacePremium,
-                    contentDescription = null,
-                    tint = Color(0xFFB45309),
-                    modifier = Modifier.size(36.dp)
+        val effectivePriceInr = test.effectivePrice
+        val effectiveDiamondPrice = test.effectiveDiamondPrice
+        val allBatchTestIds = remember(test, tests) {
+            (test.bundleTestIds + tests.filter { !it.isFreeDemoTest }.flatMap { listOf(it.id) + it.alternateIds } + test.alternateIds + listOf(test.id))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+        }
+        val batchFolderId = remember(test) {
+            test.bundleFolderId.ifBlank { test.folderId }
+        }
+        val batchFolderPath = remember(test, subtitle) {
+            test.bundleFolderPath.ifBlank { test.folderPath }.ifBlank { subtitle }
+        }
+        val isBatchUnlock = test.isBatchBundle || lockedTestsForStudent.size > 1 || allBatchTestIds.size > 1
+        val dialogTitle = if (isBatchUnlock) {
+            val cleanFolderLabel = test.folderName.takeIf { it.isNotBlank() && !it.equals("Pass", ignoreCase = true) }
+                ?: title.removeSuffix(" Tests").removeSuffix(" Direct Tests").trim()
+            "$cleanFolderLabel Full Batch (${lockedTestsForStudent.size.coerceAtLeast(1)} Paid Tests)"
+        } else {
+            test.title
+        }
+        val dialogSubtitle = if (isBatchUnlock) {
+            "One-time payment unlocks ALL ${lockedTestsForStudent.size.coerceAtLeast(1)} locked tests in this batch together!"
+        } else if (test.seriesName.isNotBlank()) {
+            "Series: ${test.seriesName}"
+        } else {
+            "Full-length mock test with real exam timer & detailed solutions"
+        }
+
+        DualUnlockItemDialog(
+            itemTitle = dialogTitle,
+            itemSubtitle = dialogSubtitle,
+            isFolder = isBatchUnlock,
+            priceInr = effectivePriceInr,
+            diamondPrice = effectiveDiamondPrice,
+            studentDiamonds = studentDiamonds,
+            paymentConfig = paymentConfig,
+            paymentMode = test.resolvedPaymentMode,
+            allowCash = test.isCashAllowed,
+            allowDiamonds = test.isDiamondsAllowed,
+            isExpired = (listOf(test.id) + test.alternateIds).any { isItemExpired(it, accessExpiryTimestamps, latestUserDocSnapshot) },
+            onDismiss = { paidTestToUnlock = null },
+            onUnlockWithDiamonds = { expMillis, diamondCost ->
+                val unlocked = repository?.unlockTestWithDiamonds(
+                    testId = test.id,
+                    diamondPrice = diamondCost,
+                    bundleTestIds = allBatchTestIds,
+                    bundleFolderId = batchFolderId,
+                    bundleFolderPath = batchFolderPath,
+                    expiryMillis = expMillis
+                ) ?: false
+                if (unlocked) {
+                    paidTestToUnlock = null
+                    android.widget.Toast.makeText(
+                        context,
+                        if (isBatchUnlock) "🎉 Full Batch Unlocked! All tests are now ready to attempt!" else "🎉 ${test.title} is now Unlocked!",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            },
+            onOpenDiamondStore = {
+                showDiamondStoreSheet = true
+            },
+            onUpiPaymentSuccess = { expMillis, pricePaid ->
+                repository?.unlockTestPurchase(
+                    testId = test.id,
+                    price = pricePaid,
+                    bundleTestIds = allBatchTestIds,
+                    bundleFolderId = batchFolderId,
+                    bundleFolderPath = batchFolderPath,
+                    expiryMillis = expMillis
                 )
-            },
-            title = {
-                Text(
-                    text = "Unlock Paid Test Series",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = AceTextDark
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = test.title,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = AceTextDark
-                    )
-                    if (test.seriesName.isNotBlank()) {
-                        Text(
-                            text = "Series: ${test.seriesName}",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            color = Color(0xFFB45309)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFFEF3C7)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("One-Time Price:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF92400E))
-                            Text(test.priceFormatted, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color(0xFF92400E))
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Full-length mock test with real exam timer", fontSize = 12.sp, color = Color(0xFF334155))
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Detailed solutions & smart performance scorecards", fontSize = 12.sp, color = Color(0xFF334155))
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Unlimited re-attempts with score persistence", fontSize = 12.sp, color = Color(0xFF334155))
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        repository?.unlockTestPurchase(test.id, test.price)
-                        paidTestToUnlock = null
-                        android.widget.Toast.makeText(context, "🎉 Test Series Unlocked! Full access granted.", android.widget.Toast.LENGTH_LONG).show()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Buy Now • ${test.priceFormatted}", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { paidTestToUnlock = null }) {
-                    Text("Cancel", color = Color(0xFF64748B))
-                }
+                paidTestToUnlock = null
+                android.widget.Toast.makeText(
+                    context,
+                    if (isBatchUnlock) "🎉 Payment Successful! Full Batch Unlocked!" else "🎉 Payment Successful! ${test.title} is now Unlocked!",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        )
+    }
+
+    if (showDiamondStoreSheet) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        BuyDiamondsStoreDialog(
+            studentDiamonds = studentDiamonds,
+            paymentConfig = paymentConfig,
+            onDismiss = { showDiamondStoreSheet = false },
+            onPackagePurchased = { pack ->
+                repository?.creditPurchasedDiamonds(pack.diamonds, pack.id, pack.priceInr)
+                showDiamondStoreSheet = false
+                android.widget.Toast.makeText(
+                    context,
+                    "🎉 Payment Successful! +${pack.diamonds} 💎 Diamonds added to your wallet!",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
             }
         )
     }
@@ -934,7 +1974,7 @@ private fun TestsListView(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -957,8 +1997,8 @@ private fun TestsListView(
                             }
                         }
 
-                        // Filter Pill Row (All / Free / Paid)
-                        if (tests.any { it.isPaid }) {
+                        // Filter Pill Row (All / Free / Paid) - hidden when strictly in Paid Courses only mode
+                        if (!paidOnlyMode && tests.any { it.hasAnyLockPrice }) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -982,6 +2022,74 @@ private fun TestsListView(
                             }
                         }
                     }
+
+                    // Prominent 1-Click Full Batch Unlock Banner when locked batch tests exist
+                    if (lockedTestsForStudent.isNotEmpty()) {
+                        val firstLocked = lockedTestsForStudent.first()
+                        val batchPriceInr = lockedTestsForStudent.maxOfOrNull { it.effectivePrice } ?: firstLocked.effectivePrice
+                        val batchDiamondCost = lockedTestsForStudent.maxOfOrNull { it.effectiveDiamondPrice } ?: firstLocked.effectiveDiamondPrice
+                        val priceSummary = formatDualPriceText(
+                            priceInr = batchPriceInr,
+                            diamondPrice = batchDiamondCost,
+                            separator = " • ",
+                            paymentMode = firstLocked.resolvedPaymentMode
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFFFFFBEB),
+                            border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF59E0B)),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { paidTestToUnlock = firstLocked }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp)
+                                ) {
+                                    Text(
+                                        text = "🎁 Unlock Full Batch (All ${lockedTestsForStudent.size} Locked Tests) — $priceSummary",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF92400E)
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = if (freeDemoCount > 0) {
+                                            "🟢 $freeDemoCount Free Demo ${if (freeDemoCount == 1) "Test" else "Tests"} available to play now • Pay once to unlock all ${lockedTestsForStudent.size} batch tests"
+                                        } else {
+                                            "One-time payment unlocks all ${lockedTestsForStudent.size} locked tests in this batch together"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFFB45309)
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFD97706)
+                                ) {
+                                    Text(
+                                        text = "Unlock Batch",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -991,7 +2099,24 @@ private fun TestsListView(
                         att.totalQuestions > 0 &&
                         (att.testId == test.id || att.testId in test.alternateIds)
                 }
-                val isPurchased = !test.isPaid || (test.id in purchasedTestIds) || test.alternateIds.any { it in purchasedTestIds }
+
+                val isStudentEntitled = isTestEntitledForUser(
+                    test = test,
+                    activeFolderFullPath = subtitle,
+                    unlockedFolderIds = unlockedFolderIds,
+                    purchasedTestIds = purchasedTestIds,
+                    isAllUnlocked = isAllUnlocked,
+                    revokedTestIds = revokedTestIds,
+                    revokedFolderIds = revokedFolderIds,
+                    accessExpiryTimestamps = accessExpiryTimestamps,
+                    userDoc = latestUserDocSnapshot
+                )
+
+                // Effective Lock Formula for a Test:
+                // Any test where isDemo == true OR isFreeDemo == true OR isLocked == false is a Free Demo test and ALWAYS unlocked!
+                val isTestLockedForUser = !test.isFreeDemoTest && test.hasAnyLockPrice && !isStudentEntitled
+                val isTestUnlockedByStudent = !test.isFreeDemoTest && test.hasAnyLockPrice && isStudentEntitled
+
                 val item = if (attempt != null) {
                     test.copy(
                         isAttempted = true,
@@ -1004,10 +2129,14 @@ private fun TestsListView(
                     )
                 }
 
+                val isTestExpired = isTestLockedForUser && (listOf(test.id) + test.alternateIds).any { tid ->
+                    isItemExpired(tid, accessExpiryTimestamps, latestUserDocSnapshot)
+                }
+
                 TestCard(
                     test = item,
                     onClick = {
-                        if (!isPurchased) {
+                        if (isTestLockedForUser) {
                             paidTestToUnlock = test
                         } else if (item.isAttempted) {
                             onAttemptTest("${test.id}#view_result")
@@ -1016,14 +2145,17 @@ private fun TestsListView(
                         }
                     },
                     onReattempt = {
-                        if (!isPurchased) {
+                        if (isTestLockedForUser) {
                             paidTestToUnlock = test
                         } else {
                             onAttemptTest("${test.id}#reattempt")
                         }
                     },
                     onLanguageChanged = { lang -> repository?.setSelectedLanguage(lang) },
-                    isPurchased = isPurchased,
+                    isPurchased = isTestUnlockedByStudent,
+                    isLocked = isTestLockedForUser,
+                    isExpired = isTestExpired,
+                    onLockedClick = { paidTestToUnlock = test },
                     onUnlockPaidTest = { paidTestToUnlock = test }
                 )
             }
@@ -1041,6 +2173,9 @@ fun TestCard(
     onReattempt: (() -> Unit)? = null,
     onLanguageChanged: ((String) -> Unit)? = null,
     isPurchased: Boolean = true,
+    isLocked: Boolean = false,
+    isExpired: Boolean = false,
+    onLockedClick: (() -> Unit)? = null,
     onUnlockPaidTest: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -1063,12 +2198,25 @@ fun TestCard(
             !it.equals(cleanSubject, ignoreCase = true)
     }.orEmpty()
 
+    val isFreeDemoTest = test.isFreeDemoTest
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (isLocked) {
+                    onUnlockPaidTest?.invoke() ?: onLockedClick?.invoke() ?: onClick()
+                } else {
+                    onClick()
+                }
+            },
         shape = RoundedCornerShape(22.dp),
         shadowElevation = 6.dp,
         color = Color.White,
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFC8DCD3))
+        border = androidx.compose.foundation.BorderStroke(
+            1.5.dp,
+            if (isLocked) Color(0xFFFDE68A) else Color(0xFFC8DCD3)
+        )
     ) {
         Row(
             modifier = Modifier
@@ -1088,6 +2236,51 @@ fun TestCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
                 ) {
+                    // 1. Dual Lock (`🔒 ₹100 / 💎 200`) / `✅ Unlocked` / `🟢 FREE DEMO` Status Badge from AdminX
+                    if (isLocked) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFFFFBEB),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                        ) {
+                            Text(
+                                text = test.dualLockBadgeText,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFB45309),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (isPurchased && test.hasAnyLockPrice) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFDCFCE7),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC))
+                        ) {
+                            Text(
+                                text = "✅ Unlocked",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF166534),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (isFreeDemoTest) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFDCFCE7),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC))
+                        ) {
+                            Text(
+                                text = "🟢 FREE DEMO",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF166534),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
                     val (badgeBg, badgeText, badgeLabel) = when (test.categoryType) {
                         TestCategoryType.MOCK_TEST -> Triple(Color(0xFFE8F5E9), Color(0xFF0F4739), "MOCK TEST")
                         TestCategoryType.PRACTICE_TEST -> Triple(Color(0xFFEFF6FF), Color(0xFF1E40AF), "PRACTICE SET")
@@ -1110,49 +2303,6 @@ fun TestCard(
                             color = badgeText,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
-                    }
-
-                    if (test.isPaid) {
-                        if (isPurchased) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFFDCFCE7)
-                            ) {
-                                Text(
-                                    text = "✓ UNLOCKED",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF166534),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFFFEF3C7)
-                            ) {
-                                Text(
-                                    text = "PAID SERIES",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF92400E),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFFFFFBEB),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A))
-                            ) {
-                                Text(
-                                    text = test.priceFormatted,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFFB45309),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                     }
 
                     if (cleanSubject.isNotBlank()) {
@@ -1313,7 +2463,45 @@ fun TestCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (test.isAttempted) {
+                if (isLocked) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 3.dp)
+                            .clickable {
+                                onUnlockPaidTest?.invoke() ?: onLockedClick?.invoke() ?: onClick()
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .offset(y = 3.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF78350F))
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFD97706)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = test.dualLockBadgeText,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.5.sp,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (test.isAttempted) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFFF1F5F9),
@@ -1356,50 +2544,6 @@ fun TestCard(
                             Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Re-attempt", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.White, maxLines = 1)
-                        }
-                    }
-                } else if (test.isPaid && !isPurchased) {
-                    Box(
-                        modifier = Modifier
-                            .padding(bottom = 3.dp)
-                            .clickable {
-                                if (onUnlockPaidTest != null) onUnlockPaidTest() else onClick()
-                            }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .offset(y = 3.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF78350F))
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFD97706)
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Unlock ${test.priceFormatted}",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = Color.White
-                                    )
-                                }
-                            }
                         }
                     }
                 } else {
@@ -1463,3 +2607,670 @@ fun TestCard(
 private fun cleanSlug(raw: String): String {
     return raw.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]"), "_").replace(Regex("_+"), "_").trim('_')
 }
+
+/**
+ * Builds the exact UPI payment URI (`upi://pay`) using `adminUpiId` and `merchantName` from `payment_config`.
+ */
+fun buildUpiPaymentUri(
+    adminUpiId: String,
+    merchantName: String,
+    amountInr: Int,
+    note: String
+): Uri {
+    val txnId = "AYE${System.currentTimeMillis()}"
+    return Uri.parse("upi://pay").buildUpon()
+        .appendQueryParameter("pa", adminUpiId.trim())
+        .appendQueryParameter("pn", merchantName.trim().ifBlank { "AceYourExam" })
+        .appendQueryParameter("tr", txnId)
+        .appendQueryParameter("tn", note)
+        .appendQueryParameter("am", String.format(Locale.US, "%.2f", amountInr.toDouble()))
+        .appendQueryParameter("cu", "INR")
+        .build()
+}
+
+/**
+ * Launches Android's UPI Payment Intent (`upi://pay`) using `adminUpiId` and `merchantName` from `payment_config`.
+ * Prefers Google Pay (`com.google.android.apps.nbu.paisa.user`) if installed, with fallback chooser for PhonePe / Paytm / BHIM / any UPI app.
+ */
+fun launchAdminUpiPaymentIntent(
+    context: android.content.Context,
+    upiLauncher: androidx.activity.result.ActivityResultLauncher<Intent>,
+    adminUpiId: String,
+    merchantName: String,
+    priceInr: Int,
+    itemTitle: String,
+    onFallbackDirectSuccess: () -> Unit = {}
+) {
+    val cleanUpi = adminUpiId.trim()
+    if (cleanUpi.isBlank()) {
+        android.widget.Toast.makeText(
+            context,
+            "Admin UPI ID is not configured in AdminX yet. Please set Admin UPI ID in AdminX first.",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+        return
+    }
+
+    val uri = buildUpiPaymentUri(
+        adminUpiId = cleanUpi,
+        merchantName = merchantName,
+        amountInr = priceInr,
+        note = "Unlock $itemTitle"
+    )
+
+    val gpayIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+        setPackage("com.google.android.apps.nbu.paisa.user")
+    }
+    try {
+        upiLauncher.launch(gpayIntent)
+    } catch (_: Exception) {
+        try {
+            val fallbackIntent = Intent(Intent.ACTION_VIEW, uri)
+            upiLauncher.launch(Intent.createChooser(fallbackIntent, "Pay ₹$priceInr via UPI App"))
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(
+                context,
+                "No UPI payment app (Google Pay / PhonePe / Paytm) found on this device.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+}
+
+fun isUpiResultSuccessful(resultCode: Int, data: Intent?): Boolean {
+    if (resultCode != android.app.Activity.RESULT_OK) return false
+    val responseStr = (data?.getStringExtra("response") ?: data?.getStringExtra("Status") ?: "").uppercase(Locale.ROOT)
+    if (responseStr.contains("FAILURE") || responseStr.contains("FAILED") || responseStr.contains("CANCEL") || responseStr.contains("SUBMITTED")) {
+        return false
+    }
+    if (responseStr.contains("STATUS=SUCCESS") || responseStr == "SUCCESS" || responseStr.contains("TXN_SUCCESS")) {
+        return true
+    }
+    return false
+}
+
+/**
+ * Dual Unlock Dialog for both Locked Mock Tests and Locked Folders:
+ * - Option A: Unlock Now with 💎 <diamondPrice> Diamonds
+ *   - If student has enough diamonds (`studentDiamonds >= diamondPrice`), deducts diamonds & unlocks immediately.
+ *   - If student does NOT have enough diamonds, automatically opens the 💎 Buy Diamonds Store Plans sheet.
+ * - Option B: Buy Now • Pay ₹<price> via Google Pay / UPI
+ */
+@Composable
+fun DualUnlockItemDialog(
+    itemTitle: String,
+    itemSubtitle: String,
+    isFolder: Boolean,
+    priceInr: Int,
+    diamondPrice: Int,
+    studentDiamonds: Int,
+    paymentConfig: PaymentConfig,
+    paymentMode: String = "",
+    allowCash: Boolean = true,
+    allowDiamonds: Boolean = true,
+    isExpired: Boolean = false,
+    onDismiss: () -> Unit,
+    onUnlockWithDiamonds: (expiryMillis: Long, diamondCost: Int) -> Unit = { _, _ -> },
+    onOpenDiamondStore: () -> Unit,
+    onUpiPaymentSuccess: (expiryMillis: Long, pricePaid: Int) -> Unit = { _, _ -> },
+    onBrowseFreeDemos: (() -> Unit)? = null
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val resolvedMode = resolvePaymentMode(
+        rawPaymentMode = paymentMode,
+        allowCash = allowCash,
+        allowDiamonds = allowDiamonds,
+        priceInr = priceInr,
+        diamondPrice = diamondPrice
+    )
+    val showCashOption = resolvedMode != "DIAMOND_ONLY" && (priceInr > 0 || resolvedMode == "CASH_ONLY" || resolvedMode == "BOTH")
+    val showDiamondOption = resolvedMode != "CASH_ONLY" && (diamondPrice > 0 || resolvedMode == "DIAMOND_ONLY" || resolvedMode == "BOTH")
+
+    val baseRupees = if (!showCashOption) {
+        0
+    } else if (priceInr > 0) {
+        priceInr
+    } else {
+        paymentConfig.baseRupees
+    }
+    val baseDiamonds = if (!showDiamondOption) {
+        0
+    } else if (diamondPrice > 0) {
+        diamondPrice
+    } else {
+        paymentConfig.baseDiamonds
+    }
+
+    var selectedPlan by remember { mutableStateOf(ValidityPlan.TWELVE_MONTHS) }
+
+    val planRupees = if (!showCashOption) 0 else selectedPlan.calculatePrice(baseRupees)
+    val planDiamonds = if (!showDiamondOption) 0 else selectedPlan.calculateDiamondPrice(baseDiamonds)
+    val planExpiryMillis = selectedPlan.calculateExpiryMillis()
+
+    val hasEnoughDiamonds = studentDiamonds >= planDiamonds
+    val diamondsShortfall = (planDiamonds - studentDiamonds).coerceAtLeast(0)
+
+    val upiLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (isUpiResultSuccessful(result.resultCode, result.data)) {
+            onUpiPaymentSuccess(planExpiryMillis, planRupees)
+        } else {
+            android.widget.Toast.makeText(
+                context,
+                "UPI payment was not completed or cancelled.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.WorkspacePremium,
+                contentDescription = null,
+                tint = if (isExpired) Color(0xFFDC2626) else Color(0xFFD97706),
+                modifier = Modifier.size(36.dp)
+            )
+        },
+        title = {
+            Text(
+                text = if (isExpired) "Renew Expired Access" else if (isFolder) "Unlock Folder Bundle" else "Unlock Mock Test",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                color = AceTextDark
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isExpired) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFFFEF2F2),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCA5A5))
+                    ) {
+                        Text(
+                            text = "⚠️ Your previous validity plan for this item has expired. Select a validity plan to renew access.",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFDC2626),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = itemTitle,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = AceTextDark
+                )
+                if (itemSubtitle.isNotBlank()) {
+                    Text(
+                        text = itemSubtitle,
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF475569)
+                    )
+                }
+
+                // Validity Plan Selection Row / Chips (1 Month, 3 Months, 6 Months, 12 Months, Lifetime)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Choose Validity Plan:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AceTextDark
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val plans = listOf(
+                            ValidityPlan.ONE_MONTH,
+                            ValidityPlan.THREE_MONTHS,
+                            ValidityPlan.SIX_MONTHS,
+                            ValidityPlan.TWELVE_MONTHS,
+                            ValidityPlan.LIFETIME
+                        )
+                        plans.forEach { plan ->
+                            val isSelected = selectedPlan == plan
+                            val chipLabel = when (plan) {
+                                ValidityPlan.ONE_MONTH -> "1M"
+                                ValidityPlan.THREE_MONTHS -> "3M"
+                                ValidityPlan.SIX_MONTHS -> "6M"
+                                ValidityPlan.TWELVE_MONTHS -> "1 Yr"
+                                ValidityPlan.LIFETIME -> "♾️ Life"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) AceGreenDark else Color(0xFFF1F5F9),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isSelected) AceGreenDark else Color(0xFFCBD5E1)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { selectedPlan = plan }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = chipLabel,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isSelected) Color.White else Color(0xFF334155),
+                                        maxLines = 1
+                                    )
+                                    val chipPrice = if (showCashOption) "₹${plan.calculatePrice(baseRupees)}" else "💎${plan.calculateDiamondPrice(baseDiamonds)}"
+                                    Text(
+                                        text = chipPrice,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) Color(0xFFD1FAE5) else Color(0xFF64748B),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Price Summary Card reflecting selected validity plan
+                val summaryPriceLabel = when {
+                    showCashOption && showDiamondOption -> "₹$planRupees • 💎 $planDiamonds (${selectedPlan.label})"
+                    showCashOption -> "₹$planRupees (${selectedPlan.label})"
+                    showDiamondOption -> "💎 $planDiamonds (${selectedPlan.label})"
+                    else -> "₹$planRupees (${selectedPlan.label})"
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFFFBEB),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Unlock Price:",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = Color(0xFF92400E)
+                            )
+                            Text(
+                                text = "Access: ${selectedPlan.label}",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFB45309)
+                            )
+                        }
+                        Text(
+                            text = summaryPriceLabel,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp,
+                            color = Color(0xFFB45309)
+                        )
+                    }
+                }
+
+                // Student's Diamond Wallet Balance Card (shown when Diamonds are an allowed payment option)
+                if (showDiamondOption) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasEnoughDiamonds) Color(0xFFECFDF5) else Color(0xFFEFF6FF),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (hasEnoughDiamonds) Color(0xFFA7F3D0) else Color(0xFFBFDBFE)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Your Diamond Balance:",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (hasEnoughDiamonds) Color(0xFF065F46) else Color(0xFF1E40AF)
+                                )
+                                Text(
+                                    text = "💎 $studentDiamonds",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (hasEnoughDiamonds) Color(0xFF047857) else Color(0xFF1D4ED8)
+                                )
+                            }
+                            if (!hasEnoughDiamonds) {
+                                Text(
+                                    text = "You need 💎 $diamondsShortfall more diamonds. Tap the Diamond button below to top up!",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFB45309)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (showCashOption && showDiamondOption) {
+                    // CASE C — BOTH ("BOTH" / allowCash && allowDiamonds):
+                    // Button 1 (Full Width, min 48.dp height): 💵 Buy with Real Money (₹[price] via UPI)
+                    Button(
+                        onClick = {
+                            launchAdminUpiPaymentIntent(
+                                context = context,
+                                upiLauncher = upiLauncher,
+                                adminUpiId = paymentConfig.adminUpiId,
+                                merchantName = paymentConfig.merchantName,
+                                priceInr = planRupees,
+                                itemTitle = "$itemTitle (${selectedPlan.label})",
+                                onFallbackDirectSuccess = { onUpiPaymentSuccess(planExpiryMillis, planRupees) }
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = "💵 Buy with Real Money (₹$planRupees via UPI)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Button 2 (Full Width, min 48.dp height): 💎 Unlock with [diamondPrice] Diamonds
+                    Button(
+                        onClick = {
+                            if (hasEnoughDiamonds) {
+                                onUnlockWithDiamonds(planExpiryMillis, planDiamonds)
+                            } else {
+                                onOpenDiamondStore()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = "💎 Unlock with $planDiamonds Diamonds",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else if (showCashOption) {
+                    // CASE A — CASH_ONLY (allowCash == true && allowDiamonds == false):
+                    // Show ONLY the UPI payment button, HIDE the Diamond unlock button completely
+                    Button(
+                        onClick = {
+                            launchAdminUpiPaymentIntent(
+                                context = context,
+                                upiLauncher = upiLauncher,
+                                adminUpiId = paymentConfig.adminUpiId,
+                                merchantName = paymentConfig.merchantName,
+                                priceInr = planRupees,
+                                itemTitle = "$itemTitle (${selectedPlan.label})",
+                                onFallbackDirectSuccess = { onUpiPaymentSuccess(planExpiryMillis, planRupees) }
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = "Pay ₹$planRupees via UPI Apps (${selectedPlan.label})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else if (showDiamondOption) {
+                    // CASE B — DIAMOND_ONLY (allowDiamonds == true && allowCash == false):
+                    // Show ONLY the Diamond unlock button, HIDE the UPI payment button completely
+                    Button(
+                        onClick = {
+                            if (hasEnoughDiamonds) {
+                                onUnlockWithDiamonds(planExpiryMillis, planDiamonds)
+                            } else {
+                                onOpenDiamondStore()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = "Unlock with 💎 $planDiamonds Diamonds (${selectedPlan.label})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (isFolder && onBrowseFreeDemos != null) {
+                    OutlinedButton(
+                        onClick = onBrowseFreeDemos,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AceGreenDark.copy(alpha = 0.5f)),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = "Open Folder (Try 🔓 Free Demo Tests)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            color = AceGreenDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Color(0xFF64748B))
+            }
+        }
+    )
+}
+
+/**
+ * Live 💎 Buy Diamonds Store Sheet / Dialog synced in real-time from `app_settings/payment_config`
+ * (with fallback to `app_directory/payment_config`).
+ */
+@Composable
+fun BuyDiamondsStoreDialog(
+    studentDiamonds: Int,
+    paymentConfig: PaymentConfig,
+    onDismiss: () -> Unit,
+    onPackagePurchased: (DiamondPackage) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val packages = remember(paymentConfig.diamondPackages) {
+        paymentConfig.diamondPackages.ifEmpty { PaymentConfig.defaultDiamondPackages() }
+    }
+    var selectedPackId by remember(packages) {
+        mutableStateOf(packages.getOrNull(1)?.id ?: packages.first().id)
+    }
+    val selectedPack = packages.firstOrNull { it.id == selectedPackId } ?: packages.first()
+    var pendingPack by remember { mutableStateOf<DiamondPackage?>(null) }
+
+    val upiLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val pack = pendingPack
+        if (pack != null && isUpiResultSuccessful(result.resultCode, result.data)) {
+            pendingPack = null
+            onPackagePurchased(pack)
+        } else {
+            pendingPack = null
+            android.widget.Toast.makeText(
+                context,
+                "UPI payment was not completed or cancelled.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("💎", fontSize = 22.sp)
+                Column {
+                    Text(
+                        text = "Instant Buy Diamonds",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        color = AceTextDark
+                    )
+                    Text(
+                        text = "Live Balance: 💎 $studentDiamonds Diamonds",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF2563EB)
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text(
+                    text = "Select a Diamond Purchase Plan (synced live from AdminX):",
+                    fontSize = 12.sp,
+                    color = Color(0xFF475569)
+                )
+
+                packages.forEach { pack ->
+                    val isSelected = pack.id == selectedPack.id
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFF8FAFC),
+                        border = androidx.compose.foundation.BorderStroke(
+                            if (isSelected) 2.dp else 1.dp,
+                            if (isSelected) Color(0xFF2563EB) else Color(0xFFCBD5E1)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedPackId = pack.id }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = pack.label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSelected) Color(0xFF1D4ED8) else Color(0xFF64748B)
+                                )
+                                Text(
+                                    text = "💎 ${pack.diamonds} Diamonds",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = AceTextDark
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) Color(0xFF2563EB) else AceGreenDark
+                            ) {
+                                Text(
+                                    text = "₹${pack.priceInr}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    pendingPack = selectedPack
+                    launchAdminUpiPaymentIntent(
+                        context = context,
+                        upiLauncher = upiLauncher,
+                        adminUpiId = paymentConfig.adminUpiId,
+                        merchantName = paymentConfig.merchantName,
+                        priceInr = selectedPack.priceInr,
+                        itemTitle = "${selectedPack.diamonds} Diamonds (${selectedPack.label})",
+                        onFallbackDirectSuccess = {
+                            pendingPack = null
+                            onPackagePurchased(selectedPack)
+                        }
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Buy Now • Pay ₹${selectedPack.priceInr} (Google Pay / UPI)",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = Color(0xFF64748B), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
+}
+
+

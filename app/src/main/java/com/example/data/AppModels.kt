@@ -313,7 +313,7 @@ data class TestAttemptRecord(
     val positiveScore: Double = correctCount * marksPerCorrect,
     val negativePenalty: Double = if (hasNegativeMarking) incorrectCount * negativeMarks else 0.0
 ) {
-    val pointsEarned: Int get() = (totalQuestions / 4).coerceAtLeast(1)
+    val pointsEarned: Int get() = (totalQuestions * 25) / 100
     val scoreInt: Int get() = score.toInt()
     val scoreFormatted: String get() = if (score % 1.0 == 0.0) score.toInt().toString() else String.format(java.util.Locale.US, "%.2f", score).trimEnd('0').trimEnd('.')
     val maxMarksFormatted: String get() = if (maxMarks % 1.0 == 0.0) maxMarks.toInt().toString() else String.format(java.util.Locale.US, "%.2f", maxMarks).trimEnd('0').trimEnd('.')
@@ -370,5 +370,243 @@ data class FileSystemNode(
     val pathSegments: List<String> = emptyList(),
     val hasChildren: Boolean = false,
     val subfolderNames: List<String> = emptyList(),
-    val status: String = "ACTIVE"
+    val status: String = "ACTIVE",
+    val isLocked: Boolean = false,
+    val isPaid: Boolean = false,
+    val price: Int = 0,
+    val diamondPrice: Int = 0,
+    val testCount: Int = 0,
+    val isBatchBundle: Boolean = false,
+    val hasDemoTests: Boolean = false,
+    val allowFreeDemo: Boolean = false,
+    val demoTestIds: List<String> = emptyList(),
+    val bundleTestIds: List<String> = emptyList(),
+    val bundlePrice: Int = price,
+    val bundleDiamondPrice: Int = diamondPrice,
+    val paymentMode: String = "",
+    val allowCash: Boolean = true,
+    val allowDiamonds: Boolean = true
+) {
+    val resolvedPaymentMode: String
+        get() = resolvePaymentMode(
+            rawPaymentMode = paymentMode,
+            allowCash = allowCash,
+            allowDiamonds = allowDiamonds,
+            priceInr = if (bundlePrice > 0) bundlePrice else price,
+            diamondPrice = if (bundleDiamondPrice > 0) bundleDiamondPrice else diamondPrice
+        )
+
+    val isCashAllowed: Boolean
+        get() = resolvedPaymentMode != "DIAMOND_ONLY"
+
+    val isDiamondsAllowed: Boolean
+        get() = resolvedPaymentMode != "CASH_ONLY"
+
+    val effectiveBundlePrice: Int
+        get() = if (!isCashAllowed) 0 else if (bundlePrice > 0) bundlePrice else price
+
+    val effectiveBundleDiamondPrice: Int
+        get() = if (!isDiamondsAllowed) 0 else if (bundleDiamondPrice > 0) bundleDiamondPrice else diamondPrice
+
+    val hasAnyDemoTests: Boolean
+        get() = hasDemoTests || allowFreeDemo || demoTestIds.isNotEmpty()
+}
+
+fun resolvePaymentMode(
+    rawPaymentMode: String?,
+    allowCash: Boolean?,
+    allowDiamonds: Boolean?,
+    priceInr: Int,
+    diamondPrice: Int
+): String {
+    val cleanMode = rawPaymentMode?.trim()?.uppercase(java.util.Locale.ROOT).orEmpty()
+    return when {
+        cleanMode == "CASH_ONLY" || cleanMode == "CASH" || cleanMode == "INR_ONLY" || cleanMode == "RUPEES_ONLY" || cleanMode == "UPI_ONLY" -> "CASH_ONLY"
+        cleanMode == "DIAMOND_ONLY" || cleanMode == "DIAMONDS_ONLY" || cleanMode == "DIAMOND" || cleanMode == "GEMS_ONLY" -> "DIAMOND_ONLY"
+        cleanMode == "BOTH" || cleanMode == "DUAL" || cleanMode == "ALL" -> "BOTH"
+        allowCash == true && allowDiamonds == false -> "CASH_ONLY"
+        allowDiamonds == true && allowCash == false -> "DIAMOND_ONLY"
+        allowCash == true && allowDiamonds == true && priceInr > 0 && diamondPrice > 0 -> "BOTH"
+        priceInr > 0 && diamondPrice <= 0 -> "CASH_ONLY"
+        diamondPrice > 0 && priceInr <= 0 -> "DIAMOND_ONLY"
+        priceInr > 0 && diamondPrice > 0 -> "BOTH"
+        else -> "BOTH"
+    }
+}
+
+data class DiamondPackage(
+    val id: String,
+    val diamonds: Int,
+    val priceInr: Int,
+    val label: String
 )
+
+enum class ValidityPlan(
+    val id: String,
+    val label: String,
+    val durationMonths: Int,
+    val badgeLabel: String,
+    val shortLabel: String
+) {
+    ONE_MONTH("1_month", "1 Month", 1, "⚡ 1 Month", "1 Mo"),
+    THREE_MONTHS("3_months", "3 Months", 3, "🔥 3 Months", "3 Mo"),
+    SIX_MONTHS("6_months", "6 Months", 6, "⭐ 6 Months", "6 Mo"),
+    TWELVE_MONTHS("12_months", "12 Months (1 Year)", 12, "👑 12 Months", "12 Mo"),
+    LIFETIME("lifetime", "Lifetime Access", 0, "♾️ Lifetime", "Lifetime");
+
+    fun calculateExpiryMillis(fromMillis: Long = System.currentTimeMillis()): Long {
+        return if (durationMonths <= 0) 0L else fromMillis + durationMonths.toLong() * 30L * 24L * 60L * 60L * 1000L
+    }
+
+    fun calculatePrice(basePrice: Int): Int {
+        if (basePrice <= 0) return 0
+        return when (this) {
+            ONE_MONTH -> (basePrice * 0.4).toInt().coerceAtLeast(1)
+            THREE_MONTHS -> (basePrice * 0.65).toInt().coerceAtLeast(1)
+            SIX_MONTHS -> (basePrice * 0.85).toInt().coerceAtLeast(1)
+            TWELVE_MONTHS -> basePrice
+            LIFETIME -> (basePrice * 1.3).toInt().coerceAtLeast(basePrice)
+        }
+    }
+
+    fun calculateDiamondPrice(baseDiamondPrice: Int): Int {
+        if (baseDiamondPrice <= 0) return 0
+        return when (this) {
+            ONE_MONTH -> (baseDiamondPrice * 0.4).toInt().coerceAtLeast(1)
+            THREE_MONTHS -> (baseDiamondPrice * 0.65).toInt().coerceAtLeast(1)
+            SIX_MONTHS -> (baseDiamondPrice * 0.85).toInt().coerceAtLeast(1)
+            TWELVE_MONTHS -> baseDiamondPrice
+            LIFETIME -> (baseDiamondPrice * 1.3).toInt().coerceAtLeast(baseDiamondPrice)
+        }
+    }
+}
+
+data class PaymentConfig(
+    val adminUpiId: String = "",
+    val merchantName: String = "AceYourExam",
+    val baseDiamonds: Int = 100,
+    val baseRupees: Int = 49,
+    val diamondPackages: List<DiamondPackage> = defaultDiamondPackages()
+) {
+    companion object {
+        fun defaultDiamondPackages(): List<DiamondPackage> = listOf(
+            DiamondPackage(id = "pack_1", diamonds = 100, priceInr = 49, label = "Starter Pack"),
+            DiamondPackage(id = "pack_2", diamonds = 250, priceInr = 99, label = "Popular Pack"),
+            DiamondPackage(id = "pack_3", diamonds = 600, priceInr = 199, label = "Value Pack"),
+            DiamondPackage(id = "pack_4", diamonds = 1500, priceInr = 499, label = "Mega Exam Pack")
+        )
+    }
+}
+
+fun formatDualPriceText(
+    priceInr: Int,
+    diamondPrice: Int,
+    separator: String = " • ",
+    paymentMode: String = ""
+): String {
+    val mode = resolvePaymentMode(paymentMode, null, null, priceInr, diamondPrice)
+    val showCash = mode != "DIAMOND_ONLY" && priceInr > 0
+    val showDiamonds = mode != "CASH_ONLY" && diamondPrice > 0
+    return when {
+        showCash && showDiamonds -> "₹$priceInr${separator}💎 $diamondPrice"
+        showCash -> "₹$priceInr"
+        showDiamonds -> "💎 $diamondPrice"
+        else -> "Free"
+    }
+}
+
+fun formatDualLockBadge(
+    priceInr: Int,
+    diamondPrice: Int,
+    paymentMode: String = ""
+): String {
+    val mode = resolvePaymentMode(paymentMode, null, null, priceInr, diamondPrice)
+    val showCash = mode != "DIAMOND_ONLY" && priceInr > 0
+    val showDiamonds = mode != "CASH_ONLY" && diamondPrice > 0
+    return when {
+        showCash && showDiamonds -> "🔒 ₹$priceInr • 💎 $diamondPrice"
+        showCash -> "🔒 ₹$priceInr"
+        showDiamonds -> "🔒 💎 $diamondPrice"
+        else -> "🟢 FREE DEMO"
+    }
+}
+
+fun formatFolderLockOrDemoBadge(
+    priceInr: Int,
+    diamondPrice: Int,
+    hasFreeDemo: Boolean,
+    compact: Boolean = false,
+    paymentMode: String = ""
+): String {
+    val pricePart = formatDualPriceText(priceInr, diamondPrice, paymentMode = paymentMode)
+    return if (hasFreeDemo) {
+        if (compact) {
+            "🟢 Free Demo • 🔒 $pricePart"
+        } else {
+            "🟢 Free Demo Available • 🔒 Full Batch $pricePart"
+        }
+    } else {
+        formatDualLockBadge(priceInr, diamondPrice, paymentMode = paymentMode)
+    }
+}
+
+fun compareVersionStrings(v1Raw: String, v2Raw: String): Int {
+    val clean1 = v1Raw.trim().lowercase().removePrefix("version").removePrefix("ver").removePrefix("v").trim()
+    val clean2 = v2Raw.trim().lowercase().removePrefix("version").removePrefix("ver").removePrefix("v").trim()
+    if (clean1 == clean2) return 0
+    val parts1 = clean1.split(".", "-", "_").mapNotNull { it.trim().toIntOrNull() }
+    val parts2 = clean2.split(".", "-", "_").mapNotNull { it.trim().toIntOrNull() }
+    val maxLen = maxOf(parts1.size, parts2.size)
+    for (i in 0 until maxLen) {
+        val p1 = parts1.getOrElse(i) { 0 }
+        val p2 = parts2.getOrElse(i) { 0 }
+        if (p1 != p2) return p1.compareTo(p2)
+    }
+    return clean1.compareTo(clean2)
+}
+
+data class AppVersionControlState(
+    val currentVersionCode: Int = 1,
+    val currentVersionName: String = "1.0",
+    val minRequiredVersionCode: Int = 1,
+    val latestVersionCode: Int = 1,
+    val latestVersionName: String = "1.0",
+    val forceUpdate: Boolean = false,
+    val blockedVersions: List<String> = emptyList(),
+    val updateTitle: String = "New Update Available! 🚀",
+    val updateMessage: String = "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein. Purana version ab band kar diya gaya hai.",
+    val whatsNew: List<String> = listOf(
+        "✨ New Exam Tests & Real-Time Folder Sync",
+        "💎 Improved Study Timer & Diamond Rewards",
+        "🔒 Enhanced Paid Test Security & Faster Performance"
+    ),
+    val updateUrl: String = "https://play.google.com/store/apps/details?id=com.aistudio.aceyourexam.kqrzvw",
+    val apkDirectUrl: String = ""
+) {
+    val isCurrentVersionExplicitlyBlocked: Boolean
+        get() = blockedVersions.any {
+            val b = it.trim()
+            b.equals(currentVersionName, ignoreCase = true) ||
+                b.equals("v$currentVersionName", ignoreCase = true) ||
+                b.equals(currentVersionCode.toString(), ignoreCase = true) ||
+                b.equals("version $currentVersionCode", ignoreCase = true) ||
+                b.equals("version $currentVersionName", ignoreCase = true)
+        }
+
+    val isOutdatedByCode: Boolean
+        get() = currentVersionCode < minRequiredVersionCode || currentVersionCode < latestVersionCode
+
+    val isOutdatedByName: Boolean
+        get() = latestVersionName.isNotBlank() &&
+            !latestVersionName.trim().equals(currentVersionName.trim(), ignoreCase = true) &&
+            compareVersionStrings(currentVersionName, latestVersionName) < 0
+
+    val isMandatoryForceUpdateRequired: Boolean
+        get() = isCurrentVersionExplicitlyBlocked ||
+            (currentVersionCode < minRequiredVersionCode) ||
+            (forceUpdate && (isOutdatedByCode || isOutdatedByName))
+
+    val isAnyUpdateAvailable: Boolean
+        get() = isMandatoryForceUpdateRequired || isOutdatedByCode || isOutdatedByName
+}
+

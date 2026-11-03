@@ -147,7 +147,7 @@ class AppRepository(private val context: Context) {
 
     // Dino Character (1..4, 0 = default bush placeholder)
     private val _userCharId = MutableStateFlow(
-        prefs.getInt("user_char_id", 0)
+        if (!prefs.getBoolean("diamonds_v3_zero_reset_done", false)) 0 else prefs.getInt("user_char_id", 0)
     )
     val userCharId: StateFlow<Int> = _userCharId.asStateFlow()
 
@@ -157,7 +157,26 @@ class AppRepository(private val context: Context) {
     )
     val userPoseIndex: StateFlow<Int> = _userPoseIndex.asStateFlow()
 
+    // Purchased / Unlocked Dino Characters (1 = Dino Explorer, 2 = Dino Scholar, 3 = Dino Hero, 4 = Dino Champ)
+    private val _unlockedDinoCharIds = MutableStateFlow<Set<Int>>(
+        if (!prefs.getBoolean("diamonds_v3_zero_reset_done", false)) {
+            emptySet()
+        } else {
+            prefs.getStringSet("unlocked_dino_char_ids", emptySet())
+                ?.mapNotNull { it.toIntOrNull() }
+                ?.toSet() ?: emptySet()
+        }
+    )
+    val unlockedDinoCharIds: StateFlow<Set<Int>> = _unlockedDinoCharIds.asStateFlow()
+
+    fun isDinoCharacterUnlocked(charId: Int): Boolean {
+        return charId in _unlockedDinoCharIds.value
+    }
+
     fun setDinoCharacterAndPose(charId: Int, poseIndex: Int) {
+        if (charId > 0 && charId !in _unlockedDinoCharIds.value) {
+            return
+        }
         _userCharId.value = charId
         _userPoseIndex.value = poseIndex
         prefs.edit()
@@ -438,25 +457,60 @@ class AppRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Checks whether the streak between lastDateStr and todayDateStr is unbroken.
+     * Consecutive days (diff == 1) keep the streak intact.
+     * Any intermediate missed day that is a Sunday (Calendar.SUNDAY) or a marked rest day is forgiven!
+     * Missing any regular Monday–Saturday day breaks the streak.
+     */
+    private fun isStreakContinuousBetween(lastDateStr: String, todayDateStr: String): Boolean {
+        return try {
+            if (lastDateStr == todayDateStr) return true
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val lastDate = sdf.parse(lastDateStr) ?: return false
+            val todayDate = sdf.parse(todayDateStr) ?: return false
+            if (!todayDate.after(lastDate)) return true
+
+            val cal = Calendar.getInstance().apply { time = lastDate }
+            val endCal = Calendar.getInstance().apply { time = todayDate }
+            // Advance day by day through every missed day strictly between lastDate and todayDate
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+            var missedDaysChecked = 0
+            while (cal.before(endCal)) {
+                missedDaysChecked++
+                if (missedDaysChecked > 7) return false
+                val missedDateStr = sdf.format(cal.time)
+                val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
+                val isSunday = (dayOfWeek == Calendar.SUNDAY)
+                val isRest = _restDates.value.contains(missedDateStr)
+                if (!isSunday && !isRest) {
+                    // Missed a non-Sunday regular day -> streak breaks!
+                    return false
+                }
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun checkAndEvaluateStreak() {
         try {
             val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             val lastClaim = prefs.getString("last_streak_claim_date", null)
             if (lastClaim != null && lastClaim != today) {
-                val daysDiff = calculateDaysDifference(lastClaim, today)
-                // 2 off-days allowed per week/absence. Breaks only on 3 consecutive absent days (daysDiff >= 4)
-                if (daysDiff >= 4L) {
+                if (!isStreakContinuousBetween(lastClaim, today)) {
                     _userStreak.value = 1
                     prefs.edit().putInt("user_streak", 1).apply()
                 }
-            } else if (lastClaim == null) {
-                prefs.edit().putString("last_streak_claim_date", today).apply()
             }
         } catch (_: Exception) {}
     }
 
     fun recordDailyLogin() {
         checkAndEvaluateStreak()
+        claimDailyStreak()
     }
 
     fun isTodayStreakClaimed(): Boolean {
@@ -591,8 +645,80 @@ class AppRepository(private val context: Context) {
     private val _streakFreezesUsed = MutableStateFlow(prefs.getInt("streak_freezes_used", 0))
     val streakFreezesUsed: StateFlow<Int> = _streakFreezesUsed.asStateFlow()
 
-    private val _userDiamonds = MutableStateFlow(prefs.getInt("user_diamonds", 450))
+    private val _userDiamondsExact = MutableStateFlow(
+        if (!prefs.getBoolean("diamonds_v3_zero_reset_done", false)) {
+            prefs.edit()
+                .putBoolean("diamonds_v3_zero_reset_done", true)
+                .putInt("user_diamonds", 0)
+                .putFloat("user_diamonds_exact", 0f)
+                .putStringSet("unlocked_dino_char_ids", emptySet())
+                .putInt("user_char_id", 0)
+                .putLong("diamonds_updated_at_ms", System.currentTimeMillis())
+                .apply()
+            0.0
+        } else {
+            prefs.getFloat("user_diamonds_exact", prefs.getInt("user_diamonds", 0).toFloat()).toDouble().coerceAtLeast(0.0)
+        }
+    )
+
+    // Displayed integer diamonds (never shows decimal points in UI, e.g. 12.5 shows as 12)
+    private val _userDiamonds = MutableStateFlow(_userDiamondsExact.value.toInt().coerceAtLeast(0))
     val userDiamonds: StateFlow<Int> = _userDiamonds.asStateFlow()
+
+    /**
+     * Purchases a Dino character (Dino Explorer, Dino Scholar, Dino Hero, Dino Champ) using Diamonds.
+     * Deducts the required diamond price immediately and equips the character.
+     */
+    fun purchaseDinoCharacter(charId: Int, price: Int, initialPoseIndex: Int = 0): Boolean {
+        if (charId in _unlockedDinoCharIds.value) {
+            setDinoCharacterAndPose(charId, initialPoseIndex)
+            return true
+        }
+        val currentIntDiamonds = _userDiamonds.value
+        if (currentIntDiamonds < price) {
+            return false
+        }
+        val nowMs = System.currentTimeMillis()
+        val newExact = (_userDiamondsExact.value - price.toDouble()).coerceAtLeast(0.0)
+        val newInt = newExact.toInt().coerceAtLeast(0)
+        val newUnlocked = _unlockedDinoCharIds.value + charId
+
+        _userDiamondsExact.value = newExact
+        _userDiamonds.value = newInt
+        _unlockedDinoCharIds.value = newUnlocked
+        _userCharId.value = charId
+        _userPoseIndex.value = initialPoseIndex
+
+        prefs.edit()
+            .putFloat("user_diamonds_exact", newExact.toFloat())
+            .putInt("user_diamonds", newInt)
+            .putStringSet("unlocked_dino_char_ids", newUnlocked.map { it.toString() }.toSet())
+            .putInt("user_char_id", charId)
+            .putInt("user_pose_index", initialPoseIndex)
+            .putLong("diamonds_updated_at_ms", nowMs)
+            .apply()
+
+        com.example.widget.WidgetHelper.updateAllWidgets(context)
+        syncUserDataToFirestore()
+        return true
+    }
+
+    fun spendDiamonds(amount: Int): Boolean {
+        if (amount <= 0) return true
+        if (_userDiamonds.value < amount) return false
+        val newExact = (_userDiamondsExact.value - amount.toDouble()).coerceAtLeast(0.0)
+        val newInt = newExact.toInt().coerceAtLeast(0)
+        _userDiamondsExact.value = newExact
+        _userDiamonds.value = newInt
+        prefs.edit()
+            .putFloat("user_diamonds_exact", newExact.toFloat())
+            .putInt("user_diamonds", newInt)
+            .putLong("diamonds_updated_at_ms", System.currentTimeMillis())
+            .apply()
+        syncUserDataToFirestore()
+        com.example.widget.WidgetHelper.updateAllWidgets(context)
+        return true
+    }
 
     // Advertisement Carousel Banners (Admin configurable / linkable)
     private val _adBanners = MutableStateFlow<List<AdBanner>>(loadInitialAdBanners())
@@ -735,10 +861,26 @@ class AppRepository(private val context: Context) {
     }
 
     fun setPasskey(newPasskey: String) {
-        _passkey.value = newPasskey
-        prefs.edit().putString("passkey", newPasskey).putBoolean("passkey_verified", true).apply()
+        val clean = newPasskey.filter { it.isDigit() }.take(6)
+        if (clean.length != 6) return
+        _passkey.value = clean
+        prefs.edit().putString("passkey", clean).putBoolean("passkey_verified", true).apply()
         _isPasskeyVerified.value = true
         syncUserDataToFirestore()
+    }
+
+    fun resetPasskey(newPasskey: String): Boolean {
+        val clean = newPasskey.filter { it.isDigit() }.take(6)
+        if (clean.length != 6) return false
+        setPasskey(clean)
+        try {
+            val uid = getEffectiveUserId()
+            if (uid.isNotBlank()) {
+                db.collection("users").document(uid)
+                    .set(mapOf("passkey" to clean), SetOptions.merge())
+            }
+        } catch (_: Exception) {}
+        return true
     }
 
     private val _isPasskeyVerified = MutableStateFlow(prefs.getBoolean("passkey_verified", true))
@@ -1619,6 +1761,7 @@ class AppRepository(private val context: Context) {
             if (error != null) return@addSnapshotListener
             if (snapshot != null && snapshot.exists()) {
                 accessControlSnapshots[key] = snapshot
+                syncEntitlementsFromDocSnapshot(snapshot)
 
                 // If users/{uid} or students/{uid} reveals the user's email, dynamically attach email listeners too
                 val discoveredEmail = (snapshot.getString("lowercaseEmail") ?: snapshot.getString("email"))
@@ -1734,7 +1877,7 @@ class AppRepository(private val context: Context) {
                 setSequentialUid(numericUid)
 
                 val allAttempts = _testAttempts.value
-                val totalTestPointsInt = allAttempts.sumOf { (it.totalQuestions / 4).coerceAtLeast(1) }
+                val totalTestPointsInt = allAttempts.sumOf { (it.totalQuestions * 25.0) / 100.0 }.toInt()
                 val totalQuestionsCount = allAttempts.sumOf { it.totalQuestions }
                 val totalAttemptedCount = allAttempts.sumOf { (it.correctCount + it.incorrectCount).coerceIn(0, it.totalQuestions) }
                 val totalUnattemptedCount = allAttempts.sumOf { (it.totalQuestions - (it.correctCount + it.incorrectCount)).coerceAtLeast(0) }
@@ -1744,6 +1887,7 @@ class AppRepository(private val context: Context) {
 
                 val myBlockedSet = prefs.getStringSet("blocked_users_set_$uid", emptySet()) ?: emptySet()
                 val nowMs = System.currentTimeMillis()
+                val diamondsUpdatedAtMs = prefs.getLong("diamonds_updated_at_ms", nowMs)
 
                 val docData = hashMapOf<String, Any>(
                     "uid" to uid,
@@ -1762,6 +1906,10 @@ class AppRepository(private val context: Context) {
                     "restDates" to _restDates.value.toList(),
                     "dailyNotes" to _dailyNotes.value,
                     "diamonds" to _userDiamonds.value,
+                    "diamondsExact" to _userDiamondsExact.value,
+                    "diamondsV3Reset" to true,
+                    "diamondsUpdatedAt" to diamondsUpdatedAtMs,
+                    "unlockedDinoChars" to _unlockedDinoCharIds.value.toList(),
                     "testPoints" to totalTestPointsInt,
                     "points" to totalTestPointsInt,
                     "totalTestScore" to allAttempts.sumOf { it.score.coerceAtLeast(0.0) },
@@ -1788,8 +1936,19 @@ class AppRepository(private val context: Context) {
                     "subjectMinutes" to _subjectMinutesMap.value,
                     "blockedUsers" to myBlockedSet.toList(),
                     "isOnline" to _isAppInForeground.value,
+                    "isLoggedIn" to !_isGuestMode.value,
+                    "aceYourExamLoggedIn" to !_isGuestMode.value,
+                    "app" to "AceYourExam",
+                    "appName" to "AceYourExam",
+                    "loggedInApps" to com.google.firebase.firestore.FieldValue.arrayUnion("AceYourExam"),
+                    "unlockedFolderIds" to _unlockedFolderIds.value.toList(),
+                    "purchasedTestIds" to _purchasedTestIds.value.toList(),
+                    "revokedTestIds" to _revokedTestIds.value.toList(),
+                    "revokedFolderIds" to _revokedFolderIds.value.toList(),
+                    "accessExpiryTimestamps" to _accessExpiryTimestamps.value,
                     "isTakingTest" to isUserInDoNotDisturbTestMode(),
                     "lastSeenAt" to nowMs,
+                    "lastLoginAt" to nowMs,
                     "lastActive" to Timestamp.now(),
                     "updatedAt" to nowMs
                 )
@@ -1798,6 +1957,23 @@ class AppRepository(private val context: Context) {
 
                 db.collection("users").document(uid)
                     .set(docData, SetOptions.merge())
+
+                if (email.isNotBlank()) {
+                    val cleanEmail = email.trim().lowercase(Locale.ROOT)
+                    val uacData = hashMapOf<String, Any>(
+                        "email" to cleanEmail,
+                        "lowercaseEmail" to cleanEmail,
+                        "uid" to uid,
+                        "isLoggedIn" to !_isGuestMode.value,
+                        "aceYourExamLoggedIn" to !_isGuestMode.value,
+                        "loggedInApps" to com.google.firebase.firestore.FieldValue.arrayUnion("AceYourExam"),
+                        "lastSeenAt" to nowMs,
+                        "lastLoginAt" to nowMs,
+                        "lastActive" to Timestamp.now(),
+                        "updatedAt" to nowMs
+                    )
+                    db.collection("user_access_control").document(cleanEmail).set(uacData, SetOptions.merge())
+                }
 
                 if (!_isGuestMode.value) {
                     startUserAccessControlRealtimeListener(email, uid)
@@ -1852,11 +2028,56 @@ class AppRepository(private val context: Context) {
     }
 
     private var userDataListenerReg: com.google.firebase.firestore.ListenerRegistration? = null
+    private var purchasedTestsListenerReg: com.google.firebase.firestore.ListenerRegistration? = null
+    private var userAccessControlListenerReg: com.google.firebase.firestore.ListenerRegistration? = null
+    private var userEmailQueryListenerReg: com.google.firebase.firestore.ListenerRegistration? = null
+    private val _examFoldersGlobalLockMap = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
     fun startListeningToUserData() {
         try {
             val uid = getEffectiveUserId()
             userDataListenerReg?.remove()
+            purchasedTestsListenerReg?.remove()
+            userAccessControlListenerReg?.remove()
+            userEmailQueryListenerReg?.remove()
+
+            val currentEmail = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email
+                ?: com.example.util.GoogleAuthHelper.currentUser?.email
+                ?: prefs.getString("user_email", "")
+                ?: ""
+            val emailKey = currentEmail.trim().lowercase(java.util.Locale.ROOT)
+            if (emailKey.isNotBlank()) {
+                userAccessControlListenerReg = db.collection("user_access_control").document(emailKey)
+                    .addSnapshotListener { uacSnap, uacErr ->
+                        if (uacErr == null && uacSnap != null && uacSnap.exists()) {
+                            syncEntitlementsFromDocSnapshot(uacSnap)
+                        }
+                    }
+
+                userEmailQueryListenerReg = db.collection("users")
+                    .whereEqualTo("email", emailKey)
+                    .addSnapshotListener { uSnap, uErr ->
+                        if (uErr == null && uSnap != null && !uSnap.isEmpty) {
+                            for (doc in uSnap.documents) {
+                                syncEntitlementsFromDocSnapshot(doc)
+                            }
+                        }
+                    }
+            }
+
+            purchasedTestsListenerReg = db.collection("users").document(uid).collection("purchased_tests")
+                .addSnapshotListener { subSnap, subErr ->
+                    if (subErr != null || subSnap == null) return@addSnapshotListener
+                    val ids = subSnap.documents.map { it.id }.filter { it.isNotBlank() }.toSet()
+                    if (ids.isNotEmpty()) {
+                        val merged = _purchasedTestIds.value + ids
+                        if (merged != _purchasedTestIds.value) {
+                            _purchasedTestIds.value = merged
+                            prefs.edit().putStringSet("purchased_test_ids_set", merged).apply()
+                        }
+                    }
+                }
+
             userDataListenerReg = db.collection("users").document(uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
@@ -1900,8 +2121,54 @@ class AppRepository(private val context: Context) {
                         _joinedDate.value = remoteJoined
                         prefs.edit().putString("user_joined_date", remoteJoined).apply()
                     }
+                    // Dynamic Diamonds, Unlocked Characters, and Purchased Tests sync (from AdminX or cloud)
+                    val remoteUnlockedList = snapshot.get("unlockedDinoChars") as? List<*>
+                    if (remoteUnlockedList != null) {
+                        val remoteUnlockedSet = remoteUnlockedList.mapNotNull { (it as? Number)?.toInt() ?: it?.toString()?.toIntOrNull() }.toSet()
+                        if (remoteUnlockedSet.isNotEmpty()) {
+                            val mergedUnlocked = _unlockedDinoCharIds.value + remoteUnlockedSet
+                            if (mergedUnlocked != _unlockedDinoCharIds.value) {
+                                _unlockedDinoCharIds.value = mergedUnlocked
+                                prefs.edit().putStringSet("unlocked_dino_char_ids", mergedUnlocked.map { it.toString() }.toSet()).apply()
+                            }
+                        }
+                    }
+
+                    val remoteDiamondsUpdatedAt = snapshot.getLong("diamondsUpdatedAt") ?: 0L
+                    val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
+                    val rawDiamonds = snapshot.get("diamonds")
+                    val rawDiamondsExact = snapshot.get("diamondsExact")
+                    val parsedDiamondsExact: Double? = when (rawDiamonds) {
+                        is Number -> rawDiamonds.toDouble()
+                        is String -> rawDiamonds.toDoubleOrNull()
+                        else -> null
+                    } ?: when (rawDiamondsExact) {
+                        is Number -> rawDiamondsExact.toDouble()
+                        is String -> rawDiamondsExact.toDoubleOrNull()
+                        else -> null
+                    }
+
+                    if (parsedDiamondsExact != null) {
+                        val cleanExact = parsedDiamondsExact.coerceAtLeast(0.0)
+                        val cleanInt = cleanExact.toInt()
+                        if (cleanInt != _userDiamonds.value ||
+                            Math.abs(cleanExact - _userDiamondsExact.value) >= 0.01 ||
+                            remoteDiamondsUpdatedAt > localDiamondsUpdatedAt
+                        ) {
+                            _userDiamondsExact.value = cleanExact
+                            _userDiamonds.value = cleanInt
+                            prefs.edit()
+                                .putFloat("user_diamonds_exact", cleanExact.toFloat())
+                                .putInt("user_diamonds", cleanInt)
+                                .putLong("diamonds_updated_at_ms", maxOf(remoteDiamondsUpdatedAt, System.currentTimeMillis()))
+                                .apply()
+                            com.example.widget.WidgetHelper.updateAllWidgets(context)
+                        }
+                    }
+
+                    syncEntitlementsFromDocSnapshot(snapshot)
                     val remoteChar = snapshot.getLong("userCharId")?.toInt()
-                    if (remoteChar != null && remoteChar != _userCharId.value) {
+                    if (remoteChar != null && remoteChar != _userCharId.value && (remoteChar == 0 || remoteChar in _unlockedDinoCharIds.value)) {
                         _userCharId.value = remoteChar
                         prefs.edit().putInt("user_char_id", remoteChar).apply()
                     }
@@ -1967,11 +2234,6 @@ class AppRepository(private val context: Context) {
                             _restDates.value = merged
                             prefs.edit().putStringSet("streak_rest_dates_set", merged).apply()
                         }
-                    }
-                    val remoteDiamonds = snapshot.getLong("diamonds")?.toInt()
-                    if (remoteDiamonds != null && remoteDiamonds > _userDiamonds.value) {
-                        _userDiamonds.value = remoteDiamonds
-                        prefs.edit().putInt("user_diamonds", remoteDiamonds).apply()
                     }
                     val remoteAvId = snapshot.getString("avatarId")
                     if (!remoteAvId.isNullOrBlank() && remoteAvId != _userAvatarId.value) {
@@ -2184,10 +2446,20 @@ class AppRepository(private val context: Context) {
                         prefs.edit().putInt("user_streak", existingStreak).apply()
                     }
 
-                    val existingDiamonds = doc.getLong("diamonds")?.toInt()
-                    if (existingDiamonds != null && existingDiamonds > 0) {
-                        _userDiamonds.value = existingDiamonds
-                        prefs.edit().putInt("user_diamonds", existingDiamonds).apply()
+                    if (doc.getBoolean("diamondsV3Reset") == true) {
+                        val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
+                        val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
+                        val existingExact = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
+                        if (existingExact != null && remoteDiamondsUpdatedAt > localDiamondsUpdatedAt) {
+                            val cleanExact = existingExact.coerceAtLeast(0.0)
+                            _userDiamondsExact.value = cleanExact
+                            _userDiamonds.value = cleanExact.toInt()
+                            prefs.edit()
+                                .putFloat("user_diamonds_exact", cleanExact.toFloat())
+                                .putInt("user_diamonds", _userDiamonds.value)
+                                .putLong("diamonds_updated_at_ms", remoteDiamondsUpdatedAt)
+                                .apply()
+                        }
                     }
 
                     val todayMins = doc.getLong("todayStudyMinutes")?.toInt()
@@ -2226,7 +2498,9 @@ class AppRepository(private val context: Context) {
                         "passkey" to _passkey.value,
                         "targetExam" to _userGoal.value,
                         "streak" to maxOf(1, _userStreak.value),
-                        "diamonds" to maxOf(100, _userDiamonds.value),
+                        "diamonds" to _userDiamonds.value,
+                        "diamondsExact" to _userDiamondsExact.value,
+                        "diamondsV3Reset" to true,
                         "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
                         "todayStudyMinutes" to _todayStudyMinutes.value,
                         "subjectMinutes" to _subjectMinutesMap.value,
@@ -2313,10 +2587,20 @@ class AppRepository(private val context: Context) {
                         prefs.edit().putInt("user_streak", existingStreak).apply()
                     }
 
-                    val existingDiamonds = doc.getLong("diamonds")?.toInt()
-                    if (existingDiamonds != null && existingDiamonds > 0) {
-                        _userDiamonds.value = existingDiamonds
-                        prefs.edit().putInt("user_diamonds", existingDiamonds).apply()
+                    if (doc.getBoolean("diamondsV3Reset") == true) {
+                        val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
+                        val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
+                        val existingExact = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
+                        if (existingExact != null && remoteDiamondsUpdatedAt > localDiamondsUpdatedAt) {
+                            val cleanExact = existingExact.coerceAtLeast(0.0)
+                            _userDiamondsExact.value = cleanExact
+                            _userDiamonds.value = cleanExact.toInt()
+                            prefs.edit()
+                                .putFloat("user_diamonds_exact", cleanExact.toFloat())
+                                .putInt("user_diamonds", _userDiamonds.value)
+                                .putLong("diamonds_updated_at_ms", remoteDiamondsUpdatedAt)
+                                .apply()
+                        }
                     }
 
                     db.collection("users").document(uid).set(
@@ -2340,7 +2624,9 @@ class AppRepository(private val context: Context) {
                         "passkey" to _passkey.value,
                         "targetExam" to _userGoal.value,
                         "streak" to maxOf(1, _userStreak.value),
-                        "diamonds" to maxOf(100, _userDiamonds.value),
+                        "diamonds" to _userDiamonds.value,
+                        "diamondsExact" to _userDiamondsExact.value,
+                        "diamondsV3Reset" to true,
                         "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
                         "todayStudyMinutes" to _todayStudyMinutes.value,
                         "subjectMinutes" to _subjectMinutesMap.value,
@@ -2615,10 +2901,20 @@ class AppRepository(private val context: Context) {
             prefs.edit().putInt("user_streak", streak).apply()
         }
 
-        val diamonds = doc.getLong("diamonds")?.toInt()
-        if (diamonds != null && diamonds > 0) {
-            _userDiamonds.value = diamonds
-            prefs.edit().putInt("user_diamonds", diamonds).apply()
+        if (doc.getBoolean("diamondsV3Reset") == true) {
+            val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
+            val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
+            val diamondsExactVal = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
+            if (diamondsExactVal != null && remoteDiamondsUpdatedAt > localDiamondsUpdatedAt) {
+                val cleanExact = diamondsExactVal.coerceAtLeast(0.0)
+                _userDiamondsExact.value = cleanExact
+                _userDiamonds.value = cleanExact.toInt()
+                prefs.edit()
+                    .putFloat("user_diamonds_exact", cleanExact.toFloat())
+                    .putInt("user_diamonds", _userDiamonds.value)
+                    .putLong("diamonds_updated_at_ms", remoteDiamondsUpdatedAt)
+                    .apply()
+            }
         }
 
         val todayMins = doc.getLong("todayStudyMinutes")?.toInt()
@@ -2692,6 +2988,44 @@ class AppRepository(private val context: Context) {
     )
     val subjectMinutesMap: StateFlow<Map<String, Int>> = _subjectMinutesMap.asStateFlow()
 
+    private val _subjectSecondsMap = MutableStateFlow<Map<String, Int>>(
+        try {
+            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val savedDate = prefs.getString("subject_seconds_date", "")
+            if (savedDate != todayStr) {
+                prefs.edit().putString("subject_seconds_date", todayStr).remove("subject_seconds_json").remove("subject_minutes_json").apply()
+                emptyMap()
+            } else {
+                val json = prefs.getString("subject_seconds_json", null)
+                if (json != null) {
+                    val map = mutableMapOf<String, Int>()
+                    val obj = org.json.JSONObject(json)
+                    obj.keys().forEach { key ->
+                        map[key] = obj.optInt(key, 0)
+                    }
+                    map
+                } else {
+                    _subjectMinutesMap.value.mapValues { it.value * 60 }
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    )
+    val subjectSecondsMap: StateFlow<Map<String, Int>> = _subjectSecondsMap.asStateFlow()
+
+    fun formatDurationExactSeconds(totalSeconds: Int): String {
+        val safeSecs = totalSeconds.coerceAtLeast(0)
+        val hrs = safeSecs / 3600
+        val mins = (safeSecs % 3600) / 60
+        val secs = safeSecs % 60
+        return when {
+            hrs > 0 -> "${hrs}h ${mins}m ${secs}s"
+            mins > 0 -> "${mins}m ${secs}s"
+            else -> "${secs}s"
+        }
+    }
+
     fun getSubjectMinutes(subject: String): Int {
         return _subjectMinutesMap.value[subject] ?: when (subject.lowercase()) {
             "math" -> _mathMinutes.value
@@ -2724,9 +3058,111 @@ class AppRepository(private val context: Context) {
     private val _directChatUsers = MutableStateFlow<List<DirectChatUser>>(emptyList())
     val directChatUsers: StateFlow<List<DirectChatUser>> = _directChatUsers.asStateFlow()
 
+    // Blocked Students & Friends list + Deleted Friends list for Chat Settings
+    private val _blockedUsersList = MutableStateFlow<List<DirectChatUser>>(emptyList())
+    val blockedUsersList: StateFlow<List<DirectChatUser>> = _blockedUsersList.asStateFlow()
+
+    private val _deletedFriendsList = MutableStateFlow<List<DirectChatUser>>(emptyList())
+    val deletedFriendsList: StateFlow<List<DirectChatUser>> = _deletedFriendsList.asStateFlow()
+
     // 1-on-1 Messages per user ID (loaded dynamically per chat)
     private val _directMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
     val directMessages: StateFlow<Map<String, List<ChatMessage>>> = _directMessages.asStateFlow()
+
+    private fun saveKnownUserMetadata(user: DirectChatUser, forUid: String = getEffectiveUserId()) {
+        if (user.id.isBlank() || user.id == forUid) return
+        try {
+            val raw = prefs.getString("chat_known_users_meta_v2_$forUid", null)
+            val root = if (!raw.isNullOrBlank()) JSONObject(raw) else JSONObject()
+            val item = JSONObject().apply {
+                put("id", user.id)
+                put("name", user.name)
+                put("username", user.username)
+                put("targetExam", user.targetExam)
+                put("bio", user.bio)
+                put("avatarColor", user.avatarColor)
+                put("userDigit", user.userDigit)
+                put("userCharId", user.userCharId)
+                put("userPoseIndex", user.userPoseIndex)
+                put("avatarBgColor", user.avatarBgColor)
+                put("bgThemeIndex", user.bgThemeIndex)
+                put("avatarCropMode", user.avatarCropMode)
+                put("phone", user.phone)
+            }
+            root.put(user.id, item)
+            prefs.edit().putString("chat_known_users_meta_v2_$forUid", root.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadKnownUsersMetadata(forUid: String = getEffectiveUserId()): Map<String, DirectChatUser> {
+        val raw = prefs.getString("chat_known_users_meta_v2_$forUid", null) ?: return emptyMap()
+        return try {
+            val root = JSONObject(raw)
+            val map = mutableMapOf<String, DirectChatUser>()
+            root.keys().forEach { uid ->
+                val obj = root.optJSONObject(uid) ?: return@forEach
+                map[uid] = DirectChatUser(
+                    id = uid,
+                    name = obj.optString("name", "Student"),
+                    username = obj.optString("username", "@student"),
+                    targetExam = obj.optString("targetExam", "Competitive Exams"),
+                    bio = obj.optString("bio", ""),
+                    avatarColor = obj.optLong("avatarColor", 0xFF0F4739),
+                    lastMessage = "Saved Student",
+                    lastMessageTime = "",
+                    requestStatus = ChatRequestStatus.NONE,
+                    userDigit = obj.optInt("userDigit", uid.toIntOrNull() ?: 1),
+                    userCharId = obj.optInt("userCharId", 0),
+                    userPoseIndex = obj.optInt("userPoseIndex", 0),
+                    avatarBgColor = obj.optLong("avatarBgColor", 0xFF0F4739),
+                    bgThemeIndex = obj.optInt("bgThemeIndex", 1),
+                    avatarCropMode = obj.optString("avatarCropMode", "full"),
+                    phone = obj.optString("phone", "")
+                )
+            }
+            map
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun refreshBlockedAndDeletedLists(
+        forUid: String = getEffectiveUserId(),
+        allMappedById: Map<String, DirectChatUser> = emptyMap()
+    ) {
+        val blockedSet = prefs.getStringSet("chat_blocked_v2_$forUid", emptySet()) ?: emptySet()
+        val deletedSet = prefs.getStringSet("chat_deleted_friends_v2_$forUid", emptySet()) ?: emptySet()
+        val savedMeta = loadKnownUsersMetadata(forUid)
+        val currentMap = _directChatUsers.value.associateBy { it.id }
+
+        fun resolveUser(uid: String, statusLabel: String): DirectChatUser {
+            val base = allMappedById[uid] ?: currentMap[uid] ?: savedMeta[uid]
+            return if (base != null) {
+                base.copy(lastMessage = statusLabel)
+            } else {
+                DirectChatUser(
+                    id = uid,
+                    name = "Student #$uid",
+                    username = "@user_$uid",
+                    targetExam = "Competitive Exams",
+                    avatarColor = 0xFF0F4739,
+                    lastMessage = statusLabel,
+                    lastMessageTime = "",
+                    userDigit = uid.toIntOrNull() ?: 1
+                )
+            }
+        }
+
+        _blockedUsersList.value = blockedSet
+            .filter { it.isNotBlank() && it != forUid }
+            .map { resolveUser(it, "Blocked Student") }
+            .sortedBy { it.userDigit }
+
+        _deletedFriendsList.value = deletedSet
+            .filter { it.isNotBlank() && it != forUid && it !in blockedSet }
+            .map { resolveUser(it, "Deleted Friend") }
+            .sortedBy { it.userDigit }
+    }
 
     private fun loadSavedChatRequests(forUid: String = getEffectiveUserId()): Map<String, ChatRequestStatus> {
         val jsonStr = prefs.getString("user_chat_request_statuses_$forUid", null) ?: return emptyMap()
@@ -2760,6 +3196,22 @@ class AppRepository(private val context: Context) {
     private val _fileSystemNodes = MutableStateFlow<List<FileSystemNode>>(emptyList())
     val fileSystemNodes: StateFlow<List<FileSystemNode>> = _fileSystemNodes.asStateFlow()
 
+    private data class ApprovedTestSummary(
+        val id: String,
+        val folderId: String,
+        val sectionType: String,
+        val meaningfulSlugs: List<String>,
+        val isDemoOrFree: Boolean = false,
+        val isLocked: Boolean = false,
+        val bundlePrice: Int = 0,
+        val bundleDiamondPrice: Int = 0,
+        val bundleTestIds: List<String> = emptyList(),
+        val demoTestIds: List<String> = emptyList(),
+        val paymentMode: String = "",
+        val allowCash: Boolean = true,
+        val allowDiamonds: Boolean = true
+    )
+
     private val categoryExamsListeners = java.util.concurrent.ConcurrentHashMap<String, com.google.firebase.firestore.ListenerRegistration>()
     private val examSubExamsListeners = java.util.concurrent.ConcurrentHashMap<String, com.google.firebase.firestore.ListenerRegistration>()
     private val liveCategoryExamsMap = java.util.concurrent.ConcurrentHashMap<String, List<FileSystemNode>>()
@@ -2768,7 +3220,13 @@ class AppRepository(private val context: Context) {
     private val parentsWithLiveSubfolderDocs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var liveCategoriesRootList = emptyList<FileSystemNode>()
     private var appDirDocsList = emptyList<FileSystemNode>()
+    private var makerxRegistryAppDirNodes = emptyList<FileSystemNode>()
+    private var makerxRegistrySettingsNodes = emptyList<FileSystemNode>()
     private var foldersCollectionDocsList = emptyList<FileSystemNode>()
+    private var testReconstructedNodesFromTests = emptyList<FileSystemNode>()
+    private var testReconstructedNodesFromSubmissions = emptyList<FileSystemNode>()
+    private var approvedTestsFromTestsCol = emptyList<ApprovedTestSummary>()
+    private var approvedTestsFromSubmissionsCol = emptyList<ApprovedTestSummary>()
     private var explicitDeletedFolderCanonPaths = emptySet<String>()
     private var explicitDeletedFolderIds = emptySet<String>()
 
@@ -2805,20 +3263,136 @@ class AppRepository(private val context: Context) {
         )
     }
 
-    private fun computeFolderDepth(segments: List<String>, explicitDepth: Int? = null, folderName: String = ""): Int {
+    private val SLUG_REGEX = Regex("[^a-zA-Z0-9]+")
+
+    private fun isSubjectWiseHint(vararg hints: String?): Boolean {
+        for (h in hints) {
+            if (h.isNullOrBlank()) continue
+            val lower = h.trim().lowercase(java.util.Locale.ROOT)
+            if (lower.contains("govt_exams") ||
+                lower.contains("government_competitive") ||
+                lower.contains("government & competitive")
+            ) {
+                return false
+            }
+            if (lower.contains("subject_study") ||
+                lower.contains("subject_wise") ||
+                lower == "subject" ||
+                lower == "subjects" ||
+                lower.contains("subject wise")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun resolveFolderSectionType(
+        folderName: String,
+        fullPath: String,
+        rawSectionType: String = "",
+        sectionTitle: String = "",
+        rawCategory: String = "",
+        rawRootCategory: String = "",
+        rawParentId: String = "",
+        parentName: String = "",
+        parentPath: String = "",
+        rawFsPath: String = "",
+        docId: String = ""
+    ): String {
+        val meaningful = FolderStructureSyncService.extractMeaningfulSegments(fullPath)
+        val rootFolder = meaningful.firstOrNull() ?: folderName
+        if (FolderStructureSyncService.isKnownCompetitiveExamSlug(rootFolder) ||
+            FolderStructureSyncService.isKnownCompetitiveExamSlug(folderName) ||
+            FolderStructureSyncService.isKnownCompetitiveExamSlug(parentName) ||
+            FolderStructureSyncService.isKnownCompetitiveExamSlug(rawParentId)
+        ) {
+            return "GOVERNMENT_COMPETITIVE"
+        }
+
+        val explicitCompHints = listOf(rawSectionType, sectionTitle, rawCategory, rawRootCategory, rawParentId, parentPath, fullPath, rawFsPath)
+        if (explicitCompHints.any { h ->
+                val l = h.trim().lowercase(java.util.Locale.ROOT)
+                l == "government_competitive" ||
+                    l == "govt_exams" ||
+                    l.contains("categories/govt_exams") ||
+                    l.contains("government & competitive") ||
+                    l.contains("competitive / government")
+            }
+        ) {
+            return "GOVERNMENT_COMPETITIVE"
+        }
+
+        if (isSubjectWiseHint(
+                rawSectionType,
+                sectionTitle,
+                rawCategory,
+                rawRootCategory,
+                rawParentId,
+                parentName,
+                parentPath,
+                fullPath,
+                rawFsPath,
+                docId
+            )
+        ) {
+            return "SUBJECT_WISE"
+        }
+        return "GOVERNMENT_COMPETITIVE"
+    }
+
+    private fun hasNonContainerParent(
+        parentId: String?,
+        parentName: String?,
+        parentPath: String?
+    ): Boolean {
+        if (!parentId.isNullOrBlank() && !FolderStructureSyncService.isSectionContainerSegment(parentId)) return true
+        if (!parentName.isNullOrBlank() && !FolderStructureSyncService.isSectionContainerSegment(parentName)) return true
+        if (FolderStructureSyncService.extractMeaningfulSegments(parentPath).isNotEmpty()) return true
+        return false
+    }
+
+    private fun computeFolderDepth(
+        segments: List<String>,
+        explicitDepth: Int? = null,
+        folderName: String = "",
+        parentId: String = "",
+        parentName: String = "",
+        parentPath: String = "",
+        fullPath: String = ""
+    ): Int {
         if (folderName.isNotBlank() && FolderStructureSyncService.isSectionContainerSegment(folderName)) {
             return 1
         }
-        if (explicitDepth != null && explicitDepth > 0) {
+        val joinedPath = fullPath.ifBlank { segments.joinToString(" / ") }
+        val meaningful = FolderStructureSyncService.extractMeaningfulSegments(joinedPath)
+        val hasParent = hasNonContainerParent(parentId, parentName, parentPath)
+        val isFormatChild = FolderStructureSyncService.isFormatBoxSlug(folderName)
+
+        if (meaningful.size >= 2) {
+            return (meaningful.size + 1).coerceAtLeast(3)
+        }
+        if (hasParent || isFormatChild) {
+            return if (explicitDepth != null && explicitDepth >= 3) explicitDepth else 3
+        }
+        if (explicitDepth != null && explicitDepth >= 2) {
             return explicitDepth
         }
-        if (segments.isEmpty()) return 2
-        val containerCount = segments.takeWhile { FolderStructureSyncService.isSectionContainerSegment(it) }.size.coerceAtLeast(1)
-        return (segments.size - containerCount + 1).coerceAtLeast(1)
+        return 2
+    }
+
+    private fun isTrueRootFolderNode(node: FileSystemNode): Boolean {
+        if (node.title.isBlank()) return false
+        if (FolderStructureSyncService.isSectionContainerSegment(node.title)) return false
+        if (FolderStructureSyncService.isFormatBoxSlug(node.title)) return false
+        if (node.depth != 2) return false
+        val meaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+        if (meaningful.size > 1) return false
+        return true
     }
 
     private fun extractMainExamOrSubjectFromSegments(segments: List<String>, fallback: String): String {
-        val nonContainer = segments.dropWhile { FolderStructureSyncService.isSectionContainerSegment(it) }
+        val nonContainer = segments.filterNot { FolderStructureSyncService.isSectionContainerSegment(it) }
         return nonContainer.firstOrNull()?.takeIf { it.isNotBlank() } ?: fallback
     }
 
@@ -2826,61 +3400,128 @@ class AppRepository(private val context: Context) {
         doc: com.google.firebase.firestore.DocumentSnapshot,
         defaultSectionType: String = ""
     ): FileSystemNode? {
-        if (doc.id == "master_tree" || doc.id == "deleted_folders") return null
+        val docIdLower = doc.id.trim().lowercase(java.util.Locale.ROOT)
+        if (docIdLower == "master_tree" ||
+            docIdLower == "deleted_folders" ||
+            docIdLower == "manifest" ||
+            docIdLower == "folder_structure" ||
+            docIdLower == "makerx_folder_registry" ||
+            docIdLower == "competitive" ||
+            docIdLower == "govt_exams" ||
+            docIdLower == "subject_study" ||
+            docIdLower == "subject_wise"
+        ) return null
         if (FolderStructureSyncService.isFolderDocDeleted(doc)) return null
 
         val status = (doc.getString("status") ?: "ACTIVE").trim().uppercase(java.util.Locale.ROOT)
 
-        val rawFullPath = (doc.getString("fullPath") ?: doc.getString("folderPath") ?: "").trim()
+        val rawFullPath = (
+            doc.getString("fullPath")
+                ?: doc.getString("displayPath")
+                ?: doc.getString("folderPath")
+                ?: doc.getString("cleanFolderPath")
+                ?: doc.getString("path")
+                ?: ""
+            ).trim()
         val pathSegmentsRaw = (doc.get("pathSegments") as? List<*>)
             ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
             ?: emptyList()
-        val segments = if (pathSegmentsRaw.isNotEmpty()) {
+        val initialSegments = if (pathSegmentsRaw.isNotEmpty()) {
             pathSegmentsRaw
         } else {
             rawFullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
         }
 
-        val fullPath = if (rawFullPath.isNotBlank()) {
+        val name = (doc.getString("name") ?: doc.getString("title") ?: doc.getString("folderName") ?: initialSegments.lastOrNull() ?: "").trim()
+        val baseFullPath = if (rawFullPath.isNotBlank()) {
             normalizeFolderPath(rawFullPath)
         } else {
-            segments.joinToString(" / ")
+            initialSegments.joinToString(" / ")
         }
-
-        val name = (doc.getString("name") ?: doc.getString("title") ?: segments.lastOrNull() ?: "").trim()
-        if (name.isBlank() && fullPath.isBlank()) return null
+        if (name.isBlank() && baseFullPath.isBlank()) return null
 
         val cleanId = (doc.getString("id") ?: doc.id).trim().ifBlank { doc.id }
         val hindiTitle = (doc.getString("hindiTitle") ?: doc.getString("subtitle") ?: "").trim()
 
-        val rawParentPath = (doc.getString("parentPath") ?: "").trim()
-        val parentPath = if (rawParentPath.isNotBlank()) {
-            normalizeFolderPath(rawParentPath)
-        } else if (segments.size > 1) {
-            segments.dropLast(1).joinToString(" / ")
+        val rawParentId = (doc.getString("parentId") ?: doc.getString("parent_id") ?: doc.getString("parentFolderId") ?: "").trim()
+        val rawParentName = (doc.getString("parentName") ?: doc.getString("parentFolder") ?: "").trim()
+        val rawParentPath = (doc.getString("parentPath") ?: doc.getString("parentDisplayPath") ?: "").trim()
+
+        val parentPath = when {
+            rawParentPath.isNotBlank() -> normalizeFolderPath(rawParentPath)
+            initialSegments.size > 1 -> initialSegments.dropLast(1).joinToString(" / ")
+            rawParentName.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(rawParentName) -> normalizeFolderPath(rawParentName)
+            else -> ""
+        }
+
+        val parentName = when {
+            rawParentName.isNotBlank() -> rawParentName
+            parentPath.isNotBlank() -> parentPath.split("/").map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty()
+            initialSegments.size > 1 -> initialSegments.dropLast(1).lastOrNull().orEmpty()
+            else -> ""
+        }
+
+        val parentId = rawParentId.ifBlank { parentName }
+
+        val hasNonRootParent = hasNonContainerParent(rawParentId, parentName, parentPath)
+        val baseMeaningful = FolderStructureSyncService.extractMeaningfulSegments(baseFullPath)
+        val fullPath = if (hasNonRootParent && baseMeaningful.size <= 1 && name.isNotBlank()) {
+            val parentPrefix = parentPath.takeIf { FolderStructureSyncService.extractMeaningfulSegments(it).isNotEmpty() }
+                ?: parentName.takeIf { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
+                ?: rawParentId.takeIf { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
+                ?: ""
+            if (parentPrefix.isNotBlank() && !parentPrefix.equals(name, ignoreCase = true)) {
+                normalizeFolderPath("$parentPrefix / $name")
+            } else {
+                baseFullPath.ifBlank { name }
+            }
         } else {
-            ""
+            baseFullPath.ifBlank { name }
         }
 
-        val parentName = (doc.getString("parentName") ?: segments.dropLast(1).lastOrNull() ?: "").trim()
+        val segments = fullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
+
         val sectionTitle = (doc.getString("sectionTitle") ?: "").trim()
-        val rawSectionType = (doc.getString("sectionType") ?: defaultSectionType).trim().uppercase(java.util.Locale.ROOT)
-        val sectionType = when {
-            rawSectionType.contains("SUBJECT") -> "SUBJECT_WISE"
-            rawSectionType.contains("GOV") || rawSectionType.contains("COMPETITIVE") -> "GOVERNMENT_COMPETITIVE"
-            sectionTitle.contains("Subject", ignoreCase = true) ||
-                fullPath.contains("Subject Wise", ignoreCase = true) ||
-                segments.firstOrNull()?.contains("Subject", ignoreCase = true) == true -> "SUBJECT_WISE"
-            else -> "GOVERNMENT_COMPETITIVE"
-        }
+        val rawSectionType = (
+            doc.getString("sectionType")
+                ?: doc.getString("categoryId")
+                ?: defaultSectionType
+            ).trim()
+        val rawCategory = (doc.getString("category") ?: "").trim()
+        val rawRootCategory = (doc.getString("rootCategory") ?: "").trim()
+        val rawFsPath = (doc.getString("firestorePath") ?: doc.getString("folderFirestorePath") ?: "").trim()
 
-        val rootCategory = (doc.getString("rootCategory") ?: segments.firstOrNull() ?: "Competitive").trim()
+        val sectionType = resolveFolderSectionType(
+            folderName = name,
+            fullPath = fullPath,
+            rawSectionType = rawSectionType,
+            sectionTitle = sectionTitle,
+            rawCategory = rawCategory,
+            rawRootCategory = rawRootCategory,
+            rawParentId = rawParentId,
+            parentName = parentName,
+            parentPath = parentPath,
+            rawFsPath = rawFsPath,
+            docId = doc.id
+        )
+
+        val rootCategory = rawRootCategory.ifBlank {
+            if (sectionType == "SUBJECT_WISE") "Subject Wise Study" else (segments.firstOrNull() ?: "Competitive")
+        }
         val explicitDepth = try {
             doc.getLong("depth")?.toInt() ?: doc.getLong("level")?.toInt()
         } catch (_: Exception) {
             null
         }
-        val depth = computeFolderDepth(segments, explicitDepth, name)
+        val depth = computeFolderDepth(
+            segments = segments,
+            explicitDepth = explicitDepth,
+            folderName = name,
+            parentId = parentId,
+            parentName = parentName,
+            parentPath = parentPath,
+            fullPath = fullPath
+        )
 
         val subfolderNames = try {
             (doc.get("subfolderNames") as? List<*>)
@@ -2917,10 +3558,32 @@ class AppRepository(private val context: Context) {
             0
         }
 
-        val rawFsPath = (doc.getString("firestorePath") ?: doc.getString("folderFirestorePath") ?: "").trim()
         val resolvedFsPath = rawFsPath.ifBlank {
             FolderStructureSyncService.buildCandidateFirestorePaths(fullPath, sectionType).firstOrNull().orEmpty()
         }
+        val rawPriceVal = extractSafePrice(doc)
+        val rawDiamondPriceVal = extractSafeDiamondPrice(doc)
+        val rawBundlePriceVal = extractSafeBundlePrice(doc, rawPriceVal)
+        val rawBundleDiamondPriceVal = extractSafeBundleDiamondPrice(doc, rawDiamondPriceVal)
+        val (resolvedMode, allowCashVal, allowDiamondsVal) = extractPaymentModeInfo(
+            doc = doc,
+            priceVal = if (rawBundlePriceVal > 0) rawBundlePriceVal else rawPriceVal,
+            diamondPriceVal = if (rawBundleDiamondPriceVal > 0) rawBundleDiamondPriceVal else rawDiamondPriceVal
+        )
+        val priceVal = if (!allowCashVal) 0 else rawPriceVal
+        val diamondPriceVal = if (!allowDiamondsVal) 0 else rawDiamondPriceVal
+        val bundlePriceVal = if (!allowCashVal) 0 else rawBundlePriceVal
+        val bundleDiamondPriceVal = if (!allowDiamondsVal) 0 else rawBundleDiamondPriceVal
+        val demoTestIds = extractSafeStringList(doc, "demoTestIds", "freeDemoTestIds")
+        val bundleTestIds = extractSafeStringList(doc, "bundleTestIds", "lockedTestIds")
+        val hasDemoTests = extractSafeBoolean(doc, "hasDemoTests", "allowFreeDemo", "hasFreeDemo") == true || demoTestIds.isNotEmpty()
+        val allowFreeDemo = extractSafeBoolean(doc, "allowFreeDemo", "hasDemoTests", "hasFreeDemo") == true || hasDemoTests
+        val isBatchBundle = extractSafeBoolean(doc, "isBatchBundle", "isBundle", "batchBundle") == true || bundleTestIds.isNotEmpty()
+        val explicitLocked = extractSafeBoolean(doc, "isLocked", "locked")
+        val explicitPaid = extractSafeBoolean(doc, "isPaid", "paid", "is_paid")
+        val hasAnyPrice = priceVal > 0 || diamondPriceVal > 0 || bundlePriceVal > 0 || bundleDiamondPriceVal > 0
+        val resolvedLocked = (explicitLocked == true) || hasAnyPrice || status == "LOCKED"
+        val resolvedPaid = (explicitPaid == true) || hasAnyPrice
 
         return FileSystemNode(
             id = cleanId,
@@ -2929,7 +3592,7 @@ class AppRepository(private val context: Context) {
             subtitle = hindiTitle,
             examName = examName,
             level = depth,
-            parentId = parentName,
+            parentId = parentId,
             subExamsList = subfolderNames,
             selectedContentTypes = emptyList(),
             iconType = iconType,
@@ -2955,14 +3618,371 @@ class AppRepository(private val context: Context) {
             pathSegments = segments,
             hasChildren = hasChildren,
             subfolderNames = subfolderNames,
-            status = status
+            status = status,
+            isLocked = resolvedLocked,
+            isPaid = resolvedPaid,
+            price = if (priceVal > 0) priceVal else bundlePriceVal,
+            diamondPrice = if (diamondPriceVal > 0) diamondPriceVal else bundleDiamondPriceVal,
+            isBatchBundle = isBatchBundle,
+            hasDemoTests = hasDemoTests,
+            allowFreeDemo = allowFreeDemo,
+            demoTestIds = demoTestIds,
+            bundleTestIds = bundleTestIds,
+            bundlePrice = bundlePriceVal,
+            bundleDiamondPrice = bundleDiamondPriceVal,
+            paymentMode = resolvedMode,
+            allowCash = allowCashVal,
+            allowDiamonds = allowDiamondsVal
         )
+    }
+
+    private fun extractPaymentModeInfo(
+        doc: com.google.firebase.firestore.DocumentSnapshot,
+        priceVal: Int,
+        diamondPriceVal: Int
+    ): Triple<String, Boolean, Boolean> {
+        val rawMode = (doc.getString("paymentMode") ?: doc.getString("unlockMode") ?: doc.getString("purchaseMode") ?: "").trim()
+        val expCash = extractSafeBoolean(doc, "allowCash", "cashAllowed", "enableCash")
+        val expDiamonds = extractSafeBoolean(doc, "allowDiamonds", "diamondsAllowed", "enableDiamonds")
+        val mode = resolvePaymentMode(rawMode, expCash, expDiamonds, priceVal, diamondPriceVal)
+        return Triple(mode, mode != "DIAMOND_ONLY", mode != "CASH_ONLY")
+    }
+
+    private fun extractPaymentModeInfoFromMap(
+        item: Map<*, *>,
+        priceVal: Int,
+        diamondPriceVal: Int
+    ): Triple<String, Boolean, Boolean> {
+        val rawMode = (item["paymentMode"] ?: item["unlockMode"] ?: item["purchaseMode"] ?: "").toString().trim()
+        val expCash = item["allowCash"] as? Boolean
+        val expDiamonds = item["allowDiamonds"] as? Boolean
+        val mode = resolvePaymentMode(rawMode, expCash, expDiamonds, priceVal, diamondPriceVal)
+        return Triple(mode, mode != "DIAMOND_ONLY", mode != "CASH_ONLY")
+    }
+
+    private fun extractSafePrice(doc: com.google.firebase.firestore.DocumentSnapshot): Int {
+        for (key in listOf("price", "priceInRupees", "bundlePrice", "folderPrice", "cost", "amount")) {
+            val raw = doc.get(key) ?: continue
+            when (raw) {
+                is Number -> if (raw.toInt() >= 0) return raw.toInt()
+                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()?.let { if (it >= 0) return it }
+            }
+        }
+        return 0
+    }
+
+    private fun extractSafeBundlePrice(doc: com.google.firebase.firestore.DocumentSnapshot, fallbackPrice: Int): Int {
+        for (key in listOf("bundlePrice", "price", "priceInRupees", "folderPrice", "cost", "amount")) {
+            val raw = doc.get(key) ?: continue
+            when (raw) {
+                is Number -> if (raw.toInt() > 0) return raw.toInt()
+                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()?.let { if (it > 0) return it }
+            }
+        }
+        return fallbackPrice
+    }
+
+    private fun extractSafeDiamondPrice(doc: com.google.firebase.firestore.DocumentSnapshot): Int {
+        for (key in listOf("diamondPrice", "bundleDiamondPrice", "diamondsRequired", "diamondCost", "diamonds")) {
+            val raw = doc.get(key) ?: continue
+            when (raw) {
+                is Number -> if (raw.toInt() >= 0) return raw.toInt()
+                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()?.let { if (it >= 0) return it }
+            }
+        }
+        return 0
+    }
+
+    private fun extractSafeBundleDiamondPrice(doc: com.google.firebase.firestore.DocumentSnapshot, fallbackDiamondPrice: Int): Int {
+        for (key in listOf("bundleDiamondPrice", "diamondPrice", "diamondsRequired", "diamondCost", "diamonds")) {
+            val raw = doc.get(key) ?: continue
+            when (raw) {
+                is Number -> if (raw.toInt() > 0) return raw.toInt()
+                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()?.let { if (it > 0) return it }
+            }
+        }
+        return fallbackDiamondPrice
+    }
+
+    private fun extractSafeStringList(doc: com.google.firebase.firestore.DocumentSnapshot, vararg keys: String): List<String> {
+        for (key in keys) {
+            val list = (doc.get(key) as? List<*>)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?.distinct()
+            if (!list.isNullOrEmpty()) return list
+        }
+        return emptyList()
+    }
+
+    private fun extractSafeBoolean(doc: com.google.firebase.firestore.DocumentSnapshot, vararg keys: String): Boolean? {
+        for (key in keys) {
+            val raw = doc.get(key) ?: continue
+            when (raw) {
+                is Boolean -> return raw
+                is String -> {
+                    val l = raw.trim().lowercase(java.util.Locale.ROOT)
+                    if (l == "true" || l == "1" || l == "yes") return true
+                    if (l == "false" || l == "0" || l == "no") return false
+                }
+                is Number -> return raw.toInt() != 0
+            }
+        }
+        return null
+    }
+
+    /**
+     * Parses Source B: MakerX Folder Registry documents (`app_directory/makerx_folder_registry`
+     * and `settings/makerx_folder_registry`), which store a `folders` Map (`Map<String, Map<String, Any>>`)
+     * containing every folder created in MakerX/AdminX across all nesting depths (levels 2 to 6+).
+     */
+    private fun parseMakerXFolderRegistryDoc(
+        doc: com.google.firebase.firestore.DocumentSnapshot
+    ): Pair<List<FileSystemNode>, Set<String>> {
+        if (!doc.exists()) return emptyList<FileSystemNode>() to emptySet()
+        val parsedNodes = mutableListOf<FileSystemNode>()
+        val deletedCanonPaths = mutableSetOf<String>()
+
+        fun processFolderEntry(entryKey: String, item: Map<*, *>) {
+            val rawFullPath = (
+                item["fullPath"]
+                    ?: item["displayPath"]
+                    ?: item["folderPath"]
+                    ?: item["cleanFolderPath"]
+                    ?: item["path"]
+                    ?: ""
+                ).toString().trim()
+            val rawParentPath = (
+                item["parentPath"]
+                    ?: item["parentDisplayPath"]
+                    ?: ""
+                ).toString().trim()
+            val rawName = (
+                item["title"]
+                    ?: item["name"]
+                    ?: item["folderName"]
+                    ?: ""
+                ).toString().trim()
+
+            if (FolderStructureSyncService.isFolderMapDeleted(item)) {
+                val c = FolderStructureSyncService.canonicalizeFolderPath(rawFullPath.ifBlank { rawName })
+                if (c.isNotBlank()) deletedCanonPaths.add(c)
+                return
+            }
+
+            val pathSegmentsRaw = (item["pathSegments"] as? List<*>)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .orEmpty()
+            val initialSegments = if (pathSegmentsRaw.isNotEmpty()) {
+                pathSegmentsRaw
+            } else {
+                rawFullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
+            }
+
+            val name = rawName.ifBlank { initialSegments.lastOrNull().orEmpty() }.trim()
+            val baseFullPath = when {
+                rawFullPath.isNotBlank() -> normalizeFolderPath(rawFullPath)
+                initialSegments.isNotEmpty() -> initialSegments.joinToString(" / ")
+                rawParentPath.isNotBlank() && name.isNotBlank() -> normalizeFolderPath("$rawParentPath / $name")
+                else -> name
+            }
+            if (name.isBlank() && baseFullPath.isBlank()) return
+            if (FolderStructureSyncService.isSectionContainerSegment(name) &&
+                FolderStructureSyncService.extractMeaningfulSegments(baseFullPath).isEmpty()
+            ) return
+
+            val cleanId = (item["id"] ?: entryKey).toString().trim().ifBlank { cleanSlug(name) }
+            val hindiTitle = (item["hindiTitle"] ?: item["subtitle"] ?: "").toString().trim()
+            val rawParentId = (item["parentId"] ?: item["parent_id"] ?: item["parentFolderId"] ?: "").toString().trim()
+            val rawParentName = (item["parentName"] ?: item["parentFolder"] ?: "").toString().trim()
+
+            val parentPath = when {
+                rawParentPath.isNotBlank() -> normalizeFolderPath(rawParentPath)
+                initialSegments.size > 1 -> initialSegments.dropLast(1).joinToString(" / ")
+                rawParentName.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(rawParentName) -> normalizeFolderPath(rawParentName)
+                else -> ""
+            }
+            val parentName = when {
+                rawParentName.isNotBlank() -> rawParentName
+                parentPath.isNotBlank() -> parentPath.split("/").map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty()
+                initialSegments.size > 1 -> initialSegments.dropLast(1).lastOrNull().orEmpty()
+                else -> ""
+            }
+            val parentId = rawParentId.ifBlank { parentName }
+
+            val hasNonRootParent = hasNonContainerParent(rawParentId, parentName, parentPath)
+            val baseMeaningful = FolderStructureSyncService.extractMeaningfulSegments(baseFullPath)
+            val fullPath = if (hasNonRootParent && baseMeaningful.size <= 1 && name.isNotBlank()) {
+                val parentPrefix = parentPath.takeIf { FolderStructureSyncService.extractMeaningfulSegments(it).isNotEmpty() }
+                    ?: parentName.takeIf { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
+                    ?: rawParentId.takeIf { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
+                    ?: ""
+                if (parentPrefix.isNotBlank() && !parentPrefix.equals(name, ignoreCase = true)) {
+                    normalizeFolderPath("$parentPrefix / $name")
+                } else {
+                    baseFullPath.ifBlank { name }
+                }
+            } else {
+                baseFullPath.ifBlank { name }
+            }
+
+            val segments = fullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
+            val rawSecType = (
+                item["sectionType"]
+                    ?: item["categoryId"]
+                    ?: item["category"]
+                    ?: ""
+                ).toString().trim()
+            val rawSecTitle = (item["sectionTitle"] ?: "").toString().trim()
+            val rawRootCat = (item["rootCategory"] ?: "").toString().trim()
+            val rawFsPath = (item["firestorePath"] ?: item["folderFirestorePath"] ?: "").toString().trim()
+
+            val sectionType = resolveFolderSectionType(
+                folderName = name,
+                fullPath = fullPath,
+                rawSectionType = rawSecType,
+                sectionTitle = rawSecTitle,
+                rawRootCategory = rawRootCat,
+                rawParentId = rawParentId,
+                parentName = parentName,
+                parentPath = parentPath,
+                rawFsPath = rawFsPath,
+                docId = entryKey
+            )
+            val sectionTitle = rawSecTitle.ifBlank {
+                if (sectionType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
+            }
+            val rootCat = if (sectionType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
+
+            val explicitDepth = (item["depth"] as? Number)?.toInt() ?: (item["level"] as? Number)?.toInt()
+            val depth = computeFolderDepth(
+                segments = segments,
+                explicitDepth = explicitDepth,
+                folderName = name,
+                parentId = parentId,
+                parentName = parentName,
+                parentPath = parentPath,
+                fullPath = fullPath
+            )
+
+            val subNames = (item["subfolderNames"] as? List<*>)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .orEmpty()
+            val hasChildren = (item["hasChildren"] as? Boolean) == true || subNames.isNotEmpty()
+            val examName = if (depth == 2) name else extractMainExamOrSubjectFromSegments(segments, parentName.ifBlank { name })
+
+            val rawIconUrl = (item["iconUrl"] ?: "").toString().trim()
+            val explicitIcon = (item["iconType"] ?: item["iconName"] ?: item["icon"] ?: rawIconUrl).toString().trim()
+            val iconType = inferIconForFolder(name, sectionType, explicitIcon)
+            val iconUrl = sanitizeHttpIconUrl(rawIconUrl)
+            val order = (item["order"] as? Number)?.toInt() ?: (item["sortOrder"] as? Number)?.toInt() ?: 0
+            val status = (item["status"] ?: "ACTIVE").toString().trim().uppercase(java.util.Locale.ROOT)
+            val rawPriceVal = ((item["price"] ?: item["bundlePrice"]) as? Number)?.toInt() ?: 0
+            val rawDiamondPriceVal = ((item["diamondPrice"] ?: item["bundleDiamondPrice"] ?: item["diamondsRequired"]) as? Number)?.toInt() ?: 0
+            val rawBundlePriceVal = ((item["bundlePrice"] ?: item["price"]) as? Number)?.toInt() ?: rawPriceVal
+            val rawBundleDiamondPriceVal = ((item["bundleDiamondPrice"] ?: item["diamondPrice"] ?: item["diamondsRequired"]) as? Number)?.toInt() ?: rawDiamondPriceVal
+            val (regMode, regAllowCash, regAllowDiamonds) = extractPaymentModeInfoFromMap(
+                item = item,
+                priceVal = if (rawBundlePriceVal > 0) rawBundlePriceVal else rawPriceVal,
+                diamondPriceVal = if (rawBundleDiamondPriceVal > 0) rawBundleDiamondPriceVal else rawDiamondPriceVal
+            )
+            val priceVal = if (!regAllowCash) 0 else rawPriceVal
+            val diamondPriceVal = if (!regAllowDiamonds) 0 else rawDiamondPriceVal
+            val bundlePriceVal = if (!regAllowCash) 0 else rawBundlePriceVal
+            val bundleDiamondPriceVal = if (!regAllowDiamonds) 0 else rawBundleDiamondPriceVal
+            val demoIds = (item["demoTestIds"] as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.orEmpty()
+            val bundleIds = (item["bundleTestIds"] as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.orEmpty()
+            val hasDemo = (item["hasDemoTests"] as? Boolean) == true || (item["allowFreeDemo"] as? Boolean) == true || demoIds.isNotEmpty()
+            val isBatchBundle = (item["isBatchBundle"] as? Boolean) == true || bundleIds.isNotEmpty()
+            val hasAnyRegPrice = priceVal > 0 || diamondPriceVal > 0 || bundlePriceVal > 0 || bundleDiamondPriceVal > 0
+            val isLocked = (item["isLocked"] as? Boolean) == true || status == "LOCKED" || hasAnyRegPrice
+            val isPaid = (item["isPaid"] as? Boolean) == true || hasAnyRegPrice
+
+            val resolvedFsPath = rawFsPath.ifBlank {
+                FolderStructureSyncService.buildCandidateFirestorePaths(fullPath, sectionType).firstOrNull().orEmpty()
+            }
+
+            parsedNodes.add(
+                FileSystemNode(
+                    id = cleanId,
+                    category = rootCat,
+                    title = name,
+                    subtitle = hindiTitle,
+                    examName = examName,
+                    level = depth,
+                    parentId = parentId,
+                    subExamsList = subNames,
+                    subfolderNames = subNames,
+                    iconType = iconType,
+                    iconName = iconType,
+                    iconUrl = iconUrl,
+                    sortOrder = order,
+                    folderPath = fullPath,
+                    firestorePath = resolvedFsPath,
+                    examId = cleanSlug(examName),
+                    subExamId = if (depth >= 3) cleanId else "",
+                    fullPath = fullPath,
+                    parentPath = parentPath,
+                    parentName = parentName,
+                    sectionType = sectionType,
+                    sectionTitle = sectionTitle,
+                    rootCategory = rootCat,
+                    depth = depth,
+                    pathSegments = segments,
+                    hasChildren = hasChildren,
+                    status = status,
+                    isLocked = isLocked,
+                    isPaid = isPaid,
+                    price = priceVal,
+                    diamondPrice = diamondPriceVal,
+                    isBatchBundle = isBatchBundle,
+                    hasDemoTests = hasDemo,
+                    allowFreeDemo = hasDemo,
+                    demoTestIds = demoIds,
+                    bundleTestIds = bundleIds,
+                    bundlePrice = bundlePriceVal,
+                    bundleDiamondPrice = bundleDiamondPriceVal,
+                    paymentMode = regMode,
+                    allowCash = regAllowCash,
+                    allowDiamonds = regAllowDiamonds
+                )
+            )
+        }
+
+        val foldersField = doc.get("folders") ?: doc.get("registry") ?: doc.get("nodes") ?: doc.get("directory")
+        when (foldersField) {
+            is Map<*, *> -> {
+                for ((k, v) in foldersField.entries) {
+                    val keyStr = k?.toString()?.trim().orEmpty()
+                    val mapVal = v as? Map<*, *> ?: continue
+                    processFolderEntry(keyStr, mapVal)
+                }
+            }
+            is List<*> -> {
+                for ((idx, v) in foldersField.withIndex()) {
+                    val mapVal = v as? Map<*, *> ?: continue
+                    processFolderEntry("item_$idx", mapVal)
+                }
+            }
+        }
+
+        // Also check if top-level fields in the doc itself are folder map entries
+        val docMap = doc.data.orEmpty()
+        for ((k, v) in docMap.entries) {
+            if (k in setOf("folders", "registry", "nodes", "directory", "updatedAt", "lastUpdated", "version")) continue
+            val mapVal = v as? Map<*, *> ?: continue
+            if (mapVal.containsKey("fullPath") || mapVal.containsKey("displayPath") || mapVal.containsKey("folderPath") || mapVal.containsKey("title") || mapVal.containsKey("name")) {
+                processFolderEntry(k, mapVal)
+            }
+        }
+
+        return parsedNodes to deletedCanonPaths
     }
 
     private fun parseMasterTreeDoc(doc: com.google.firebase.firestore.DocumentSnapshot): List<FileSystemNode> {
         if (!doc.exists()) return emptyList()
         val results = mutableListOf<FileSystemNode>()
         val rootCat = (doc.getString("root") ?: "Competitive").trim()
+        val knownSubjectSlugs = HashSet<String>()
 
         fun parseNestedList(
             rawList: Any?,
@@ -2980,9 +4000,13 @@ class AppRepository(private val context: Context) {
                         val status = (item["status"] ?: "ACTIVE").toString().trim().uppercase(java.util.Locale.ROOT)
 
                         val name = (item["name"] ?: item["title"] ?: item["folderName"] ?: "").toString().trim()
-                        val rawParent = (item["parentPath"] ?: "").toString().trim()
+                        val rawParentId = (item["parentId"] ?: item["parent_id"] ?: "").toString().trim()
+                        val rawParent = (item["parentPath"] ?: item["parentDisplayPath"] ?: "").toString().trim()
                         val parentPath = if (rawParent.isNotBlank()) normalizeFolderPath(rawParent) else currentParentPath
-                        val rawFullPath = (item["fullPath"] ?: item["folderPath"] ?: item["path"] ?: "").toString().trim()
+                        val parentName = (item["parentName"] ?: currentParentName).toString().trim()
+                        val parentId = rawParentId.ifBlank { parentName }
+
+                        val rawFullPath = (item["fullPath"] ?: item["displayPath"] ?: item["folderPath"] ?: item["path"] ?: "").toString().trim()
                         val fullPath = if (rawFullPath.isNotBlank()) {
                             normalizeFolderPath(rawFullPath)
                         } else if (name.isNotBlank()) {
@@ -2997,22 +4021,49 @@ class AppRepository(private val context: Context) {
                         val resolvedName = name.ifBlank { segments.lastOrNull() ?: "" }
                         if (resolvedName.isBlank() || fullPath.isBlank()) continue
 
-                        val rawSecType = (item["sectionType"] ?: defaultSecType).toString().trim().uppercase(java.util.Locale.ROOT)
+                        val rawSecType = (item["sectionType"] ?: item["category"] ?: defaultSecType).toString().trim()
+                        val rawSecTitle = (item["sectionTitle"] ?: defaultSecTitle).toString().trim()
+                        val rawFsPath = (item["firestorePath"] ?: item["folderFirestorePath"] ?: "").toString().trim()
+                        val rootSegSlug = FolderStructureSyncService.extractMeaningfulSegments(fullPath).firstOrNull()?.let { cleanSlug(it) }.orEmpty()
+
                         val sectionType = when {
-                            rawSecType.contains("SUBJECT") -> "SUBJECT_WISE"
-                            rawSecType.contains("GOV") || rawSecType.contains("COMPETITIVE") -> "GOVERNMENT_COMPETITIVE"
-                            fullPath.contains("Subject Wise", ignoreCase = true) -> "SUBJECT_WISE"
-                            else -> defaultSecType.ifBlank { "GOVERNMENT_COMPETITIVE" }
+                            FolderStructureSyncService.isKnownCompetitiveExamSlug(rootSegSlug) ||
+                                FolderStructureSyncService.isKnownCompetitiveExamSlug(resolvedName) -> "GOVERNMENT_COMPETITIVE"
+                            resolveFolderSectionType(
+                                folderName = resolvedName,
+                                fullPath = fullPath,
+                                rawSectionType = rawSecType,
+                                sectionTitle = rawSecTitle,
+                                rawParentId = parentId,
+                                parentName = parentName,
+                                parentPath = parentPath,
+                                rawFsPath = rawFsPath
+                            ) == "SUBJECT_WISE" -> "SUBJECT_WISE"
+                            defaultSecType == "SUBJECT_WISE" -> "SUBJECT_WISE"
+                            rootSegSlug.isNotBlank() && rootSegSlug in knownSubjectSlugs -> "SUBJECT_WISE"
+                            else -> "GOVERNMENT_COMPETITIVE"
                         }
-                        val sectionTitle = (item["sectionTitle"] ?: defaultSecTitle).toString().trim().ifBlank {
+                        if (sectionType == "SUBJECT_WISE" && !FolderStructureSyncService.isKnownCompetitiveExamSlug(resolvedName)) {
+                            knownSubjectSlugs.add(cleanSlug(resolvedName))
+                            if (rootSegSlug.isNotBlank()) knownSubjectSlugs.add(rootSegSlug)
+                        }
+
+                        val sectionTitle = rawSecTitle.ifBlank {
                             if (sectionType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
                         }
 
                         val id = (item["id"] ?: cleanSlug(resolvedName)).toString().trim().ifBlank { cleanSlug(resolvedName) }
                         val hindiTitle = (item["hindiTitle"] ?: item["subtitle"] ?: "").toString().trim()
-                        val parentName = (item["parentName"] ?: currentParentName).toString().trim()
                         val explicitDepth = (item["depth"] as? Number)?.toInt() ?: (item["level"] as? Number)?.toInt()
-                        val depth = computeFolderDepth(segments, explicitDepth ?: currentDepth, resolvedName)
+                        val depth = computeFolderDepth(
+                            segments = segments,
+                            explicitDepth = explicitDepth ?: currentDepth,
+                            folderName = resolvedName,
+                            parentId = parentId,
+                            parentName = parentName,
+                            parentPath = parentPath,
+                            fullPath = fullPath
+                        )
                         val order = (item["order"] as? Number)?.toInt() ?: (item["sortOrder"] as? Number)?.toInt() ?: 0
 
                         val subNames = (item["subfolderNames"] as? List<*>)
@@ -3027,7 +4078,6 @@ class AppRepository(private val context: Context) {
                         val examName = if (depth == 2) resolvedName else extractMainExamOrSubjectFromSegments(segments, parentName.ifBlank { resolvedName })
                         val iconType = inferIconForFolder(resolvedName, sectionType, (item["iconType"] ?: "").toString().trim())
 
-                        val rawFsPath = (item["firestorePath"] ?: item["folderFirestorePath"] ?: "").toString().trim()
                         val resolvedFsPath = rawFsPath.ifBlank {
                             FolderStructureSyncService.buildCandidateFirestorePaths(fullPath, sectionType).firstOrNull().orEmpty()
                         }
@@ -3040,7 +4090,7 @@ class AppRepository(private val context: Context) {
                                 subtitle = hindiTitle,
                                 examName = examName,
                                 level = depth,
-                                parentId = parentName,
+                                parentId = parentId,
                                 subExamsList = subNames,
                                 iconType = iconType,
                                 iconName = iconType,
@@ -3054,12 +4104,16 @@ class AppRepository(private val context: Context) {
                                 parentName = parentName,
                                 sectionType = sectionType,
                                 sectionTitle = sectionTitle,
-                                rootCategory = rootCat,
+                                rootCategory = if (sectionType == "SUBJECT_WISE") "Subject Wise Study" else rootCat,
                                 depth = depth,
                                 pathSegments = segments,
                                 hasChildren = hasChildren,
                                 subfolderNames = subNames,
-                                status = status
+                                status = status,
+                                isLocked = (item["isLocked"] as? Boolean) == true || status == "LOCKED" || ((item["price"] as? Number)?.toInt() ?: 0) > 0 || (((item["diamondPrice"] ?: item["diamondsRequired"]) as? Number)?.toInt() ?: 0) > 0,
+                                isPaid = (item["isPaid"] as? Boolean) == true || ((item["price"] as? Number)?.toInt() ?: 0) > 0 || (((item["diamondPrice"] ?: item["diamondsRequired"]) as? Number)?.toInt() ?: 0) > 0,
+                                price = (item["price"] as? Number)?.toInt() ?: 0,
+                                diamondPrice = ((item["diamondPrice"] ?: item["diamondsRequired"]) as? Number)?.toInt() ?: 0
                             )
                         )
 
@@ -3080,9 +4134,20 @@ class AppRepository(private val context: Context) {
                             val fullPath = if (folderName.contains("/")) normalizeFolderPath(folderName) else "$currentParentPath / $folderName"
                             val segments = fullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
                             val resolvedName = segments.lastOrNull() ?: folderName
-                            val depth = computeFolderDepth(segments, currentDepth, resolvedName)
+                            val depth = computeFolderDepth(
+                                segments = segments,
+                                explicitDepth = currentDepth,
+                                folderName = resolvedName,
+                                parentId = currentParentName,
+                                parentName = currentParentName,
+                                parentPath = currentParentPath,
+                                fullPath = fullPath
+                            )
                             val examName = if (depth == 2) resolvedName else extractMainExamOrSubjectFromSegments(segments, resolvedName)
                             val iconType = inferIconForFolder(resolvedName, defaultSecType, "")
+                            if (defaultSecType == "SUBJECT_WISE") {
+                                knownSubjectSlugs.add(cleanSlug(resolvedName))
+                            }
                             results.add(
                                 FileSystemNode(
                                     id = cleanSlug(resolvedName),
@@ -3101,7 +4166,7 @@ class AppRepository(private val context: Context) {
                                     parentName = currentParentName,
                                     sectionType = defaultSecType,
                                     sectionTitle = defaultSecTitle,
-                                    rootCategory = rootCat,
+                                    rootCategory = if (defaultSecType == "SUBJECT_WISE") "Subject Wise Study" else rootCat,
                                     depth = depth,
                                     pathSegments = segments,
                                     hasChildren = false,
@@ -3114,6 +4179,16 @@ class AppRepository(private val context: Context) {
             }
         }
 
+        // Parse Subject Wise FIRST so knownSubjectSlugs is populated before generic/allFolderPaths
+        parseNestedList(
+            rawList = doc.get("subjectWiseStudyMatrix"),
+            defaultSecType = "SUBJECT_WISE",
+            defaultSecTitle = "Subject Wise Study Matrix",
+            currentParentPath = "Subject Wise Study",
+            currentParentName = "Subject Wise Study",
+            currentDepth = 2
+        )
+
         parseNestedList(
             rawList = doc.get("governmentCompetitiveExams"),
             defaultSecType = "GOVERNMENT_COMPETITIVE",
@@ -3123,17 +4198,8 @@ class AppRepository(private val context: Context) {
             currentDepth = 2
         )
 
-        parseNestedList(
-            rawList = doc.get("subjectWiseStudyMatrix"),
-            defaultSecType = "SUBJECT_WISE",
-            defaultSecTitle = "Subject Wise Study Matrix",
-            currentParentPath = rootCat,
-            currentParentName = rootCat,
-            currentDepth = 2
-        )
-
         val genericList = doc.get("folders") ?: doc.get("nodes") ?: doc.get("tree") ?: doc.get("directory")
-        if (genericList != null) {
+        if (genericList is List<*>) {
             parseNestedList(
                 rawList = genericList,
                 defaultSecType = "GOVERNMENT_COMPETITIVE",
@@ -3142,6 +4208,9 @@ class AppRepository(private val context: Context) {
                 currentParentName = rootCat,
                 currentDepth = 2
             )
+        } else if (genericList is Map<*, *>) {
+            val (regNodes, _) = parseMakerXFolderRegistryDoc(doc)
+            results.addAll(regNodes)
         }
 
         val allPaths = (doc.get("allFolderPaths") as? List<*>)
@@ -3150,31 +4219,33 @@ class AppRepository(private val context: Context) {
 
         for (rawPath in allPaths) {
             val normPath = normalizeFolderPath(rawPath)
-            val segments = normPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
-            val containerCount = segments.takeWhile { FolderStructureSyncService.isSectionContainerSegment(it) }.size.coerceAtLeast(1)
-            if (segments.size > containerCount) {
-                val secType = if (normPath.contains("Subject Wise", ignoreCase = true) ||
-                    segments.take(containerCount).any { it.contains("Subject", ignoreCase = true) }
-                ) {
+            val meaningful = FolderStructureSyncService.extractMeaningfulSegments(normPath)
+            if (meaningful.isNotEmpty()) {
+                val mainExamOrSubj = meaningful.first()
+                val mainSlug = cleanSlug(mainExamOrSubj)
+                val secType = if (isSubjectWiseHint(normPath) || mainSlug in knownSubjectSlugs) {
                     "SUBJECT_WISE"
                 } else {
                     "GOVERNMENT_COMPETITIVE"
                 }
                 val secTitle = if (secType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
-                val mainExamOrSubj = segments[containerCount]
+                val defaultRootCat = if (secType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
 
-                for (i in containerCount..segments.lastIndex) {
-                    val subSegs = segments.subList(0, i + 1)
-                    val fPath = subSegs.joinToString(" / ")
-                    val pPath = segments.subList(0, i).joinToString(" / ")
-                    val pName = segments[i - 1]
-                    val fName = segments[i]
-                    val computedDepth = i - containerCount + 2
+                for (i in meaningful.indices) {
+                    val fName = meaningful[i]
+                    if (FolderStructureSyncService.isSectionContainerSegment(fName)) continue
+                    val computedDepth = i + 2
+                    if (computedDepth == 2 && FolderStructureSyncService.isFormatBoxSlug(fName)) continue
+
+                    val subMeaningful = meaningful.subList(0, i + 1)
+                    val fPath = "$defaultRootCat / ${subMeaningful.joinToString(" / ")}"
+                    val pPath = if (i > 0) "$defaultRootCat / ${meaningful.subList(0, i).joinToString(" / ")}" else defaultRootCat
+                    val pName = if (i > 0) meaningful[i - 1] else defaultRootCat
                     val iconType = inferIconForFolder(fName, secType, "")
                     results.add(
                         FileSystemNode(
-                            id = cleanSlug(fName),
-                            category = if (secType == "SUBJECT_WISE") "Subject Wise Study" else segments[0],
+                            id = cleanSlug(subMeaningful.joinToString("_")),
+                            category = defaultRootCat,
                             title = fName,
                             examName = mainExamOrSubj,
                             level = computedDepth,
@@ -3189,10 +4260,10 @@ class AppRepository(private val context: Context) {
                             parentName = pName,
                             sectionType = secType,
                             sectionTitle = secTitle,
-                            rootCategory = segments[0],
+                            rootCategory = defaultRootCat,
                             depth = computedDepth,
-                            pathSegments = subSegs,
-                            hasChildren = i < segments.lastIndex,
+                            pathSegments = listOf(defaultRootCat) + subMeaningful,
+                            hasChildren = i < meaningful.lastIndex,
                             status = "ACTIVE"
                         )
                     )
@@ -3208,36 +4279,84 @@ class AppRepository(private val context: Context) {
         val status = (doc.getString("status") ?: "ACTIVE").trim().uppercase(java.util.Locale.ROOT)
 
         val title = (doc.getString("title") ?: doc.getString("name") ?: "").trim()
-        val rawFullPath = (doc.getString("folderPath") ?: doc.getString("fullPath") ?: "").trim()
+        val rawFullPath = (doc.getString("folderPath") ?: doc.getString("fullPath") ?: doc.getString("displayPath") ?: "").trim()
         if (title.isBlank() && rawFullPath.isBlank()) return null
 
         val cleanTitle = title.ifBlank { rawFullPath.split("/").lastOrNull()?.trim() ?: doc.id }
-        val folderType = (doc.getString("folderType") ?: doc.getString("sectionType") ?: "").trim()
-        val sectionType = when {
-            folderType.contains("SUBJECT", ignoreCase = true) || rawFullPath.contains("Subject Wise", ignoreCase = true) -> "SUBJECT_WISE"
-            else -> "GOVERNMENT_COMPETITIVE"
+        val folderType = (doc.getString("folderType") ?: doc.getString("sectionType") ?: doc.getString("section") ?: doc.getString("category") ?: "").trim()
+        val rawParentId = (doc.getString("parentId") ?: doc.getString("parent_id") ?: "").trim()
+        val rawParentName = (doc.getString("parentName") ?: doc.getString("parentFolder") ?: "").trim()
+        val rawParentPath = (doc.getString("parentPath") ?: doc.getString("parentDisplayPath") ?: "").trim()
+
+        val sectionType = if (isSubjectWiseHint(folderType, rawFullPath, rawParentId, rawParentName, rawParentPath, doc.id)) {
+            "SUBJECT_WISE"
+        } else {
+            "GOVERNMENT_COMPETITIVE"
         }
         val sectionTitle = if (sectionType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
 
-        val level = try {
-            doc.getLong("level")?.toInt() ?: doc.getLong("depth")?.toInt() ?: 2
-        } catch (_: Exception) { 2 }
+        val explicitLevel = try {
+            doc.getLong("level")?.toInt() ?: doc.getLong("depth")?.toInt()
+        } catch (_: Exception) { null }
 
         val explicitIcon = (doc.getString("iconType") ?: doc.getString("icon") ?: "").trim()
         val iconType = inferIconForFolder(cleanTitle, sectionType, explicitIcon)
 
-        val fullPath = if (rawFullPath.isNotBlank()) {
-            normalizeFolderPath(rawFullPath)
-        } else {
-            val rootName = if (sectionType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Competitive"
-            normalizeFolderPath("$rootName / $cleanTitle")
+        val rootName = if (sectionType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
+        val hasNonRootParent = hasNonContainerParent(rawParentId, rawParentName, rawParentPath)
+        val fullPath = when {
+            rawFullPath.isNotBlank() -> {
+                val norm = normalizeFolderPath(rawFullPath)
+                if (hasNonRootParent && FolderStructureSyncService.extractMeaningfulSegments(norm).size <= 1) {
+                    val parentPrefix = rawParentPath.ifBlank { rawParentName.ifBlank { rawParentId } }
+                    normalizeFolderPath("$parentPrefix / $cleanTitle")
+                } else {
+                    norm
+                }
+            }
+            hasNonRootParent -> {
+                val parentPrefix = rawParentPath.ifBlank { rawParentName.ifBlank { rawParentId } }
+                normalizeFolderPath("$rootName / $parentPrefix / $cleanTitle")
+            }
+            else -> normalizeFolderPath("$rootName / $cleanTitle")
         }
 
         val segments = fullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
-        val parentPath = if (segments.size > 1) segments.dropLast(1).joinToString(" / ") else ""
-        val parentName = (doc.getString("parent_id") ?: doc.getString("parentName") ?: segments.dropLast(1).lastOrNull() ?: "").trim()
+        val parentPath = if (rawParentPath.isNotBlank()) normalizeFolderPath(rawParentPath) else if (segments.size > 1) segments.dropLast(1).joinToString(" / ") else ""
+        val parentName = rawParentName.ifBlank { segments.dropLast(1).lastOrNull() ?: "" }.trim()
+        val parentId = rawParentId.ifBlank { parentName }
+
+        val level = computeFolderDepth(
+            segments = segments,
+            explicitDepth = explicitLevel,
+            folderName = cleanTitle,
+            parentId = parentId,
+            parentName = parentName,
+            parentPath = parentPath,
+            fullPath = fullPath
+        )
 
         val examName = if (level <= 2) cleanTitle else extractMainExamOrSubjectFromSegments(segments, parentName.ifBlank { cleanTitle })
+        val fRawPriceVal = extractSafePrice(doc)
+        val fRawDiamondPriceVal = extractSafeDiamondPrice(doc)
+        val fRawBundlePriceVal = extractSafeBundlePrice(doc, fRawPriceVal)
+        val fRawBundleDiamondPriceVal = extractSafeBundleDiamondPrice(doc, fRawDiamondPriceVal)
+        val (fMode, fAllowCash, fAllowDiamonds) = extractPaymentModeInfo(
+            doc = doc,
+            priceVal = if (fRawBundlePriceVal > 0) fRawBundlePriceVal else fRawPriceVal,
+            diamondPriceVal = if (fRawBundleDiamondPriceVal > 0) fRawBundleDiamondPriceVal else fRawDiamondPriceVal
+        )
+        val fPriceVal = if (!fAllowCash) 0 else fRawPriceVal
+        val fDiamondPriceVal = if (!fAllowDiamonds) 0 else fRawDiamondPriceVal
+        val fBundlePriceVal = if (!fAllowCash) 0 else fRawBundlePriceVal
+        val fBundleDiamondPriceVal = if (!fAllowDiamonds) 0 else fRawBundleDiamondPriceVal
+        val fDemoIds = extractSafeStringList(doc, "demoTestIds", "freeDemoTestIds")
+        val fBundleIds = extractSafeStringList(doc, "bundleTestIds", "lockedTestIds")
+        val fHasDemo = extractSafeBoolean(doc, "hasDemoTests", "allowFreeDemo", "hasFreeDemo") == true || fDemoIds.isNotEmpty()
+        val fIsBatch = extractSafeBoolean(doc, "isBatchBundle", "isBundle", "batchBundle") == true || fBundleIds.isNotEmpty()
+        val fExplicitLocked = extractSafeBoolean(doc, "isLocked", "locked")
+        val fExplicitPaid = extractSafeBoolean(doc, "isPaid", "paid", "is_paid")
+        val fHasAnyPrice = fPriceVal > 0 || fDiamondPriceVal > 0 || fBundlePriceVal > 0 || fBundleDiamondPriceVal > 0
 
         return FileSystemNode(
             id = doc.id.ifBlank { cleanSlug(cleanTitle) },
@@ -3246,7 +4365,7 @@ class AppRepository(private val context: Context) {
             subtitle = (doc.getString("hindiTitle") ?: doc.getString("subtitle") ?: "").trim(),
             examName = examName,
             level = level,
-            parentId = parentName,
+            parentId = parentId,
             iconType = iconType,
             iconName = iconType,
             folderPath = fullPath,
@@ -3258,11 +4377,25 @@ class AppRepository(private val context: Context) {
             parentName = parentName,
             sectionType = sectionType,
             sectionTitle = sectionTitle,
-            rootCategory = if (sectionType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Competitive",
+            rootCategory = rootName,
             depth = level,
             pathSegments = segments,
             hasChildren = false,
-            status = "ACTIVE"
+            status = status,
+            isLocked = (fExplicitLocked == true) || fHasAnyPrice || status == "LOCKED",
+            isPaid = (fExplicitPaid == true) || fHasAnyPrice,
+            price = if (fPriceVal > 0) fPriceVal else fBundlePriceVal,
+            diamondPrice = if (fDiamondPriceVal > 0) fDiamondPriceVal else fBundleDiamondPriceVal,
+            isBatchBundle = fIsBatch,
+            hasDemoTests = fHasDemo,
+            allowFreeDemo = fHasDemo,
+            demoTestIds = fDemoIds,
+            bundleTestIds = fBundleIds,
+            bundlePrice = fBundlePriceVal,
+            bundleDiamondPrice = fBundleDiamondPriceVal,
+            paymentMode = fMode,
+            allowCash = fAllowCash,
+            allowDiamonds = fAllowDiamonds
         )
     }
 
@@ -3299,6 +4432,28 @@ class AppRepository(private val context: Context) {
             emptyList()
         }
 
+        val status = (doc.getString("status") ?: "ACTIVE").trim().uppercase(java.util.Locale.ROOT)
+        val rawPriceVal = extractSafePrice(doc)
+        val rawDiamondPriceVal = extractSafeDiamondPrice(doc)
+        val rawBundlePriceVal = extractSafeBundlePrice(doc, rawPriceVal)
+        val rawBundleDiamondPriceVal = extractSafeBundleDiamondPrice(doc, rawDiamondPriceVal)
+        val (catMode, catAllowCash, catAllowDiamonds) = extractPaymentModeInfo(
+            doc = doc,
+            priceVal = if (rawBundlePriceVal > 0) rawBundlePriceVal else rawPriceVal,
+            diamondPriceVal = if (rawBundleDiamondPriceVal > 0) rawBundleDiamondPriceVal else rawDiamondPriceVal
+        )
+        val priceVal = if (!catAllowCash) 0 else rawPriceVal
+        val diamondPriceVal = if (!catAllowDiamonds) 0 else rawDiamondPriceVal
+        val bundlePriceVal = if (!catAllowCash) 0 else rawBundlePriceVal
+        val bundleDiamondPriceVal = if (!catAllowDiamonds) 0 else rawBundleDiamondPriceVal
+        val demoTestIds = extractSafeStringList(doc, "demoTestIds", "freeDemoTestIds")
+        val bundleTestIds = extractSafeStringList(doc, "bundleTestIds", "lockedTestIds")
+        val hasDemoTests = extractSafeBoolean(doc, "hasDemoTests", "allowFreeDemo", "hasFreeDemo") == true || demoTestIds.isNotEmpty()
+        val isBatchBundle = extractSafeBoolean(doc, "isBatchBundle", "isBundle", "batchBundle") == true || bundleTestIds.isNotEmpty()
+        val explicitLocked = extractSafeBoolean(doc, "isLocked", "locked")
+        val explicitPaid = extractSafeBoolean(doc, "isPaid", "paid", "is_paid")
+        val hasAnyPrice = priceVal > 0 || diamondPriceVal > 0 || bundlePriceVal > 0 || bundleDiamondPriceVal > 0
+
         val mainNode = FileSystemNode(
             id = doc.id.ifBlank { cleanSlug(name) },
             category = rootCat,
@@ -3326,11 +4481,156 @@ class AppRepository(private val context: Context) {
             depth = 2,
             pathSegments = listOf(rootCat, name),
             hasChildren = subfolderNames.isNotEmpty(),
-            status = "ACTIVE",
-            sortOrder = sortOrder
+            status = status,
+            sortOrder = sortOrder,
+            isLocked = (explicitLocked == true) || hasAnyPrice || status == "LOCKED",
+            isPaid = (explicitPaid == true) || hasAnyPrice,
+            price = if (priceVal > 0) priceVal else bundlePriceVal,
+            diamondPrice = if (diamondPriceVal > 0) diamondPriceVal else bundleDiamondPriceVal,
+            isBatchBundle = isBatchBundle,
+            hasDemoTests = hasDemoTests,
+            allowFreeDemo = hasDemoTests,
+            demoTestIds = demoTestIds,
+            bundleTestIds = bundleTestIds,
+            bundlePrice = bundlePriceVal,
+            bundleDiamondPrice = bundleDiamondPriceVal,
+            paymentMode = catMode,
+            allowCash = catAllowCash,
+            allowDiamonds = catAllowDiamonds
         )
 
         return listOf(mainNode)
+    }
+
+    /**
+     * Source D: Reconstructs folder nodes and approved test summaries from live approved test documents
+     * in `tests` and `admin_submissions`. Ensures that any folder path referenced by an approved test
+     * (e.g., `Competitive / POLICE / Constable / PYQ`) has all ancestor and leaf folders present in the UI tree.
+     */
+    private fun parseApprovedTestDocsForFoldersAndCounts(
+        docs: List<com.google.firebase.firestore.DocumentSnapshot>
+    ): Pair<List<FileSystemNode>, List<ApprovedTestSummary>> {
+        val reconstructedNodes = mutableListOf<FileSystemNode>()
+        val summaries = mutableListOf<ApprovedTestSummary>()
+        val seenPaths = HashSet<String>()
+
+        for (doc in docs) {
+            val extracted = FolderStructureSyncService.extractDisplayFolderSegmentsFromTestDoc(doc) ?: continue
+            val (secType, meaningfulSegs) = extracted
+            if (meaningfulSegs.isEmpty()) continue
+
+            val rootCat = if (secType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
+            val secTitle = if (secType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
+            val mainExamOrSubj = meaningfulSegs.first()
+
+            val meaningfulSlugs = meaningfulSegs.mapIndexed { idx, seg ->
+                if (idx == meaningfulSegs.lastIndex) {
+                    FolderStructureSyncService.normalizeFormatSlug(seg)
+                } else {
+                    FolderStructureSyncService.slugify(seg)
+                }
+            }.filter { it.isNotEmpty() }
+
+            val rawFolderId = (
+                doc.getString("bundleFolderId")
+                    ?: doc.getString("folderId")
+                    ?: doc.getString("folder_id")
+                    ?: doc.getString("subExamId")
+                    ?: doc.getString("categoryId")
+                    ?: ""
+                ).trim()
+
+            val tPrimaryId = (doc.getString("testId") ?: doc.id).trim().ifBlank { doc.id }
+            val tDemoIds = extractSafeStringList(doc, "demoTestIds", "freeDemoTestIds")
+            val tBundleIds = extractSafeStringList(doc, "bundleTestIds", "lockedTestIds")
+            val rawTPrice = extractSafePrice(doc)
+            val rawTDiamondPrice = extractSafeDiamondPrice(doc)
+            val rawTBundlePrice = extractSafeBundlePrice(doc, rawTPrice)
+            val rawTBundleDiamondPrice = extractSafeBundleDiamondPrice(doc, rawTDiamondPrice)
+            val (tMode, tAllowCash, tAllowDiamonds) = extractPaymentModeInfo(
+                doc = doc,
+                priceVal = if (rawTBundlePrice > 0) rawTBundlePrice else rawTPrice,
+                diamondPriceVal = if (rawTBundleDiamondPrice > 0) rawTBundleDiamondPrice else rawTDiamondPrice
+            )
+            val tPrice = if (!tAllowCash) 0 else rawTPrice
+            val tDiamondPrice = if (!tAllowDiamonds) 0 else rawTDiamondPrice
+            val tBundlePrice = if (!tAllowCash) 0 else rawTBundlePrice
+            val tBundleDiamondPrice = if (!tAllowDiamonds) 0 else rawTBundleDiamondPrice
+            val tExplicitDemo = extractSafeBoolean(doc, "isDemo", "isFreeDemo", "freeDemo", "demo")
+            val tExplicitLocked = extractSafeBoolean(doc, "isLocked", "locked")
+            val tPricingType = (doc.getString("pricingType") ?: doc.getString("accessType") ?: "").trim()
+            val isIdInDemo = tPrimaryId.lowercase(java.util.Locale.ROOT) in tDemoIds.map { it.lowercase(java.util.Locale.ROOT) }
+            val isExplicitDemoTest = (tExplicitDemo == true) || isIdInDemo || tPricingType.equals("DEMO", ignoreCase = true)
+            val hasTestPrice = tPrice > 0 || tDiamondPrice > 0 || tBundlePrice > 0 || tBundleDiamondPrice > 0
+
+            summaries.add(
+                ApprovedTestSummary(
+                    id = tPrimaryId,
+                    folderId = rawFolderId,
+                    sectionType = secType,
+                    meaningfulSlugs = meaningfulSlugs,
+                    isDemoOrFree = isExplicitDemoTest,
+                    isLocked = !isExplicitDemoTest && (tExplicitLocked == true || hasTestPrice),
+                    bundlePrice = tBundlePrice,
+                    bundleDiamondPrice = tBundleDiamondPrice,
+                    bundleTestIds = tBundleIds,
+                    demoTestIds = tDemoIds,
+                    paymentMode = if (isExplicitDemoTest) "" else tMode,
+                    allowCash = tAllowCash,
+                    allowDiamonds = tAllowDiamonds
+                )
+            )
+
+            for (i in meaningfulSegs.indices) {
+                val fName = meaningfulSegs[i].trim()
+                if (fName.isBlank() || FolderStructureSyncService.isSectionContainerSegment(fName)) continue
+                val computedDepth = i + 2
+                if (computedDepth == 2 && FolderStructureSyncService.isFormatBoxSlug(fName)) continue
+
+                val subMeaningful = meaningfulSegs.subList(0, i + 1)
+                val fPath = "$rootCat / ${subMeaningful.joinToString(" / ")}"
+                val canonKey = "$secType::${FolderStructureSyncService.canonicalizeFolderPath(fPath)}"
+                if (!seenPaths.add(canonKey)) continue
+
+                val pPath = if (i > 0) "$rootCat / ${meaningfulSegs.subList(0, i).joinToString(" / ")}" else rootCat
+                val pName = if (i > 0) meaningfulSegs[i - 1] else rootCat
+                val iconType = inferIconForFolder(fName, secType, "")
+                val fsPath = FolderStructureSyncService.buildCandidateFirestorePaths(fPath, secType).firstOrNull().orEmpty()
+
+                reconstructedNodes.add(
+                    FileSystemNode(
+                        id = if (i == meaningfulSegs.lastIndex && rawFolderId.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(rawFolderId)) {
+                            rawFolderId
+                        } else {
+                            cleanSlug(subMeaningful.joinToString("_"))
+                        },
+                        category = rootCat,
+                        title = fName,
+                        examName = mainExamOrSubj,
+                        level = computedDepth,
+                        parentId = pName,
+                        iconType = iconType,
+                        iconName = iconType,
+                        folderPath = fPath,
+                        firestorePath = fsPath,
+                        examId = cleanSlug(mainExamOrSubj),
+                        subExamId = if (computedDepth >= 3) cleanSlug(fName) else "",
+                        fullPath = fPath,
+                        parentPath = pPath,
+                        parentName = pName,
+                        sectionType = secType,
+                        sectionTitle = secTitle,
+                        rootCategory = rootCat,
+                        depth = computedDepth,
+                        pathSegments = listOf(rootCat) + subMeaningful,
+                        hasChildren = i < meaningfulSegs.lastIndex,
+                        status = "ACTIVE"
+                    )
+                )
+            }
+        }
+
+        return reconstructedNodes to summaries
     }
 
     private fun isCanonPathOrAncestorDeleted(
@@ -3350,15 +4650,254 @@ class AppRepository(private val context: Context) {
         return false
     }
 
-    private fun buildCompleteAppDirectoryNodes(rawNodes: List<FileSystemNode>): List<FileSystemNode> {
+    private fun buildCompleteAppDirectoryNodes(
+        rawNodes: List<FileSystemNode>,
+        approvedTests: List<ApprovedTestSummary>
+    ): List<FileSystemNode> {
         if (rawNodes.isEmpty()) return emptyList()
-        val byPath = LinkedHashMap<String, FileSystemNode>()
+
+        val activeCanonPaths = rawNodes.mapNotNull { n ->
+            FolderStructureSyncService.canonicalizeFolderPath(n.fullPath).takeIf { it.isNotBlank() && it != "root" }
+        }.toSet()
+        val activeIds = rawNodes.mapNotNull { n ->
+            n.id.trim().lowercase(java.util.Locale.ROOT).takeIf { it.isNotBlank() }
+        }.toSet()
 
         val allDeletedCanonPaths = HashSet<String>().apply {
             addAll(explicitDeletedFolderCanonPaths)
             deletedFolderCanonPathsBySource.values.forEach { addAll(it) }
+            removeAll(activeCanonPaths)
         }
-        val allDeletedIds = explicitDeletedFolderIds
+        val allDeletedIds = HashSet<String>(explicitDeletedFolderIds).apply {
+            removeAll(activeIds)
+        }
+
+        // 0. Discover known SUBJECT_WISE root folders vs explicit GOVERNMENT_COMPETITIVE root folders
+        //    so Competitive folders (like "SSC", "Police") NEVER get moved into Subject Wise, and Subject-Wise
+        //    folders (like "GENERAL SCIENCE") never duplicate into Competitive.
+        val knownSubjectWiseRootSlugs = HashSet<String>()
+        val knownExplicitCompetitiveRootSlugs = HashSet<String>(FolderStructureSyncService.KNOWN_COMPETITIVE_EXAM_SLUGS)
+
+        for (n in rawNodes) {
+            if (FolderStructureSyncService.isSectionContainerSegment(n.title)) continue
+            val rootSeg = FolderStructureSyncService.extractMeaningfulSegments(n.fullPath).firstOrNull() ?: n.title
+            val rootSlug = cleanSlug(rootSeg)
+            val idSlug = cleanSlug(n.id)
+            if (FolderStructureSyncService.isKnownCompetitiveExamSlug(rootSlug) ||
+                FolderStructureSyncService.isKnownCompetitiveExamSlug(n.title) ||
+                n.firestorePath.contains("categories/govt_exams", ignoreCase = true) ||
+                (n.depth <= 2 && n.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) &&
+                    !n.firestorePath.contains("subject", ignoreCase = true) &&
+                    !n.category.contains("Subject", ignoreCase = true))
+            ) {
+                if (rootSlug.isNotBlank() && !FolderStructureSyncService.isFormatBoxSlug(rootSeg)) {
+                    knownExplicitCompetitiveRootSlugs.add(rootSlug)
+                }
+                if (n.depth <= 2 && idSlug.isNotBlank() && !FolderStructureSyncService.isFormatBoxSlug(n.title)) {
+                    knownExplicitCompetitiveRootSlugs.add(idSlug)
+                }
+            } else if (n.sectionType.equals("SUBJECT_WISE", ignoreCase = true) ||
+                n.firestorePath.contains("subject_study", ignoreCase = true) ||
+                n.firestorePath.contains("subject_wise", ignoreCase = true) ||
+                n.category.contains("Subject", ignoreCase = true)
+            ) {
+                if (rootSlug.isNotBlank() && !FolderStructureSyncService.isFormatBoxSlug(rootSeg)) {
+                    knownSubjectWiseRootSlugs.add(rootSlug)
+                }
+                if (n.depth <= 2 && idSlug.isNotBlank() && !FolderStructureSyncService.isFormatBoxSlug(n.title)) {
+                    knownSubjectWiseRootSlugs.add(idSlug)
+                }
+            }
+        }
+        // Competitive root slugs always take precedence over accidental Subject-Wise hints for known competitive exams
+        knownSubjectWiseRootSlugs.removeAll(FolderStructureSyncService.KNOWN_COMPETITIVE_EXAM_SLUGS)
+
+        // Index potential parent nodes by id and by title slug (ONLY non-format folders; never index "mock_test" / "pyq" by bare slug)
+        val parentLookupById = HashMap<String, FileSystemNode>()
+        val parentLookupBySlug = HashMap<String, FileSystemNode>()
+        for (n in rawNodes) {
+            if (FolderStructureSyncService.isSectionContainerSegment(n.title)) continue
+            if (FolderStructureSyncService.isFormatBoxSlug(n.title)) continue
+            val idKey = n.id.trim().lowercase(java.util.Locale.ROOT)
+            val slugKey = cleanSlug(n.title)
+            if (idKey.isNotBlank() && !FolderStructureSyncService.isFormatBoxSlug(idKey)) {
+                val existingById = parentLookupById[idKey]
+                if (existingById == null || (n.depth == 2 && existingById.depth > 2)) {
+                    parentLookupById[idKey] = n
+                }
+            }
+            if (slugKey.isNotBlank() && n.depth <= 2) {
+                val existingBySlug = parentLookupBySlug[slugKey]
+                if (existingBySlug == null) {
+                    parentLookupBySlug[slugKey] = n
+                }
+            }
+        }
+
+        // Normalize each node's parent linkage, fullPath, depth, and sectionType before deduplication
+        val normalizedRawNodes = rawNodes.mapNotNull { rawNode ->
+            if (FolderStructureSyncService.isSectionContainerSegment(rawNode.title)) return@mapNotNull null
+
+            var node = rawNode
+            val pIdClean = node.parentId.trim()
+            val pNameClean = node.parentName.trim()
+            val hasParentRef = hasNonContainerParent(pIdClean, pNameClean, node.parentPath)
+
+            // Resolve parent node if this node references a parent by ID or Name
+            val matchedParent: FileSystemNode? = if (hasParentRef) {
+                val byId = pIdClean.lowercase(java.util.Locale.ROOT).let { parentLookupById[it] ?: parentLookupBySlug[cleanSlug(it)] }
+                val byName = pNameClean.let { parentLookupBySlug[cleanSlug(it)] ?: parentLookupById[it.lowercase(java.util.Locale.ROOT)] }
+                val byPathSeg = FolderStructureSyncService.extractMeaningfulSegments(node.parentPath).lastOrNull()?.let {
+                    parentLookupBySlug[cleanSlug(it)]
+                }
+                (byId ?: byName ?: byPathSeg)?.takeIf { it.id != node.id && !it.title.equals(node.title, ignoreCase = true) }
+            } else {
+                val meaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+                if (meaningful.size >= 2) {
+                    val parentSeg = meaningful[meaningful.size - 2]
+                    parentLookupBySlug[cleanSlug(parentSeg)]?.takeIf { !it.title.equals(node.title, ignoreCase = true) }
+                } else null
+            }
+
+            if (matchedParent != null) {
+                val parentMeaningful = FolderStructureSyncService.extractMeaningfulSegments(matchedParent.fullPath)
+                val parentFull = if (parentMeaningful.isNotEmpty()) {
+                    matchedParent.fullPath
+                } else {
+                    val rootPrefix = if (matchedParent.sectionType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
+                    normalizeFolderPath("$rootPrefix / ${matchedParent.title}")
+                }
+                val nodeMeaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+                val updatedFullPath = if (nodeMeaningful.size <= 1) {
+                    normalizeFolderPath("$parentFull / ${node.title}")
+                } else {
+                    node.fullPath
+                }
+                val updatedSegs = updatedFullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
+                val updatedDepth = computeFolderDepth(
+                    segments = updatedSegs,
+                    explicitDepth = maxOf(node.depth, matchedParent.depth + 1, 3),
+                    folderName = node.title,
+                    parentId = matchedParent.id,
+                    parentName = matchedParent.title,
+                    parentPath = parentFull,
+                    fullPath = updatedFullPath
+                )
+                val matchedParentSlug = cleanSlug(matchedParent.title)
+                val resolvedSecType = when {
+                    FolderStructureSyncService.isKnownCompetitiveExamSlug(matchedParentSlug) -> "GOVERNMENT_COMPETITIVE"
+                    matchedParent.sectionType == "SUBJECT_WISE" -> "SUBJECT_WISE"
+                    matchedParentSlug in knownSubjectWiseRootSlugs && matchedParentSlug !in knownExplicitCompetitiveRootSlugs -> "SUBJECT_WISE"
+                    else -> "GOVERNMENT_COMPETITIVE"
+                }
+                node = node.copy(
+                    parentId = matchedParent.id.ifBlank { matchedParent.title },
+                    parentName = matchedParent.title,
+                    parentPath = parentFull,
+                    fullPath = updatedFullPath,
+                    folderPath = updatedFullPath,
+                    pathSegments = updatedSegs,
+                    depth = updatedDepth,
+                    level = updatedDepth,
+                    examName = matchedParent.examName.ifBlank { matchedParent.title },
+                    examId = matchedParent.examId.ifBlank { cleanSlug(matchedParent.title) },
+                    subExamId = node.id.ifBlank { cleanSlug(node.title) },
+                    sectionType = resolvedSecType,
+                    sectionTitle = if (resolvedSecType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams",
+                    category = if (resolvedSecType == "SUBJECT_WISE") "Subject Wise Study" else node.category
+                )
+            }
+
+            // Re-verify sectionType against knownExplicitCompetitiveRootSlugs and knownSubjectWiseRootSlugs
+            val meaningfulSegs = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+            val rootSlug = meaningfulSegs.firstOrNull()?.let { cleanSlug(it) }.orEmpty()
+            val titleSlug = cleanSlug(node.title)
+            val parentSlug = cleanSlug(node.parentName.ifBlank { node.parentId })
+
+            val isCompetitiveRoot = FolderStructureSyncService.isKnownCompetitiveExamSlug(rootSlug) ||
+                FolderStructureSyncService.isKnownCompetitiveExamSlug(titleSlug) ||
+                (rootSlug in knownExplicitCompetitiveRootSlugs && rootSlug !in knownSubjectWiseRootSlugs)
+
+            val shouldBeSubjectWise = !isCompetitiveRoot && (
+                node.sectionType.equals("SUBJECT_WISE", ignoreCase = true) ||
+                    rootSlug in knownSubjectWiseRootSlugs ||
+                    (meaningfulSegs.size <= 1 && titleSlug in knownSubjectWiseRootSlugs) ||
+                    parentSlug in knownSubjectWiseRootSlugs
+                )
+
+            val resolvedSecType = if (shouldBeSubjectWise) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
+            val stdRootCat = if (resolvedSecType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
+            val stdSecTitle = if (resolvedSecType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
+
+            // Standardize fullPath, parentPath, parentName, pathSegments, and depth from meaningful segments
+            val finalMeaningful = meaningfulSegs.ifEmpty {
+                listOf(node.title).filter { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
+            }
+            if (finalMeaningful.isEmpty()) return@mapNotNull null
+
+            val stdFullPath = "$stdRootCat / ${finalMeaningful.joinToString(" / ")}"
+            val stdParentPath = if (finalMeaningful.size > 1) {
+                "$stdRootCat / ${finalMeaningful.dropLast(1).joinToString(" / ")}"
+            } else {
+                stdRootCat
+            }
+            val stdParentName = if (finalMeaningful.size > 1) {
+                finalMeaningful[finalMeaningful.size - 2]
+            } else {
+                stdRootCat
+            }
+            val stdSegments = listOf(stdRootCat) + finalMeaningful
+            val stdDepth = if (finalMeaningful.size >= 2) {
+                finalMeaningful.size + 1
+            } else {
+                computeFolderDepth(
+                    segments = stdSegments,
+                    explicitDepth = node.depth,
+                    folderName = node.title,
+                    parentId = node.parentId,
+                    parentName = stdParentName,
+                    parentPath = stdParentPath,
+                    fullPath = stdFullPath
+                )
+            }
+
+            val stdParentId = if (finalMeaningful.size <= 1) {
+                if (resolvedSecType == "SUBJECT_WISE") "subject_study" else "govt_exams"
+            } else {
+                node.parentId.takeIf { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
+                    ?: cleanSlug(finalMeaningful[finalMeaningful.size - 2])
+            }
+
+            // Ensure format subfolders (e.g. "Mock Test", "PYQ") ALWAYS have a path-scoped ID (e.g. "police_mock_test")
+            // rather than a bare "mock_test" ID that collides across exams!
+            val scopedNodeId = if (finalMeaningful.size >= 2 && (FolderStructureSyncService.isFormatBoxSlug(node.id) || node.id.isBlank())) {
+                cleanSlug(finalMeaningful.joinToString("_"))
+            } else {
+                node.id
+            }
+
+            node.copy(
+                id = scopedNodeId,
+                parentId = stdParentId,
+                sectionType = resolvedSecType,
+                sectionTitle = stdSecTitle,
+                category = stdRootCat,
+                rootCategory = stdRootCat,
+                fullPath = stdFullPath,
+                folderPath = stdFullPath,
+                parentPath = stdParentPath,
+                parentName = stdParentName,
+                pathSegments = stdSegments,
+                depth = stdDepth,
+                level = stdDepth,
+                examName = finalMeaningful.firstOrNull() ?: node.title,
+                examId = cleanSlug(finalMeaningful.firstOrNull() ?: node.title),
+                iconType = inferIconForFolder(node.title, resolvedSecType, node.iconType),
+                iconName = inferIconForFolder(node.title, resolvedSecType, node.iconType)
+            )
+        }
+
+        val byPath = LinkedHashMap<String, FileSystemNode>()
 
         fun keyForNode(sectionType: String, fullPath: String, idFallback: String): String {
             val sec = sectionType.ifBlank { "GOVERNMENT_COMPETITIVE" }.uppercase(java.util.Locale.ROOT)
@@ -3371,8 +4910,7 @@ class AppRepository(private val context: Context) {
         }
 
         // 1. Add all direct non-deleted nodes
-        for (node in rawNodes) {
-            if (FolderStructureSyncService.isSectionContainerSegment(node.title)) continue
+        for (node in normalizedRawNodes) {
             val nodeCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
             if (isCanonPathOrAncestorDeleted(nodeCanon, node.id, allDeletedCanonPaths, allDeletedIds)) continue
 
@@ -3381,52 +4919,84 @@ class AppRepository(private val context: Context) {
             if (existing == null) {
                 byPath[key] = node
             } else {
+                val mergedRawMode = existing.paymentMode.ifBlank { node.paymentMode }
+                val rawPrice = if (existing.price > 0) existing.price else node.price
+                val rawDiamondPrice = if (existing.diamondPrice > 0) existing.diamondPrice else node.diamondPrice
+                val rawBundlePrice = if (existing.bundlePrice > 0) existing.bundlePrice else node.bundlePrice
+                val rawBundleDiamondPrice = if (existing.bundleDiamondPrice > 0) existing.bundleDiamondPrice else node.bundleDiamondPrice
+                val mergedMode = resolvePaymentMode(
+                    rawPaymentMode = mergedRawMode,
+                    allowCash = if (existing.paymentMode.isNotBlank()) existing.allowCash else node.allowCash,
+                    allowDiamonds = if (existing.paymentMode.isNotBlank()) existing.allowDiamonds else node.allowDiamonds,
+                    priceInr = if (rawBundlePrice > 0) rawBundlePrice else rawPrice,
+                    diamondPrice = if (rawBundleDiamondPrice > 0) rawBundleDiamondPrice else rawDiamondPrice
+                )
+                val mAllowCash = mergedMode != "DIAMOND_ONLY"
+                val mAllowDiamonds = mergedMode != "CASH_ONLY"
+
                 byPath[key] = existing.copy(
                     subtitle = existing.subtitle.ifBlank { node.subtitle },
                     firestorePath = existing.firestorePath.ifBlank { node.firestorePath },
                     hasChildren = existing.hasChildren || node.hasChildren,
                     subfolderNames = if (existing.subfolderNames.isNotEmpty()) existing.subfolderNames else node.subfolderNames,
                     subExamsList = if (existing.subExamsList.isNotEmpty()) existing.subExamsList else node.subExamsList,
-                    sortOrder = if (existing.sortOrder != 0) existing.sortOrder else node.sortOrder
+                    sortOrder = if (existing.sortOrder != 0) existing.sortOrder else node.sortOrder,
+                    isLocked = existing.isLocked || node.isLocked,
+                    isPaid = existing.isPaid || node.isPaid,
+                    price = if (!mAllowCash) 0 else rawPrice,
+                    diamondPrice = if (!mAllowDiamonds) 0 else rawDiamondPrice,
+                    isBatchBundle = existing.isBatchBundle || node.isBatchBundle,
+                    hasDemoTests = existing.hasDemoTests || node.hasDemoTests,
+                    allowFreeDemo = existing.allowFreeDemo || node.allowFreeDemo,
+                    demoTestIds = (existing.demoTestIds + node.demoTestIds).distinct(),
+                    bundleTestIds = (existing.bundleTestIds + node.bundleTestIds).distinct(),
+                    bundlePrice = if (!mAllowCash) 0 else rawBundlePrice,
+                    bundleDiamondPrice = if (!mAllowDiamonds) 0 else rawBundleDiamondPrice,
+                    paymentMode = mergedMode,
+                    allowCash = mAllowCash,
+                    allowDiamonds = mAllowDiamonds
                 )
             }
         }
 
-        // 2. Ensure all ancestor folders from pathSegments (depth >= 2) and non-deleted subfolderNames exist
+        // 2. Reconstruct all ancestor folders from meaningful segments (depth >= 2) and non-deleted subfolderNames
         val snapshotNodes = byPath.values.toList()
         for (node in snapshotNodes) {
-            val segments = if (node.pathSegments.isNotEmpty()) {
-                node.pathSegments
-            } else {
-                node.fullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
-            }
-            val containerCount = segments.takeWhile { FolderStructureSyncService.isSectionContainerSegment(it) }.size.coerceAtLeast(1)
-            if (segments.size > containerCount) {
-                val secType = node.sectionType.ifBlank {
-                    if (node.fullPath.contains("Subject", ignoreCase = true)) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
+            val meaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+            if (meaningful.isNotEmpty()) {
+                val mainExamOrSubj = meaningful.first()
+                val mainSlug = cleanSlug(mainExamOrSubj)
+                val secType = if (node.sectionType.equals("SUBJECT_WISE", ignoreCase = true) ||
+                    (mainSlug in knownSubjectWiseRootSlugs && mainSlug !in knownExplicitCompetitiveRootSlugs) ||
+                    isSubjectWiseHint(node.fullPath)
+                ) {
+                    "SUBJECT_WISE"
+                } else {
+                    "GOVERNMENT_COMPETITIVE"
                 }
-                val secTitle = node.sectionTitle.ifBlank {
-                    if (secType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
-                }
-                val mainExamOrSubj = segments[containerCount]
+                val secTitle = if (secType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
+                val defaultRootCat = if (secType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
 
-                for (i in containerCount until segments.lastIndex) {
-                    val subSegs = segments.subList(0, i + 1)
-                    val fPath = subSegs.joinToString(" / ")
-                    val fName = segments[i]
+                for (i in 0 until meaningful.lastIndex) {
+                    val fName = meaningful[i]
                     if (FolderStructureSyncService.isSectionContainerSegment(fName)) continue
+                    val computedDepth = i + 2
+                    if (computedDepth == 2 && FolderStructureSyncService.isFormatBoxSlug(fName)) continue
+
+                    val subMeaningful = meaningful.subList(0, i + 1)
+                    val fPath = "$defaultRootCat / ${subMeaningful.joinToString(" / ")}"
                     val ancCanon = FolderStructureSyncService.canonicalizeFolderPath(fPath)
                     if (isCanonPathOrAncestorDeleted(ancCanon, cleanSlug(fName), allDeletedCanonPaths, allDeletedIds)) continue
 
                     val key = keyForNode(secType, fPath, fName)
                     if (!byPath.containsKey(key)) {
-                        val pPath = segments.subList(0, i).joinToString(" / ")
-                        val pName = segments[i - 1]
-                        val computedDepth = i - containerCount + 2
+                        val pPath = if (i > 0) "$defaultRootCat / ${meaningful.subList(0, i).joinToString(" / ")}" else defaultRootCat
+                        val pName = if (i > 0) meaningful[i - 1] else defaultRootCat
                         val iconType = inferIconForFolder(fName, secType, "")
+                        val fsPath = FolderStructureSyncService.buildCandidateFirestorePaths(fPath, secType).firstOrNull().orEmpty()
                         byPath[key] = FileSystemNode(
-                            id = cleanSlug(fName),
-                            category = if (secType == "SUBJECT_WISE") "Subject Wise Study" else segments[0],
+                            id = cleanSlug(subMeaningful.joinToString("_")),
+                            category = defaultRootCat,
                             title = fName,
                             examName = mainExamOrSubj,
                             level = computedDepth,
@@ -3434,6 +5004,7 @@ class AppRepository(private val context: Context) {
                             iconType = iconType,
                             iconName = iconType,
                             folderPath = fPath,
+                            firestorePath = fsPath,
                             examId = cleanSlug(mainExamOrSubj),
                             subExamId = if (computedDepth >= 3) cleanSlug(fName) else "",
                             fullPath = fPath,
@@ -3441,9 +5012,9 @@ class AppRepository(private val context: Context) {
                             parentName = pName,
                             sectionType = secType,
                             sectionTitle = secTitle,
-                            rootCategory = segments[0],
+                            rootCategory = defaultRootCat,
                             depth = computedDepth,
-                            pathSegments = subSegs,
+                            pathSegments = listOf(defaultRootCat) + subMeaningful,
                             hasChildren = true,
                             status = "ACTIVE"
                         )
@@ -3466,18 +5037,21 @@ class AppRepository(private val context: Context) {
                     val childKey = keyForNode(node.sectionType, childFullPath, cleanSub)
                     if (!byPath.containsKey(childKey)) {
                         val childSegs = childFullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
-                        val childDepth = node.depth + 1
+                        val childDepth = (node.depth + 1).coerceAtLeast(3)
                         val iconType = inferIconForFolder(cleanSub, node.sectionType, "")
+                        val childFsPath = FolderStructureSyncService.buildCandidateFirestorePaths(childFullPath, node.sectionType).firstOrNull().orEmpty()
+                        val childMeaningful = FolderStructureSyncService.extractMeaningfulSegments(childFullPath)
                         byPath[childKey] = FileSystemNode(
-                            id = cleanSlug(cleanSub),
+                            id = cleanSlug(childMeaningful.joinToString("_")).ifBlank { cleanSlug("${node.title}_$cleanSub") },
                             category = node.category,
                             title = cleanSub,
                             examName = node.examName.ifBlank { node.title },
                             level = childDepth,
-                            parentId = node.title,
+                            parentId = node.id.ifBlank { node.title },
                             iconType = iconType,
                             iconName = iconType,
                             folderPath = childFullPath,
+                            firestorePath = childFsPath,
                             examId = node.examId.ifBlank { cleanSlug(node.title) },
                             subExamId = cleanSlug(cleanSub),
                             fullPath = childFullPath,
@@ -3496,7 +5070,7 @@ class AppRepository(private val context: Context) {
             }
         }
 
-        // 3. Final filter to guarantee no node whose ancestor was deleted remains, then recompute hasChildren
+        // 3. Final filter to guarantee no node whose ancestor was deleted remains
         val filteredValues = byPath.values.filterNot { n ->
             val c = FolderStructureSyncService.canonicalizeFolderPath(n.fullPath)
             isCanonPathOrAncestorDeleted(c, n.id, allDeletedCanonPaths, allDeletedIds)
@@ -3507,13 +5081,131 @@ class AppRepository(private val context: Context) {
             if (c.isNotBlank() && c != "root") "${it.sectionType}::$c" else null
         }.toSet()
 
-        return filteredValues.map { n ->
+        // 4. Deduplicate approvedTests by id and compute testCount + demo/batch info for every folder node
+        val uniqueApprovedTests = approvedTests.distinctBy { it.id }
+
+        val enrichedNodes = filteredValues.map { n ->
             val myCanon = "${n.sectionType}::${FolderStructureSyncService.canonicalizeFolderPath(n.fullPath)}"
             val reallyHasChildren = myCanon in parentCanonSet
-            if (n.hasChildren != reallyHasChildren) {
-                n.copy(hasChildren = reallyHasChildren)
+            val nodeMeaningful = FolderStructureSyncService.extractMeaningfulSegments(n.fullPath)
+            val nodeSlugs = nodeMeaningful.mapIndexed { idx, seg ->
+                if (idx == nodeMeaningful.lastIndex) {
+                    FolderStructureSyncService.normalizeFormatSlug(seg)
+                } else {
+                    FolderStructureSyncService.slugify(seg)
+                }
+            }.filter { it.isNotEmpty() }
+            val nodeIdClean = n.id.trim().lowercase(java.util.Locale.ROOT)
+
+            val matchingTests = if (nodeSlugs.isEmpty()) {
+                emptyList()
             } else {
-                n
+                uniqueApprovedTests.filter { t ->
+                    val pathPrefixMatch = t.meaningfulSlugs.size >= nodeSlugs.size &&
+                        t.meaningfulSlugs.indices.take(nodeSlugs.size).all { idx ->
+                            val a = t.meaningfulSlugs[idx]
+                            val b = nodeSlugs[idx]
+                            a == b || FolderStructureSyncService.normalizeFormatSlug(a) == FolderStructureSyncService.normalizeFormatSlug(b)
+                        }
+                    val idMatch = nodeIdClean.isNotBlank() &&
+                        !FolderStructureSyncService.isFormatBoxSlug(nodeIdClean) &&
+                        t.folderId.isNotBlank() &&
+                        t.folderId.trim().lowercase(java.util.Locale.ROOT) == nodeIdClean &&
+                        (t.meaningfulSlugs.isEmpty() || t.meaningfulSlugs.first() == nodeSlugs.first())
+                    pathPrefixMatch || idMatch
+                }
+            }
+
+            val matchingTestCount = matchingTests.size
+            val discoveredDemoIds = (n.demoTestIds + matchingTests.filter { it.isDemoOrFree }.map { it.id } + matchingTests.flatMap { it.demoTestIds }).distinct()
+            val discoveredDemoIdsLower = discoveredDemoIds.map { it.lowercase(java.util.Locale.ROOT) }.toSet()
+            val discoveredHasDemo = n.hasDemoTests || n.allowFreeDemo || discoveredDemoIds.isNotEmpty()
+            val rawDiscoveredBundlePrice = if (n.bundlePrice > 0) n.bundlePrice else if (n.price > 0) n.price else (matchingTests.firstOrNull { it.bundlePrice > 0 }?.bundlePrice ?: 0)
+            val rawDiscoveredBundleDiamondPrice = if (n.bundleDiamondPrice > 0) n.bundleDiamondPrice else if (n.diamondPrice > 0) n.diamondPrice else (matchingTests.firstOrNull { it.bundleDiamondPrice > 0 }?.bundleDiamondPrice ?: 0)
+            val discoveredModeRaw = n.paymentMode.ifBlank {
+                matchingTests.firstOrNull { it.isLocked && !it.isDemoOrFree && it.paymentMode.isNotBlank() }?.paymentMode.orEmpty()
+            }
+            val discoveredMode = resolvePaymentMode(
+                rawPaymentMode = discoveredModeRaw,
+                allowCash = n.allowCash,
+                allowDiamonds = n.allowDiamonds,
+                priceInr = rawDiscoveredBundlePrice,
+                diamondPrice = rawDiscoveredBundleDiamondPrice
+            )
+            val dAllowCash = discoveredMode != "DIAMOND_ONLY"
+            val dAllowDiamonds = discoveredMode != "CASH_ONLY"
+            val discoveredBundlePrice = if (!dAllowCash) 0 else rawDiscoveredBundlePrice
+            val discoveredBundleDiamondPrice = if (!dAllowDiamonds) 0 else rawDiscoveredBundleDiamondPrice
+            val discoveredIsLocked = n.isLocked || discoveredBundlePrice > 0 || discoveredBundleDiamondPrice > 0
+            val discoveredBundleIds = if (discoveredIsLocked) {
+                (n.bundleTestIds + matchingTests.filter { it.id.lowercase(java.util.Locale.ROOT) !in discoveredDemoIdsLower }.map { it.id } + matchingTests.flatMap { it.bundleTestIds }).distinct()
+            } else {
+                (n.bundleTestIds + matchingTests.filter { it.isLocked && !it.isDemoOrFree }.map { it.id } + matchingTests.flatMap { it.bundleTestIds }).distinct()
+            }
+            val discoveredIsBatch = n.isBatchBundle || (discoveredIsLocked && (discoveredHasDemo || discoveredBundleIds.size > 1 || matchingTestCount > 0))
+
+            n.copy(
+                hasChildren = reallyHasChildren,
+                testCount = matchingTestCount,
+                isLocked = discoveredIsLocked,
+                isPaid = n.isPaid || discoveredBundlePrice > 0 || discoveredBundleDiamondPrice > 0,
+                price = if (!dAllowCash) 0 else if (n.price > 0) n.price else discoveredBundlePrice,
+                diamondPrice = if (!dAllowDiamonds) 0 else if (n.diamondPrice > 0) n.diamondPrice else discoveredBundleDiamondPrice,
+                isBatchBundle = discoveredIsBatch,
+                hasDemoTests = discoveredHasDemo,
+                allowFreeDemo = discoveredHasDemo,
+                demoTestIds = discoveredDemoIds,
+                bundleTestIds = discoveredBundleIds,
+                bundlePrice = discoveredBundlePrice,
+                bundleDiamondPrice = discoveredBundleDiamondPrice,
+                paymentMode = discoveredMode,
+                allowCash = dAllowCash,
+                allowDiamonds = dAllowDiamonds
+            )
+        }
+
+        // 5. Propagate ancestor folder lock & pricing down to all descendant subfolders so no child folder inside a paid ₹100 parent folder is free
+        val directComputedByKey = enrichedNodes.associateBy {
+            "${it.sectionType}::${FolderStructureSyncService.canonicalizeFolderPath(it.fullPath)}"
+        }
+
+        return enrichedNodes.map { node ->
+            if (node.isLocked && (node.effectiveBundlePrice > 0 || node.effectiveBundleDiamondPrice > 0)) {
+                return@map node
+            }
+            val meaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+            if (meaningful.size <= 1) return@map node
+
+            val rootPrefix = if (node.sectionType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
+            var lockedAncestor: FileSystemNode? = null
+            for (i in meaningful.lastIndex - 1 downTo 0) {
+                val ancPath = "$rootPrefix / ${meaningful.subList(0, i + 1).joinToString(" / ")}"
+                val ancKey = "${node.sectionType}::${FolderStructureSyncService.canonicalizeFolderPath(ancPath)}"
+                val anc = directComputedByKey[ancKey]
+                if (anc != null && anc.isLocked && (anc.effectiveBundlePrice > 0 || anc.effectiveBundleDiamondPrice > 0)) {
+                    lockedAncestor = anc
+                    break
+                }
+            }
+            if (lockedAncestor == null) {
+                node
+            } else {
+                node.copy(
+                    isLocked = true,
+                    isPaid = true,
+                    price = lockedAncestor.price,
+                    diamondPrice = lockedAncestor.diamondPrice,
+                    isBatchBundle = true,
+                    hasDemoTests = node.hasDemoTests || lockedAncestor.hasDemoTests,
+                    allowFreeDemo = node.allowFreeDemo || lockedAncestor.allowFreeDemo,
+                    demoTestIds = (node.demoTestIds + lockedAncestor.demoTestIds).distinct(),
+                    bundleTestIds = (node.bundleTestIds + lockedAncestor.bundleTestIds).distinct(),
+                    bundlePrice = lockedAncestor.bundlePrice,
+                    bundleDiamondPrice = lockedAncestor.bundleDiamondPrice,
+                    paymentMode = lockedAncestor.paymentMode,
+                    allowCash = lockedAncestor.allowCash,
+                    allowDiamonds = lockedAncestor.allowDiamonds
+                )
             }
         }
     }
@@ -3528,9 +5220,12 @@ class AppRepository(private val context: Context) {
             val liveSources = buildList {
                 addAll(categoriesAll)
                 addAll(appDirDocsList)
+                addAll(makerxRegistryAppDirNodes)
+                addAll(makerxRegistrySettingsNodes)
                 addAll(foldersCollectionDocsList)
             }
-            val finalNodes = buildCompleteAppDirectoryNodes(liveSources)
+            val allApprovedTestSummaries = approvedTestsFromTestsCol + approvedTestsFromSubmissionsCol
+            val finalNodes = buildCompleteAppDirectoryNodes(liveSources, allApprovedTestSummaries)
             _fileSystemNodes.value = finalNodes
             updateActiveExamCategories(finalNodes, _selectedGoalCategory.value)
             updateActiveSubjectCategories(finalNodes)
@@ -3538,18 +5233,16 @@ class AppRepository(private val context: Context) {
     }
 
     private fun cleanSlug(raw: String?): String =
-        raw?.trim()?.lowercase(java.util.Locale.ROOT)?.replace(Regex("[^a-zA-Z0-9]+"), "_")?.trim('_') ?: ""
+        raw?.trim()?.lowercase(java.util.Locale.ROOT)?.replace(SLUG_REGEX, "_")?.trim('_') ?: ""
 
     fun updateActiveSubjectCategories(nodes: List<FileSystemNode>) {
         val hasAppDirectory = nodes.any { it.sectionType.isNotBlank() }
         val filtered = if (hasAppDirectory) {
             nodes.filter { node ->
                 node.sectionType.equals("SUBJECT_WISE", ignoreCase = true) &&
-                    (node.depth == 2 || (node.depth <= 2 && (node.parentId.isBlank() || FolderStructureSyncService.isSectionContainerSegment(node.parentName)))) &&
-                    !FolderStructureSyncService.isSectionContainerSegment(node.title) &&
-                    node.title.isNotBlank()
+                    isTrueRootFolderNode(node)
             }
-            .distinctBy { FolderStructureSyncService.canonicalizeFolderPath(it.fullPath).ifBlank { cleanSlug(it.title) } }
+            .distinctBy { cleanSlug(it.title) }
             .sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
             .map { node ->
                 val icon = inferIconForFolder(node.title, "SUBJECT_WISE", node.iconType)
@@ -3557,7 +5250,7 @@ class AppRepository(private val context: Context) {
                     id = node.id,
                     name = node.title,
                     iconType = icon,
-                    topicCount = 50,
+                    topicCount = if (node.testCount > 0) node.testCount else 50,
                     studiedMinutes = 25
                 )
             }
@@ -3567,8 +5260,7 @@ class AppRepository(private val context: Context) {
                 val upperId = node.id.uppercase()
                 val upperParent = node.parentId.uppercase()
                 val matchCategory = upperCat.contains("SUBJECT") || upperId.contains("SUBJECT") || upperParent.contains("SUBJECT")
-                val isRootParent = node.level == 2
-                matchCategory && isRootParent && node.title.isNotBlank()
+                matchCategory && isTrueRootFolderNode(node)
             }.distinctBy { cleanSlug(it.title) }
             .sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
             .map { node ->
@@ -3576,7 +5268,7 @@ class AppRepository(private val context: Context) {
                     id = node.id,
                     name = node.title,
                     iconType = inferIconForFolder(node.title, "SUBJECT_WISE", node.iconType),
-                    topicCount = 50,
+                    topicCount = if (node.testCount > 0) node.testCount else 50,
                     studiedMinutes = 25
                 )
             }
@@ -3586,14 +5278,17 @@ class AppRepository(private val context: Context) {
 
     fun updateActiveExamCategories(nodes: List<FileSystemNode>, section: MainExamSection) {
         val hasAppDirectory = nodes.any { it.sectionType.isNotBlank() }
+        val subjectSlugs = nodes.filter {
+            it.sectionType.equals("SUBJECT_WISE", ignoreCase = true) && isTrueRootFolderNode(it)
+        }.map { cleanSlug(it.title) }.toSet()
+
         if (hasAppDirectory && section == MainExamSection.COMPETITIVE) {
             val filtered = nodes.filter { node ->
                 node.sectionType.equals("GOVERNMENT_COMPETITIVE", ignoreCase = true) &&
-                    (node.depth == 2 || (node.depth <= 2 && (node.parentId.isBlank() || FolderStructureSyncService.isSectionContainerSegment(node.parentName)))) &&
-                    !FolderStructureSyncService.isSectionContainerSegment(node.title) &&
-                    node.title.isNotBlank()
+                    isTrueRootFolderNode(node) &&
+                    cleanSlug(node.title) !in subjectSlugs
             }
-            .distinctBy { FolderStructureSyncService.canonicalizeFolderPath(it.fullPath).ifBlank { cleanSlug(it.title) } }
+            .distinctBy { cleanSlug(it.title) }
             .sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
             .map { node ->
                 ExamCategory(
@@ -3601,7 +5296,7 @@ class AppRepository(private val context: Context) {
                     name = node.title,
                     subtitle = node.subtitle.ifBlank { node.sectionTitle },
                     iconType = inferIconForFolder(node.title, "GOVERNMENT_COMPETITIVE", node.iconType),
-                    questionCount = 100,
+                    questionCount = if (node.testCount > 0) node.testCount else 100,
                     timeMinutes = 90
                 )
             }
@@ -3619,16 +5314,16 @@ class AppRepository(private val context: Context) {
         val filtered = nodes.filter { node ->
             val matchCategory = node.category.equals(targetCategoryStr, ignoreCase = true) ||
                     node.category.contains(targetCategoryStr, ignoreCase = true)
-            val isRoot = node.level == 2
-            matchCategory && isRoot
-        }.sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
+            matchCategory && isTrueRootFolderNode(node) && cleanSlug(node.title) !in subjectSlugs
+        }.distinctBy { cleanSlug(it.title) }
+        .sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
         .map { node ->
             ExamCategory(
                 id = node.id,
                 name = node.title,
                 subtitle = node.subtitle.ifBlank { node.examName },
                 iconType = node.iconType,
-                questionCount = 100,
+                questionCount = if (node.testCount > 0) node.testCount else 100,
                 timeMinutes = 90
             )
         }
@@ -3644,8 +5339,8 @@ class AppRepository(private val context: Context) {
     }
 
     /**
-     * Recursively attaches real-time snapshot listeners to `subfolders` (up to 5 levels deep),
-     * `subExams`, and `folderTypes` for any folder document.
+     * Recursively attaches real-time snapshot listeners to `subExams` (Level 3),
+     * `folderTypes` (Level 4), `subSeries` (Level 5+), and `subfolders` (any level up to depth 8).
      * Immediately removes any deleted folder (`isDeleted == true`, `isActive == false`, `status == "DELETED"`)
      * and all its nested subfolders.
      */
@@ -3663,91 +5358,129 @@ class AppRepository(private val context: Context) {
         secTitle: String,
         rootCat: String
     ) {
-        if (currentDepth > 6) return // Up to 5 levels of subfolders under root category
+        // Limit recursion depth and total active subcollection listeners to keep Firestore lightweight & crash-free
+        if (currentDepth > 4 || examSubExamsListeners.size >= 60) return
+        if (currentDepth > 3 && FolderStructureSyncService.isFormatBoxSlug(parentName)) return
 
-        val subCollectionNames = if (currentDepth == 3) {
-            listOf("subfolders", "subExams", "folderTypes")
-        } else {
-            listOf("subfolders", "folderTypes")
+        val subCollectionNames = when (currentDepth) {
+            3 -> listOf("subfolders", "subExams", "folderTypes")
+            else -> listOf("subfolders", "folderTypes")
         }
 
         for (colName in subCollectionNames) {
             val listenerKey = "$keyPrefix::$colName"
-            if (examSubExamsListeners.containsKey(listenerKey)) continue
+            if (examSubExamsListeners.containsKey(listenerKey) || examSubExamsListeners.size >= 60) continue
 
-            val reg = parentDocRef.collection(colName)
-                .addSnapshotListener { snap, err ->
-                    if (err != null || snap == null) return@addSnapshotListener
-                    repoScope.launch(Dispatchers.Default) {
-                        val validNodes = mutableListOf<FileSystemNode>()
-                        val localDeletedCanons = mutableSetOf<String>()
-                        val activeDocIds = mutableSetOf<String>()
+            fun processSubcollectionSnapshot(snap: com.google.firebase.firestore.QuerySnapshot) {
+                repoScope.launch(Dispatchers.Default) {
+                    val validNodes = mutableListOf<FileSystemNode>()
+                    val localDeletedCanons = mutableSetOf<String>()
+                    val activeDocIds = mutableSetOf<String>()
 
-                        if (snap.documents.isNotEmpty() && colName == "subfolders") {
-                            val parentCanon = FolderStructureSyncService.canonicalizeFolderPath(parentFullPath)
-                            if (parentCanon.isNotBlank()) parentsWithLiveSubfolderDocs.add(parentCanon)
+                    if (snap.documents.isNotEmpty() && colName == "subfolders") {
+                        val parentCanon = FolderStructureSyncService.canonicalizeFolderPath(parentFullPath)
+                        if (parentCanon.isNotBlank()) parentsWithLiveSubfolderDocs.add(parentCanon)
+                    }
+
+                    for (sDoc in snap.documents) {
+                        val sName = (sDoc.getString("name") ?: sDoc.getString("title") ?: sDoc.getString("folderName") ?: sDoc.id).trim()
+                        val sFullPath = if (sName.isNotBlank()) normalizeFolderPath("$parentFullPath / $sName") else ""
+                        val sCanon = FolderStructureSyncService.canonicalizeFolderPath(sFullPath)
+
+                        if (FolderStructureSyncService.isFolderDocDeleted(sDoc) || sName.isBlank()) {
+                            if (sCanon.isNotBlank()) localDeletedCanons.add(sCanon)
+                            purgeDescendantListenersAndNodes("$listenerKey::${sDoc.id}")
+                            continue
                         }
 
-                        for (sDoc in snap.documents) {
-                            val sName = (sDoc.getString("name") ?: sDoc.getString("title") ?: sDoc.id).trim()
-                            val sFullPath = if (sName.isNotBlank()) normalizeFolderPath("$parentFullPath / $sName") else ""
-                            val sCanon = FolderStructureSyncService.canonicalizeFolderPath(sFullPath)
+                        activeDocIds.add(sDoc.id)
+                        val sOrder = try {
+                            sDoc.getLong("order")?.toInt() ?: sDoc.getLong("sortOrder")?.toInt() ?: 0
+                        } catch (_: Exception) { 0 }
 
-                            if (FolderStructureSyncService.isFolderDocDeleted(sDoc) || sName.isBlank()) {
-                                if (sCanon.isNotBlank()) localDeletedCanons.add(sCanon)
-                                purgeDescendantListenersAndNodes("$listenerKey::${sDoc.id}")
-                                continue
-                            }
+                        val subNames = try {
+                            (sDoc.get("subfolderNames") as? List<*>)
+                                ?.mapNotNull { it?.toString()?.trim()?.takeIf { str -> str.isNotEmpty() } }
+                                ?: emptyList()
+                        } catch (_: Exception) { emptyList() }
 
-                            activeDocIds.add(sDoc.id)
-                            val sOrder = try {
-                                sDoc.getLong("order")?.toInt() ?: sDoc.getLong("sortOrder")?.toInt() ?: 0
-                            } catch (_: Exception) { 0 }
+                        val childSegments = parentSegments + sName
+                        val childFsPath = "$parentFirestorePath/$colName/${sDoc.id}"
+                        val rawIconUrlField = (sDoc.getString("iconUrl") ?: "").trim()
+                        val explicitIcon = (sDoc.getString("iconType") ?: sDoc.getString("iconName") ?: sDoc.getString("icon") ?: rawIconUrlField).trim()
+                        val status = (sDoc.getString("status") ?: "ACTIVE").trim().uppercase(java.util.Locale.ROOT)
+                        val rawPriceVal = extractSafePrice(sDoc)
+                        val rawDiamondPriceVal = extractSafeDiamondPrice(sDoc)
+                        val rawSBundlePriceVal = extractSafeBundlePrice(sDoc, rawPriceVal)
+                        val rawSBundleDiamondPriceVal = extractSafeBundleDiamondPrice(sDoc, rawDiamondPriceVal)
+                        val (sMode, sAllowCash, sAllowDiamonds) = extractPaymentModeInfo(
+                            doc = sDoc,
+                            priceVal = if (rawSBundlePriceVal > 0) rawSBundlePriceVal else rawPriceVal,
+                            diamondPriceVal = if (rawSBundleDiamondPriceVal > 0) rawSBundleDiamondPriceVal else rawDiamondPriceVal
+                        )
+                        val priceVal = if (!sAllowCash) 0 else rawPriceVal
+                        val diamondPriceVal = if (!sAllowDiamonds) 0 else rawDiamondPriceVal
+                        val sBundlePriceVal = if (!sAllowCash) 0 else rawSBundlePriceVal
+                        val sBundleDiamondPriceVal = if (!sAllowDiamonds) 0 else rawSBundleDiamondPriceVal
+                        val sDemoIds = extractSafeStringList(sDoc, "demoTestIds", "freeDemoTestIds")
+                        val sBundleIds = extractSafeStringList(sDoc, "bundleTestIds", "lockedTestIds")
+                        val sHasDemo = extractSafeBoolean(sDoc, "hasDemoTests", "allowFreeDemo", "hasFreeDemo") == true || sDemoIds.isNotEmpty()
+                        val sIsBatch = extractSafeBoolean(sDoc, "isBatchBundle", "isBundle", "batchBundle") == true || sBundleIds.isNotEmpty()
+                        val sExplicitLocked = extractSafeBoolean(sDoc, "isLocked", "locked")
+                        val sExplicitPaid = extractSafeBoolean(sDoc, "isPaid", "paid", "is_paid")
+                        val sHasAnyPrice = priceVal > 0 || diamondPriceVal > 0 || sBundlePriceVal > 0 || sBundleDiamondPriceVal > 0
 
-                            val subNames = try {
-                                (sDoc.get("subfolderNames") as? List<*>)
-                                    ?.mapNotNull { it?.toString()?.trim()?.takeIf { str -> str.isNotEmpty() } }
-                                    ?: emptyList()
-                            } catch (_: Exception) { emptyList() }
+                        val childMeaningful = FolderStructureSyncService.extractMeaningfulSegments(sFullPath)
+                        val scopedId = cleanSlug(childMeaningful.joinToString("_")).ifBlank { cleanSlug("${examId}_${sDoc.id}") }
 
-                            val childSegments = parentSegments + sName
-                            val childFsPath = "$parentFirestorePath/$colName/${sDoc.id}"
-                            val rawIconUrlField = (sDoc.getString("iconUrl") ?: "").trim()
-                            val explicitIcon = (sDoc.getString("iconType") ?: sDoc.getString("iconName") ?: sDoc.getString("icon") ?: rawIconUrlField).trim()
-
-                            validNodes.add(
-                                FileSystemNode(
-                                    id = cleanSlug("${examId}_${sDoc.id}"),
-                                    category = rootCat,
-                                    title = sName,
-                                    subtitle = (sDoc.getString("hindiTitle") ?: sDoc.getString("subtitle") ?: "").trim(),
-                                    examName = examName,
-                                    level = currentDepth,
-                                    parentId = parentName,
-                                    subExamsList = subNames,
-                                    subfolderNames = subNames,
-                                    iconType = inferIconForFolder(sName, secType, explicitIcon),
-                                    iconName = inferIconForFolder(sName, secType, explicitIcon),
-                                    iconUrl = sanitizeHttpIconUrl(rawIconUrlField),
-                                    folderPath = sFullPath,
-                                    firestorePath = childFsPath,
-                                    examId = examId,
-                                    subExamId = cleanSlug(sName),
-                                    fullPath = sFullPath,
-                                    parentPath = parentFullPath,
-                                    parentName = parentName,
-                                    sectionType = secType,
-                                    sectionTitle = secTitle,
-                                    rootCategory = rootCat,
-                                    depth = currentDepth,
-                                    pathSegments = childSegments,
-                                    hasChildren = subNames.isNotEmpty(),
-                                    status = "ACTIVE",
-                                    sortOrder = sOrder
-                                )
+                        validNodes.add(
+                            FileSystemNode(
+                                id = scopedId,
+                                category = rootCat,
+                                title = sName,
+                                subtitle = (sDoc.getString("hindiTitle") ?: sDoc.getString("subtitle") ?: "").trim(),
+                                examName = examName,
+                                level = currentDepth,
+                                parentId = parentName,
+                                subExamsList = subNames,
+                                subfolderNames = subNames,
+                                iconType = inferIconForFolder(sName, secType, explicitIcon),
+                                iconName = inferIconForFolder(sName, secType, explicitIcon),
+                                iconUrl = sanitizeHttpIconUrl(rawIconUrlField),
+                                folderPath = sFullPath,
+                                firestorePath = childFsPath,
+                                examId = examId,
+                                subExamId = cleanSlug(sName),
+                                fullPath = sFullPath,
+                                parentPath = parentFullPath,
+                                parentName = parentName,
+                                sectionType = secType,
+                                sectionTitle = secTitle,
+                                rootCategory = rootCat,
+                                depth = currentDepth,
+                                pathSegments = childSegments,
+                                hasChildren = subNames.isNotEmpty(),
+                                status = status,
+                                sortOrder = sOrder,
+                                isLocked = (sExplicitLocked == true) || sHasAnyPrice || status == "LOCKED",
+                                isPaid = (sExplicitPaid == true) || sHasAnyPrice,
+                                price = if (priceVal > 0) priceVal else sBundlePriceVal,
+                                diamondPrice = if (diamondPriceVal > 0) diamondPriceVal else sBundleDiamondPriceVal,
+                                isBatchBundle = sIsBatch,
+                                hasDemoTests = sHasDemo,
+                                allowFreeDemo = sHasDemo,
+                                demoTestIds = sDemoIds,
+                                bundleTestIds = sBundleIds,
+                                bundlePrice = sBundlePriceVal,
+                                bundleDiamondPrice = sBundleDiamondPriceVal,
+                                paymentMode = sMode,
+                                allowCash = sAllowCash,
+                                allowDiamonds = sAllowDiamonds
                             )
+                        )
 
-                            // Recursively listen to nested subfolders up to 5 levels deep
+                        // Only recurse if this subfolder is NOT a leaf format box and we are within depth limit
+                        if (currentDepth < 4 && !FolderStructureSyncService.isFormatBoxSlug(sName)) {
                             attachRecursiveSubfolderListeners(
                                 keyPrefix = "$listenerKey::${sDoc.id}",
                                 parentDocRef = sDoc.reference,
@@ -3763,24 +5496,31 @@ class AppRepository(private val context: Context) {
                                 rootCat = rootCat
                             )
                         }
-
-                        // Purge listeners for any subfolder document that was hard-deleted from this collection
-                        val childPrefix = "$listenerKey::"
-                        val staleChildKeys = examSubExamsListeners.keys.filter { k ->
-                            if (!k.startsWith(childPrefix)) return@filter false
-                            val remainder = k.removePrefix(childPrefix)
-                            val docIdSegment = remainder.substringBefore("::")
-                            docIdSegment.isNotBlank() && docIdSegment !in activeDocIds
-                        }
-                        for (staleKey in staleChildKeys) {
-                            examSubExamsListeners.remove(staleKey)?.remove()
-                            liveExamSubExamsMap.remove(staleKey)
-                        }
-
-                        deletedFolderCanonPathsBySource[listenerKey] = localDeletedCanons
-                        liveExamSubExamsMap[listenerKey] = validNodes
-                        combineAndEmitFileSystem()
                     }
+
+                    // Purge listeners for any subfolder document that was hard-deleted from this collection
+                    val childPrefix = "$listenerKey::"
+                    val staleChildKeys = examSubExamsListeners.keys.filter { k ->
+                        if (!k.startsWith(childPrefix)) return@filter false
+                        val remainder = k.removePrefix(childPrefix)
+                        val docIdSegment = remainder.substringBefore("::")
+                        docIdSegment.isNotBlank() && docIdSegment !in activeDocIds
+                    }
+                    for (staleKey in staleChildKeys) {
+                        examSubExamsListeners.remove(staleKey)?.remove()
+                        liveExamSubExamsMap.remove(staleKey)
+                    }
+
+                    deletedFolderCanonPathsBySource[listenerKey] = localDeletedCanons
+                    liveExamSubExamsMap[listenerKey] = validNodes
+                    combineAndEmitFileSystem()
+                }
+            }
+
+            val reg = parentDocRef.collection(colName)
+                .addSnapshotListener { snap, err ->
+                    if (err != null || snap == null) return@addSnapshotListener
+                    processSubcollectionSnapshot(snap)
                 }
             examSubExamsListeners[listenerKey] = reg
         }
@@ -3815,105 +5555,120 @@ class AppRepository(private val context: Context) {
         if (categoryExamsListeners.containsKey(catDocId)) return
         val isSubject = catDocId.contains("subject", ignoreCase = true)
         val rootCat = if (isSubject) "Subject Wise Study" else "Competitive"
+        val examsCol = db.collection("categories").document(catDocId).collection("exams")
 
-        val listener = db.collection("categories").document(catDocId).collection("exams")
-            .addSnapshotListener { examSnap, examErr ->
-                if (examErr != null || examSnap == null) return@addSnapshotListener
-                repoScope.launch(Dispatchers.Default) {
-                    val examNodes = mutableListOf<FileSystemNode>()
-                    val deletedExamCanons = mutableSetOf<String>()
-                    val activeExamIds = mutableSetOf<String>()
+        fun processExamsSnapshot(examSnap: com.google.firebase.firestore.QuerySnapshot) {
+            repoScope.launch(Dispatchers.Default) {
+                val examNodes = mutableListOf<FileSystemNode>()
+                val deletedExamCanons = mutableSetOf<String>()
+                val activeExamIds = mutableSetOf<String>()
 
-                    for (eDoc in examSnap.documents) {
-                        val eName = (eDoc.getString("name") ?: eDoc.getString("title") ?: eDoc.id).trim()
-                        val eFullPath = if (eName.isNotBlank()) normalizeFolderPath("$rootCat / $eName") else ""
-                        val eCanon = FolderStructureSyncService.canonicalizeFolderPath(eFullPath)
+                for (eDoc in examSnap.documents) {
+                    val eName = (eDoc.getString("name") ?: eDoc.getString("title") ?: eDoc.id).trim()
+                    val eFullPath = if (eName.isNotBlank()) normalizeFolderPath("$rootCat / $eName") else ""
+                    val eCanon = FolderStructureSyncService.canonicalizeFolderPath(eFullPath)
 
-                        if (FolderStructureSyncService.isFolderDocDeleted(eDoc) || eName.isBlank()) {
-                            if (eCanon.isNotBlank()) deletedExamCanons.add(eCanon)
-                            purgeDescendantListenersAndNodes("$catDocId::${eDoc.id}")
-                            continue
-                        }
-
-                        activeExamIds.add(eDoc.id)
-                        examNodes.addAll(parseCategoryExamDoc(eDoc, catDocId))
-                        attachExamSubcollectionsListener(catDocId, eDoc)
+                    if (FolderStructureSyncService.isFolderDocDeleted(eDoc) || eName.isBlank()) {
+                        if (eCanon.isNotBlank()) deletedExamCanons.add(eCanon)
+                        purgeDescendantListenersAndNodes("$catDocId::${eDoc.id}")
+                        continue
                     }
 
-                    // Purge any exam listener whose exam document was hard-deleted from Firestore
-                    val prefix = "$catDocId::"
-                    val staleKeys = examSubExamsListeners.keys.filter { k ->
-                        if (!k.startsWith(prefix)) return@filter false
-                        val examIdSeg = k.removePrefix(prefix).substringBefore("::")
-                        examIdSeg.isNotBlank() && examIdSeg !in activeExamIds
-                    }
-                    for (staleKey in staleKeys) {
-                        examSubExamsListeners.remove(staleKey)?.remove()
-                        liveExamSubExamsMap.remove(staleKey)
-                    }
-
-                    deletedFolderCanonPathsBySource["cat_exams::$catDocId"] = deletedExamCanons
-                    liveCategoryExamsMap[catDocId] = examNodes
-                    combineAndEmitFileSystem()
+                    activeExamIds.add(eDoc.id)
+                    examNodes.addAll(parseCategoryExamDoc(eDoc, catDocId))
+                    attachExamSubcollectionsListener(catDocId, eDoc)
                 }
+
+                // Purge any exam listener whose exam document was hard-deleted from Firestore
+                val prefix = "$catDocId::"
+                val staleKeys = examSubExamsListeners.keys.filter { k ->
+                    if (!k.startsWith(prefix)) return@filter false
+                    val examIdSeg = k.removePrefix(prefix).substringBefore("::")
+                    examIdSeg.isNotBlank() && examIdSeg !in activeExamIds
+                }
+                for (staleKey in staleKeys) {
+                    examSubExamsListeners.remove(staleKey)?.remove()
+                    liveExamSubExamsMap.remove(staleKey)
+                }
+
+                deletedFolderCanonPathsBySource["cat_exams::$catDocId"] = deletedExamCanons
+                liveCategoryExamsMap[catDocId] = examNodes
+                combineAndEmitFileSystem()
             }
+        }
+
+        examsCol.get(com.google.firebase.firestore.Source.SERVER)
+            .addOnSuccessListener { snap -> if (snap != null) processExamsSnapshot(snap) }
+            .addOnFailureListener {
+                examsCol.get().addOnSuccessListener { snap -> if (snap != null) processExamsSnapshot(snap) }
+            }
+
+        val listener = examsCol.addSnapshotListener { examSnap, examErr ->
+            if (examErr != null || examSnap == null) return@addSnapshotListener
+            processExamsSnapshot(examSnap)
+        }
         categoryExamsListeners[catDocId] = listener
     }
 
     fun startListeningToFileSystem() {
         try {
-            // 1. Always attach direct real-time listeners to primary category roots:
+            // 1. Source C: Always attach direct real-time listeners to primary category roots:
             //    - Competitive Exams: categories/govt_exams/exams
             //    - Subject Wise Study Matrix: categories/subject_study/exams (and subject_wise)
             listOf("govt_exams", "subject_study", "subject_wise").forEach { primaryCatId ->
                 attachCategoryExamsCollectionListener(primaryCatId)
             }
 
-            // 2. Live listener on 'categories' collection and any additional categories
-            db.collection("categories")
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null || snapshot == null) {
-                        android.util.Log.w("AppRepository", "categories listener warning: ${error?.message}")
-                        return@addSnapshotListener
-                    }
-                    repoScope.launch(Dispatchers.Default) {
-                        val protectedCatIds = setOf("govt_exams", "subject_study", "subject_wise")
-                        val currentCatIds = snapshot.documents.map { it.id }.toSet() + protectedCatIds
+            // 2. Source C: Live listener on 'categories' collection and any top-level category docs with fullPath/parentPath
+            fun processCategoriesSnapshot(snapshot: com.google.firebase.firestore.QuerySnapshot) {
+                repoScope.launch(Dispatchers.Default) {
+                    val protectedCatIds = setOf("govt_exams", "subject_study", "subject_wise")
+                    val currentCatIds = snapshot.documents.map { it.id }.toSet() + protectedCatIds
 
-                        // Remove listeners & cached exams for any non-primary category deleted from Firestore
-                        val removedCatIds = categoryExamsListeners.keys.filter { it !in currentCatIds }
-                        for (removedId in removedCatIds) {
-                            categoryExamsListeners.remove(removedId)?.remove()
-                            liveCategoryExamsMap.remove(removedId)
-                            purgeDescendantListenersAndNodes(removedId)
+                    val removedCatIds = categoryExamsListeners.keys.filter { it !in currentCatIds }
+                    for (removedId in removedCatIds) {
+                        categoryExamsListeners.remove(removedId)?.remove()
+                        liveCategoryExamsMap.remove(removedId)
+                        purgeDescendantListenersAndNodes(removedId)
+                    }
+
+                    val rootNodes = mutableListOf<FileSystemNode>()
+                    val deletedCatCanons = mutableSetOf<String>()
+
+                    for (catDoc in snapshot.documents) {
+                        val catName = (catDoc.getString("name") ?: catDoc.getString("title") ?: catDoc.id).trim()
+                        val rawFullPath = (catDoc.getString("fullPath") ?: catDoc.getString("displayPath") ?: catDoc.getString("folderPath") ?: "").trim()
+                        val rawParentPath = (catDoc.getString("parentPath") ?: catDoc.getString("parentDisplayPath") ?: "").trim()
+
+                        if (FolderStructureSyncService.isFolderDocDeleted(catDoc)) {
+                            val canon = FolderStructureSyncService.canonicalizeFolderPath(rawFullPath.ifBlank { catName })
+                            if (canon.isNotBlank()) deletedCatCanons.add(canon)
+                            categoryExamsListeners.remove(catDoc.id)?.remove()
+                            liveCategoryExamsMap.remove(catDoc.id)
+                            purgeDescendantListenersAndNodes(catDoc.id)
+                            continue
                         }
 
-                        val rootNodes = mutableListOf<FileSystemNode>()
-                        val deletedCatCanons = mutableSetOf<String>()
+                        // If a top-level categories doc is itself a folder document (with fullPath or parentPath), parse it directly too
+                        if (catDoc.id !in protectedCatIds &&
+                            (rawFullPath.isNotBlank() || rawParentPath.isNotBlank() || !FolderStructureSyncService.isSectionContainerSegment(catName))
+                        ) {
+                            parseAppDirectoryDoc(catDoc)?.let { rootNodes.add(it) }
+                        }
 
-                        for (catDoc in snapshot.documents) {
-                            val catName = (catDoc.getString("name") ?: catDoc.getString("title") ?: catDoc.id).trim()
-                            if (FolderStructureSyncService.isFolderDocDeleted(catDoc)) {
-                                val canon = FolderStructureSyncService.canonicalizeFolderPath(catName)
-                                if (canon.isNotBlank()) deletedCatCanons.add(canon)
-                                categoryExamsListeners.remove(catDoc.id)?.remove()
-                                liveCategoryExamsMap.remove(catDoc.id)
-                                purgeDescendantListenersAndNodes(catDoc.id)
-                                continue
-                            }
+                        val isSubject = catName.contains("Subject", ignoreCase = true) || catDoc.id.contains("subject", ignoreCase = true)
+                        val secType = if (isSubject) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
+                        val secTitle = if (isSubject) "Subject Wise Study Matrix" else "Government & Competitive Exams"
+                        val hindiTitle = (catDoc.getString("hindiTitle") ?: catDoc.getString("subtitle") ?: "").trim()
+                        val sortOrder = catDoc.getLong("order")?.toInt() ?: catDoc.getLong("sortOrder")?.toInt() ?: 0
 
-                            val isSubject = catName.contains("Subject", ignoreCase = true) || catDoc.id.contains("subject", ignoreCase = true)
-                            val secType = if (isSubject) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
-                            val secTitle = if (isSubject) "Subject Wise Study Matrix" else "Government & Competitive Exams"
-                            val hindiTitle = (catDoc.getString("hindiTitle") ?: catDoc.getString("subtitle") ?: "").trim()
-                            val sortOrder = catDoc.getLong("order")?.toInt() ?: catDoc.getLong("sortOrder")?.toInt() ?: 0
+                        val subfolderNames = try {
+                            (catDoc.get("subfolderNames") as? List<*>)
+                                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                                ?: emptyList()
+                        } catch (_: Exception) { emptyList() }
 
-                            val subfolderNames = try {
-                                (catDoc.get("subfolderNames") as? List<*>)
-                                    ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
-                                    ?: emptyList()
-                            } catch (_: Exception) { emptyList() }
-
+                        if (FolderStructureSyncService.isSectionContainerSegment(catName) || catDoc.id in protectedCatIds) {
                             rootNodes.add(
                                 FileSystemNode(
                                     id = catDoc.id,
@@ -3942,62 +5697,148 @@ class AppRepository(private val context: Context) {
                                     sortOrder = sortOrder
                                 )
                             )
-
-                            attachCategoryExamsCollectionListener(catDoc.id)
                         }
-                        deletedFolderCanonPathsBySource["categories_root"] = deletedCatCanons
-                        liveCategoriesRootList = rootNodes
-                        combineAndEmitFileSystem()
+
+                        attachCategoryExamsCollectionListener(catDoc.id)
                     }
+                    deletedFolderCanonPathsBySource["categories_root"] = deletedCatCanons
+                    liveCategoriesRootList = rootNodes
+                    combineAndEmitFileSystem()
+                }
+            }
+
+            db.collection("categories").get(com.google.firebase.firestore.Source.SERVER)
+                .addOnSuccessListener { snap -> if (snap != null) processCategoriesSnapshot(snap) }
+                .addOnFailureListener {
+                    db.collection("categories").get().addOnSuccessListener { snap -> if (snap != null) processCategoriesSnapshot(snap) }
                 }
 
-            // 3. Live listener on 'app_directory' mirror collection (including 'deleted_folders' and 'master_tree')
+            db.collection("categories")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) {
+                        android.util.Log.w("AppRepository", "categories listener warning: ${error?.message}")
+                        return@addSnapshotListener
+                    }
+                    processCategoriesSnapshot(snapshot)
+                }
+
+            // 3. Source A & Source B (1/2): Live listener + SERVER fetch on 'app_directory'
+            //    (including flat folder docs, 'makerx_folder_registry', 'master_tree', 'manifest', and 'deleted_folders')
+            fun processAppDirectorySnapshot(snapshot: com.google.firebase.firestore.QuerySnapshot) {
+                repoScope.launch(Dispatchers.Default) {
+                    val localDeletedCanons = mutableSetOf<String>()
+                    val localDeletedIds = mutableSetOf<String>()
+                    val parsedNodes = mutableListOf<FileSystemNode>()
+                    var parsedRegistryNodes = emptyList<FileSystemNode>()
+
+                    for (doc in snapshot.documents) {
+                        val docIdLower = doc.id.trim().lowercase(java.util.Locale.ROOT)
+                        if (docIdLower == "deleted_folders" || docIdLower == "folder_structure") {
+                            continue
+                        }
+                        if (docIdLower == "makerx_folder_registry") {
+                            val (regNodes, regDelCanons) = parseMakerXFolderRegistryDoc(doc)
+                            parsedRegistryNodes = regNodes
+                            localDeletedCanons.addAll(regDelCanons)
+                            continue
+                        }
+                        if (docIdLower == "master_tree" || docIdLower == "manifest") {
+                            parsedNodes.addAll(parseMasterTreeDoc(doc))
+                            continue
+                        }
+                        if (FolderStructureSyncService.isFolderDocDeleted(doc)) {
+                            val rawPath = (
+                                doc.getString("fullPath")
+                                    ?: doc.getString("displayPath")
+                                    ?: doc.getString("folderPath")
+                                    ?: doc.getString("name")
+                                    ?: ""
+                                ).trim()
+                            val c = FolderStructureSyncService.canonicalizeFolderPath(rawPath)
+                            if (c.isNotBlank()) localDeletedCanons.add(c)
+                            localDeletedIds.add(docIdLower)
+                            continue
+                        }
+                        parseAppDirectoryDoc(doc)?.let { node ->
+                            parsedNodes.add(node)
+                            // Attach subcollection listener only for depth == 2 main exam/subject folders using the shared keyPrefix
+                            // so we never create duplicate listeners alongside attachCategoryExamsCollectionListener.
+                            val catDocId = if (node.sectionType == "SUBJECT_WISE") "subject_study" else "govt_exams"
+                            val rootCat = if (node.sectionType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
+                            val secTitle = if (node.sectionType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
+                            val examDocId = node.examId.ifBlank { cleanSlug(node.title) }
+                            if (node.depth == 2 && examDocId.isNotBlank()) {
+                                val catExamPath = "categories/$catDocId/exams/$examDocId"
+                                attachRecursiveSubfolderListeners(
+                                    keyPrefix = "$catDocId::$examDocId",
+                                    parentDocRef = db.document(catExamPath),
+                                    parentFirestorePath = catExamPath,
+                                    examId = examDocId,
+                                    examName = node.title,
+                                    parentName = node.title,
+                                    parentFullPath = node.fullPath,
+                                    parentSegments = node.pathSegments.ifEmpty { listOf(rootCat, node.title) },
+                                    currentDepth = 3,
+                                    secType = node.sectionType,
+                                    secTitle = secTitle,
+                                    rootCat = rootCat
+                                )
+                            }
+                        }
+                    }
+
+                    // Ensure any active folder in app_directory overrides stale deleted markers
+                    for (activeNode in parsedNodes) {
+                        val activeCanon = FolderStructureSyncService.canonicalizeFolderPath(activeNode.fullPath)
+                        if (activeCanon.isNotBlank()) localDeletedCanons.remove(activeCanon)
+                        localDeletedIds.remove(activeNode.id.lowercase(java.util.Locale.ROOT))
+                    }
+
+                    explicitDeletedFolderCanonPaths = localDeletedCanons
+                    explicitDeletedFolderIds = localDeletedIds
+                    appDirDocsList = parsedNodes
+                    if (parsedRegistryNodes.isNotEmpty() || snapshot.documents.any { it.id == "makerx_folder_registry" }) {
+                        makerxRegistryAppDirNodes = parsedRegistryNodes
+                    }
+                    combineAndEmitFileSystem()
+                }
+            }
+
+            db.collection("app_directory").get(com.google.firebase.firestore.Source.SERVER)
+                .addOnSuccessListener { snap -> if (snap != null) processAppDirectorySnapshot(snap) }
+                .addOnFailureListener {
+                    db.collection("app_directory").get().addOnSuccessListener { snap -> if (snap != null) processAppDirectorySnapshot(snap) }
+                }
+
             db.collection("app_directory")
                 .addSnapshotListener { snapshot, error ->
                     if (error == null && snapshot != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            val localDeletedCanons = mutableSetOf<String>()
-                            val localDeletedIds = mutableSetOf<String>()
-                            val parsedNodes = mutableListOf<FileSystemNode>()
-
-                            for (doc in snapshot.documents) {
-                                if (doc.id == "deleted_folders") {
-                                    val delPaths = (doc.get("deletedPaths") as? List<*>)
-                                        ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
-                                        .orEmpty()
-                                    delPaths.forEach { p ->
-                                        val c = FolderStructureSyncService.canonicalizeFolderPath(p)
-                                        if (c.isNotBlank()) localDeletedCanons.add(c)
-                                    }
-                                    val delIds = (doc.get("deletedIds") as? List<*>)
-                                        ?.mapNotNull { it?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { s -> s.isNotEmpty() } }
-                                        .orEmpty()
-                                    localDeletedIds.addAll(delIds)
-                                    continue
-                                }
-                                if (doc.id == "master_tree") {
-                                    parsedNodes.addAll(parseMasterTreeDoc(doc))
-                                    continue
-                                }
-                                if (FolderStructureSyncService.isFolderDocDeleted(doc)) {
-                                    val rawPath = (doc.getString("fullPath") ?: doc.getString("folderPath") ?: doc.getString("name") ?: "").trim()
-                                    val c = FolderStructureSyncService.canonicalizeFolderPath(rawPath)
-                                    if (c.isNotBlank()) localDeletedCanons.add(c)
-                                    localDeletedIds.add(doc.id.lowercase(java.util.Locale.ROOT))
-                                    continue
-                                }
-                                parseAppDirectoryDoc(doc)?.let { parsedNodes.add(it) }
-                            }
-
-                            explicitDeletedFolderCanonPaths = localDeletedCanons
-                            explicitDeletedFolderIds = localDeletedIds
-                            appDirDocsList = parsedNodes
-                            combineAndEmitFileSystem()
-                        }
+                        processAppDirectorySnapshot(snapshot)
                     }
                 }
 
-            // 4. Live listener on 'folders' mirror collection
+            // 4. Source B (2/2): Live listener + SERVER fetch on 'settings/makerx_folder_registry'
+            val settingsRegistryRef = db.collection("settings").document("makerx_folder_registry")
+            fun processSettingsRegistryDoc(doc: com.google.firebase.firestore.DocumentSnapshot) {
+                repoScope.launch(Dispatchers.Default) {
+                    val (regNodes, regDelCanons) = parseMakerXFolderRegistryDoc(doc)
+                    deletedFolderCanonPathsBySource["settings_makerx_registry"] = regDelCanons
+                    makerxRegistrySettingsNodes = regNodes
+                    combineAndEmitFileSystem()
+                }
+            }
+            settingsRegistryRef.get(com.google.firebase.firestore.Source.SERVER)
+                .addOnSuccessListener { doc -> if (doc != null && doc.exists()) processSettingsRegistryDoc(doc) }
+                .addOnFailureListener {
+                    settingsRegistryRef.get().addOnSuccessListener { doc -> if (doc != null && doc.exists()) processSettingsRegistryDoc(doc) }
+                }
+            settingsRegistryRef.addSnapshotListener { doc, err ->
+                if (err == null && doc != null && doc.exists()) {
+                    processSettingsRegistryDoc(doc)
+                }
+            }
+
+            // 5. Live listener on 'folders' mirror collection
             db.collection("folders")
                 .addSnapshotListener { snapshot, error ->
                     if (error == null && snapshot != null) {
@@ -4007,7 +5848,14 @@ class AppRepository(private val context: Context) {
 
                             for (doc in snapshot.documents) {
                                 if (FolderStructureSyncService.isFolderDocDeleted(doc)) {
-                                    val rawPath = (doc.getString("fullPath") ?: doc.getString("folderPath") ?: doc.getString("path") ?: doc.getString("name") ?: "").trim()
+                                    val rawPath = (
+                                        doc.getString("fullPath")
+                                            ?: doc.getString("displayPath")
+                                            ?: doc.getString("folderPath")
+                                            ?: doc.getString("path")
+                                            ?: doc.getString("name")
+                                            ?: ""
+                                        ).trim()
                                     val c = FolderStructureSyncService.canonicalizeFolderPath(rawPath)
                                     if (c.isNotBlank()) localDeletedCanons.add(c)
                                     continue
@@ -4022,6 +5870,77 @@ class AppRepository(private val context: Context) {
                         }
                     }
                 }
+
+            // 6. Source D: Live listeners + SERVER fetch on 'tests' and 'admin_submissions'
+            //    to reconstruct any missing intermediate/leaf folders and compute live test counts per folder.
+            fun processTestsForFolders(snapshot: com.google.firebase.firestore.QuerySnapshot, isSubmissionsCol: Boolean) {
+                repoScope.launch(Dispatchers.Default) {
+                    val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(snapshot.documents)
+                    if (isSubmissionsCol) {
+                        testReconstructedNodesFromSubmissions = nodes
+                        approvedTestsFromSubmissionsCol = summaries
+                    } else {
+                        testReconstructedNodesFromTests = nodes
+                        approvedTestsFromTestsCol = summaries
+                    }
+                    combineAndEmitFileSystem()
+                }
+            }
+
+            db.collection("tests").get(com.google.firebase.firestore.Source.SERVER)
+                .addOnSuccessListener { snap -> if (snap != null) processTestsForFolders(snap, isSubmissionsCol = false) }
+                .addOnFailureListener {
+                    db.collection("tests").get().addOnSuccessListener { snap -> if (snap != null) processTestsForFolders(snap, isSubmissionsCol = false) }
+                }
+            db.collection("tests")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) processTestsForFolders(snap, isSubmissionsCol = false)
+                }
+
+            db.collection("admin_submissions").get(com.google.firebase.firestore.Source.SERVER)
+                .addOnSuccessListener { snap -> if (snap != null) processTestsForFolders(snap, isSubmissionsCol = true) }
+                .addOnFailureListener {
+                    db.collection("admin_submissions").get().addOnSuccessListener { snap -> if (snap != null) processTestsForFolders(snap, isSubmissionsCol = true) }
+                }
+            db.collection("admin_submissions")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) processTestsForFolders(snap, isSubmissionsCol = true)
+                }
+
+            // 7. Source E: Live listeners on 'exam_folders', 'test_series', and 'batches' to track parent folder lock status
+            fun processExamFoldersSnapshot(snap: com.google.firebase.firestore.QuerySnapshot) {
+                repoScope.launch(Dispatchers.Default) {
+                    val folderLockMap = HashMap(_examFoldersGlobalLockMap.value)
+                    for (doc in snap.documents) {
+                        val price = (doc.get("price") as? Number)?.toDouble() ?: 0.0
+                        val diamondPrice = (doc.get("diamondPrice") as? Number)?.toInt() ?: 0
+                        val bundlePrice = (doc.get("bundlePrice") as? Number)?.toDouble() ?: 0.0
+                        val isLockedDoc = doc.getBoolean("isLocked")
+                        val isFreeDoc = doc.getBoolean("isFree") == true || doc.getBoolean("free") == true
+                        val isUnlocked = (isLockedDoc == false) || isFreeDoc || (price <= 0.0 && diamondPrice <= 0 && bundlePrice <= 0.0)
+                        val isLocked = !isUnlocked
+
+                        val docId = doc.id.trim()
+                        if (docId.isNotBlank()) folderLockMap[docId.lowercase(java.util.Locale.ROOT)] = isLocked
+                        val fullPath = (doc.getString("fullPath") ?: doc.getString("folderPath") ?: "").trim()
+                        if (fullPath.isNotBlank()) folderLockMap[fullPath.lowercase(java.util.Locale.ROOT)] = isLocked
+                        val name = (doc.getString("name") ?: doc.getString("title") ?: "").trim()
+                        if (name.isNotBlank()) folderLockMap[name.lowercase(java.util.Locale.ROOT)] = isLocked
+                    }
+                    _examFoldersGlobalLockMap.value = folderLockMap
+                    combineAndEmitFileSystem()
+                }
+            }
+
+            db.collection("exam_folders").addSnapshotListener { snap, err ->
+                if (err == null && snap != null) processExamFoldersSnapshot(snap)
+            }
+            db.collection("test_series").addSnapshotListener { snap, err ->
+                if (err == null && snap != null) processExamFoldersSnapshot(snap)
+            }
+            db.collection("batches").addSnapshotListener { snap, err ->
+                if (err == null && snap != null) processExamFoldersSnapshot(snap)
+            }
         } catch (e: Exception) {
             android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
         }
@@ -4142,17 +6061,14 @@ class AppRepository(private val context: Context) {
 
                 val avatarColors = listOf(0xFF0284C7, 0xFF7C3AED, 0xFFDB2777, 0xFFD97706, 0xFF059669, 0xFF2563EB, 0xFFC026D3)
                 val myLocalBlockedSet = prefs.getStringSet("chat_blocked_v2_$currentUid", emptySet()) ?: emptySet()
+                val myLocalDeletedSet = prefs.getStringSet("chat_deleted_friends_v2_$currentUid", emptySet()) ?: emptySet()
                 val nowMs = System.currentTimeMillis()
+                val allParsedById = mutableMapOf<String, DirectChatUser>()
 
                 val firestoreUsers = cachedFirestoreUserDocs.mapNotNull { doc ->
                     try {
                         val uid = doc.id
                         if (uid.isBlank() || uid == currentUid) return@mapNotNull null
-
-                        // Only skip if explicitly blocked in v2 block set
-                        if (uid in myLocalBlockedSet) {
-                            return@mapNotNull null
-                        }
 
                         val name = doc.getSafeString("name", "displayName") ?: "Aspirant"
                         val emailPrefix = doc.getSafeString("email")?.substringBefore("@")
@@ -4232,7 +6148,7 @@ class AppRepository(private val context: Context) {
                             else -> "Registered Student"
                         }
 
-                        DirectChatUser(
+                        val mappedUser = DirectChatUser(
                             id = uid,
                             name = name,
                             username = handle,
@@ -4258,11 +6174,20 @@ class AppRepository(private val context: Context) {
                             avatarCropMode = cropMode,
                             phone = docPhone
                         )
+                        allParsedById[uid] = mappedUser
+                        saveKnownUserMetadata(mappedUser, currentUid)
+
+                        if (uid in myLocalBlockedSet || uid in myLocalDeletedSet) {
+                            return@mapNotNull null
+                        }
+                        mappedUser
                     } catch (e: Exception) {
                         android.util.Log.w("AppRepository", "Error mapping user doc ${doc.id}: ${e.message}")
                         null
                     }
                 }
+
+                refreshBlockedAndDeletedLists(currentUid, allParsedById)
 
                 _directChatUsers.value = firestoreUsers
                     .distinctBy { it.id }
@@ -4442,20 +6367,203 @@ class AppRepository(private val context: Context) {
     private val _dailyStudyTargetMinutes = MutableStateFlow(prefs.getInt("daily_study_target_minutes", 60))
     val dailyStudyTargetMinutes: StateFlow<Int> = _dailyStudyTargetMinutes.asStateFlow()
 
+    // Dynamic AdminX Study Timer Reward Configuration (Diamonds per 60 mins & per-target custom tiers)
+    private val _studyRewardDiamondsPerHour = MutableStateFlow(prefs.getInt("adminx_study_diamonds_per_hour", 50))
+    val studyRewardDiamondsPerHour: StateFlow<Int> = _studyRewardDiamondsPerHour.asStateFlow()
+
+    private val _customTargetRewardMap = MutableStateFlow<Map<Int, Int>>(emptyMap())
+    val customTargetRewardMap: StateFlow<Map<Int, Int>> = _customTargetRewardMap.asStateFlow()
+
+    fun calculateDailyTargetDiamondReward(targetMinutes: Int): Int {
+        val safeTarget = targetMinutes.coerceIn(1, 1440)
+        val customMap = _customTargetRewardMap.value
+        customMap[safeTarget]?.let { if (it > 0) return it }
+        val perHour = _studyRewardDiamondsPerHour.value.coerceAtLeast(1)
+        return maxOf(1, kotlin.math.round((safeTarget * perHour.toDouble()) / 60.0).toInt())
+    }
+
+    private fun startListeningToStudyRewardConfig() {
+        val parseRewardConfig: (com.google.firebase.firestore.DocumentSnapshot?) -> Unit = { snap ->
+            if (snap != null && snap.exists()) {
+                val perHour = (snap.get("diamondsPerHour") as? Number)?.toInt()
+                    ?: (snap.get("diamondsPer60Min") as? Number)?.toInt()
+                    ?: ((snap.get("diamondsPerMinute") as? Number)?.toDouble()?.let { (it * 60.0).toInt() })
+                if (perHour != null && perHour > 0) {
+                    _studyRewardDiamondsPerHour.value = perHour
+                    prefs.edit().putInt("adminx_study_diamonds_per_hour", perHour).apply()
+                }
+                val tierMap = mutableMapOf<Int, Int>()
+                val rawTiers = (snap.get("targetRewards") as? Map<*, *>)
+                    ?: (snap.get("rewardTiers") as? Map<*, *>)
+                    ?: (snap.get("studyTargetRewards") as? Map<*, *>)
+                rawTiers?.forEach { (k, v) ->
+                    val mins = k?.toString()?.filter { it.isDigit() }?.toIntOrNull()
+                    val dias = (v as? Number)?.toInt() ?: v?.toString()?.toIntOrNull()
+                    if (mins != null && mins > 0 && dias != null && dias >= 0) {
+                        tierMap[mins] = dias
+                    }
+                }
+                if (tierMap.isNotEmpty()) {
+                    _customTargetRewardMap.value = tierMap
+                }
+            }
+        }
+        try {
+            db.collection("settings").document("study_timer_rewards")
+                .addSnapshotListener { snap, _ -> parseRewardConfig(snap) }
+            db.collection("payment_config").document("diamond_settings")
+                .addSnapshotListener { snap, _ -> parseRewardConfig(snap) }
+        } catch (_: Exception) {}
+    }
+
     fun setDailyStudyTargetMinutes(mins: Int) {
-        val safeMins = mins.coerceIn(15, 720)
+        val safeMins = mins.coerceIn(1, 1440)
         _dailyStudyTargetMinutes.value = safeMins
         prefs.edit().putInt("daily_study_target_minutes", safeMins).apply()
+        checkAndAwardDailyTargetDiamonds()
         syncUserDataToFirestore()
     }
 
-    // Today's studied minutes (default 45 minutes)
-    private val _todayStudyMinutes = MutableStateFlow(prefs.getInt("today_study_minutes", 45))
+    // Today's studied seconds & minutes (strictly 0 on a new day, counted ONLY in foreground via monotonic clock)
+    private val _todayStudySeconds = MutableStateFlow(
+        run {
+            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val savedDate = prefs.getString("today_study_date", "")
+            if (savedDate != todayStr) {
+                prefs.edit()
+                    .putString("today_study_date", todayStr)
+                    .putInt("today_study_seconds", 0)
+                    .putInt("today_study_minutes", 0)
+                    .apply()
+                0
+            } else {
+                prefs.getInt("today_study_seconds", 0).coerceAtLeast(0)
+            }
+        }
+    )
+    val todayStudySeconds: StateFlow<Int> = _todayStudySeconds.asStateFlow()
+
+    private val _todayStudyMinutes = MutableStateFlow(_todayStudySeconds.value / 60)
     val todayStudyMinutes: StateFlow<Int> = _todayStudyMinutes.asStateFlow()
 
+    val isAppInForeground: StateFlow<Boolean> = _isAppInForeground.asStateFlow()
+
+    @Volatile
+    private var lastForegroundElapsedRealtimeMs: Long = android.os.SystemClock.elapsedRealtime()
+
+    fun onAppForegrounded() {
+        lastForegroundElapsedRealtimeMs = android.os.SystemClock.elapsedRealtime()
+        _isAppInForeground.value = true
+    }
+
+    fun onAppBackgrounded() {
+        _isAppInForeground.value = false
+        lastForegroundElapsedRealtimeMs = 0L
+        prefs.edit()
+            .putInt("today_study_seconds", _todayStudySeconds.value)
+            .putInt("today_study_minutes", _todayStudyMinutes.value)
+            .apply()
+    }
+
+    private fun startForegroundStudyUsageTicker() {
+        repoScope.launch(Dispatchers.Default) {
+            while (true) {
+                kotlinx.coroutines.delay(1000L)
+                try {
+                    val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    val savedDate = prefs.getString("today_study_date", "")
+                    if (savedDate != todayStr) {
+                        _todayStudySeconds.value = 0
+                        _todayStudyMinutes.value = 0
+                        prefs.edit()
+                            .putString("today_study_date", todayStr)
+                            .putInt("today_study_seconds", 0)
+                            .putInt("today_study_minutes", 0)
+                            .apply()
+                        lastForegroundElapsedRealtimeMs = android.os.SystemClock.elapsedRealtime()
+                        continue
+                    }
+
+                    if (_isAppInForeground.value) {
+                        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                        val prevElapsed = lastForegroundElapsedRealtimeMs
+                        lastForegroundElapsedRealtimeMs = nowElapsed
+                        // Anti-cheat monotonic validation: only credit 1 second if real device uptime advanced normally
+                        if (prevElapsed > 0L) {
+                            val deltaMs = nowElapsed - prevElapsed
+                            if (deltaMs in 400L..3500L) {
+                                val newSecs = _todayStudySeconds.value + 1
+                                val newMins = newSecs / 60
+                                _todayStudySeconds.value = newSecs
+                                if (_todayStudyMinutes.value != newMins) {
+                                    _todayStudyMinutes.value = newMins
+                                    val map = _dailyStudyMinutesMap.value.toMutableMap()
+                                    map[todayStr] = newMins
+                                    _dailyStudyMinutesMap.value = map
+                                }
+                                if (newSecs % 5 == 0 || _todayStudyMinutes.value * 60 == newSecs) {
+                                    prefs.edit()
+                                        .putString("today_study_date", todayStr)
+                                        .putInt("today_study_seconds", newSecs)
+                                        .putInt("today_study_minutes", newMins)
+                                        .apply()
+                                }
+                                checkAndAwardDailyTargetDiamonds()
+                                if (newSecs % 60 == 0) {
+                                    syncUserDataToFirestore()
+                                    syncDailyRecordToFirestore(todayStr)
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
     fun addStudyMinutes(mins: Int) {
-        _todayStudyMinutes.update { it + mins }
-        prefs.edit().putInt("today_study_minutes", _todayStudyMinutes.value).apply()
+        if (mins <= 0) return
+        val addedSecs = mins * 60
+        _todayStudySeconds.update { it + addedSecs }
+        _todayStudyMinutes.value = _todayStudySeconds.value / 60
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        prefs.edit()
+            .putString("today_study_date", todayStr)
+            .putInt("today_study_seconds", _todayStudySeconds.value)
+            .putInt("today_study_minutes", _todayStudyMinutes.value)
+            .apply()
+        checkAndAwardDailyTargetDiamonds()
+    }
+
+    private fun checkAndAwardDailyTargetDiamonds() {
+        val studied = _todayStudyMinutes.value
+        val target = _dailyStudyTargetMinutes.value
+        if (studied < target || target <= 0) return
+
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val rewardKey = "daily_target_diamonds_awarded_$todayStr"
+        val alreadyAwardedToday = prefs.getInt(rewardKey, 0)
+        val totalRewardForCurrentTarget = calculateDailyTargetDiamondReward(target)
+
+        if (totalRewardForCurrentTarget > alreadyAwardedToday) {
+            val deltaDiamonds = totalRewardForCurrentTarget - alreadyAwardedToday
+            val nowMs = System.currentTimeMillis()
+            val newExact = (_userDiamondsExact.value + deltaDiamonds.toDouble()).coerceAtLeast(0.0)
+            val newInt = newExact.toInt().coerceAtLeast(0)
+
+            _userDiamondsExact.value = newExact
+            _userDiamonds.value = newInt
+
+            prefs.edit()
+                .putInt(rewardKey, totalRewardForCurrentTarget)
+                .putFloat("user_diamonds_exact", newExact.toFloat())
+                .putInt("user_diamonds", newInt)
+                .putLong("diamonds_updated_at_ms", nowMs)
+                .apply()
+
+            com.example.widget.WidgetHelper.updateAllWidgets(context)
+            syncUserDataToFirestore()
+        }
     }
 
     fun getPastWeekStudyRecords(): List<DailyStudyRecord> {
@@ -4727,7 +6835,17 @@ class AppRepository(private val context: Context) {
     val noticesFlow: StateFlow<List<NoticeItem>> = _noticesFlow.asStateFlow()
     val notices: List<NoticeItem> get() = _noticesFlow.value
 
+    private fun normalizeNoticeCategory(raw: String): String {
+        val lower = raw.trim().lowercase(Locale.ROOT)
+        return when {
+            lower.contains("test") || lower.contains("mock") || lower.contains("quiz") -> "Test"
+            lower.contains("folder") || lower.contains("exam") || lower.contains("batch") -> "Folder"
+            else -> "Notice"
+        }
+    }
+
     private fun loadInitialNotices(): List<NoticeItem> {
+        val dummyIds = setOf("n1", "n2", "n3", "n4")
         val savedJson = prefs.getString("cached_notices_json", null)
         if (!savedJson.isNullOrBlank()) {
             try {
@@ -4735,12 +6853,14 @@ class AppRepository(private val context: Context) {
                 val arr = JSONArray(savedJson)
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id", "notice_$i")
+                    if (id in dummyIds) continue
                     list.add(
                         NoticeItem(
-                            id = obj.optString("id", "notice_$i"),
+                            id = id,
                             title = obj.optString("title", "Announcement"),
                             date = obj.optString("date", "Recent"),
-                            category = obj.optString("category", "General"),
+                            category = normalizeNoticeCategory(obj.optString("category", "Notice")),
                             description = obj.optString("description", ""),
                             isUrgent = obj.optBoolean("isUrgent", false),
                             link = obj.optString("link", "").takeIf { it.isNotBlank() },
@@ -4748,16 +6868,110 @@ class AppRepository(private val context: Context) {
                         )
                     )
                 }
-                if (list.isNotEmpty()) return list
+                return list
             } catch (_: Exception) {}
         }
-        return listOf(
-            NoticeItem("n1", "UPSC CSE 2026 Prelims Schedule Announced", "12 Sep 2026", "UPSC", "Official exam notification released. Check application deadlines and syllabus changes.", true, "https://upsc.gov.in", System.currentTimeMillis() - 86400000L),
-            NoticeItem("n2", "SSC CGL Tier-1 Mock Test Series Live!", "11 Sep 2026", "SSC", "Unlimited free mocks updated as per latest TCS pattern with detailed AI analysis.", false, "mock_tests", System.currentTimeMillis() - 172800000L),
-            NoticeItem("n3", "Punjab Police Constable & SI Recruitment Notice", "09 Sep 2026", "Police", "Physical test dates and written exam syllabus published on official portal.", false, null, System.currentTimeMillis() - 259200000L),
-            NoticeItem("n4", "Railway RRB NTPC Non-Technical Mock Sessions", "08 Sep 2026", "Railway", "Grand national scholarship test scheduled for this Sunday.", false, "mock_tests", System.currentTimeMillis() - 345600000L)
+        return emptyList()
+    }
+
+    // Real-time App Version Control & Mandatory Force Update State
+    private fun resolveInstalledVersionPair(): Pair<Int, String> {
+        return try {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                pInfo.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                pInfo.versionCode
+            }
+            val name = pInfo.versionName?.takeIf { it.isNotBlank() } ?: "1.0"
+            Pair(code.coerceAtLeast(1), name)
+        } catch (_: Exception) {
+            Pair(1, "1.0")
+        }
+    }
+
+    private fun loadInitialVersionControlState(): AppVersionControlState {
+        val (installedCode, installedName) = resolveInstalledVersionPair()
+        val savedJson = prefs.getString("cached_app_version_control_json", null)
+        if (!savedJson.isNullOrBlank()) {
+            try {
+                val obj = JSONObject(savedJson)
+                val blockedArr = obj.optJSONArray("blockedVersions")
+                val blockedList = mutableListOf<String>()
+                if (blockedArr != null) {
+                    for (i in 0 until blockedArr.length()) {
+                        val v = blockedArr.optString(i).trim()
+                        if (v.isNotBlank()) blockedList.add(v)
+                    }
+                }
+                val whatsNewArr = obj.optJSONArray("whatsNew")
+                val whatsNewList = mutableListOf<String>()
+                if (whatsNewArr != null) {
+                    for (i in 0 until whatsNewArr.length()) {
+                        val w = whatsNewArr.optString(i).trim()
+                        if (w.isNotBlank()) whatsNewList.add(w)
+                    }
+                }
+                return AppVersionControlState(
+                    currentVersionCode = installedCode,
+                    currentVersionName = installedName,
+                    minRequiredVersionCode = obj.optInt("minRequiredVersionCode", installedCode),
+                    latestVersionCode = obj.optInt("latestVersionCode", installedCode),
+                    latestVersionName = obj.optString("latestVersionName", installedName),
+                    forceUpdate = obj.optBoolean("forceUpdate", false),
+                    blockedVersions = blockedList,
+                    updateTitle = obj.optString("updateTitle", "New Update Available! 🚀"),
+                    updateMessage = obj.optString(
+                        "updateMessage",
+                        "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein. Purana version ab band kar diya gaya hai."
+                    ),
+                    whatsNew = if (whatsNewList.isNotEmpty()) whatsNewList else listOf(
+                        "✨ New Exam Tests & Real-Time Folder Sync",
+                        "💎 Improved Study Timer & Diamond Rewards",
+                        "🔒 Enhanced Paid Test Security & Faster Performance"
+                    ),
+                    updateUrl = obj.optString(
+                        "updateUrl",
+                        "https://play.google.com/store/apps/details?id=${context.packageName}"
+                    ),
+                    apkDirectUrl = obj.optString("apkDirectUrl", "")
+                )
+            } catch (_: Exception) {}
+        }
+        return AppVersionControlState(
+            currentVersionCode = installedCode,
+            currentVersionName = installedName,
+            minRequiredVersionCode = installedCode,
+            latestVersionCode = installedCode,
+            latestVersionName = installedName,
+            updateUrl = "https://play.google.com/store/apps/details?id=${context.packageName}"
         )
     }
+
+    private fun persistVersionControlState(state: AppVersionControlState) {
+        try {
+            val obj = JSONObject()
+            obj.put("minRequiredVersionCode", state.minRequiredVersionCode)
+            obj.put("latestVersionCode", state.latestVersionCode)
+            obj.put("latestVersionName", state.latestVersionName)
+            obj.put("forceUpdate", state.forceUpdate)
+            val blockedArr = JSONArray()
+            state.blockedVersions.forEach { blockedArr.put(it) }
+            obj.put("blockedVersions", blockedArr)
+            obj.put("updateTitle", state.updateTitle)
+            obj.put("updateMessage", state.updateMessage)
+            val whatsNewArr = JSONArray()
+            state.whatsNew.forEach { whatsNewArr.put(it) }
+            obj.put("whatsNew", whatsNewArr)
+            obj.put("updateUrl", state.updateUrl)
+            obj.put("apkDirectUrl", state.apkDirectUrl)
+            prefs.edit().putString("cached_app_version_control_json", obj.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    private val _appVersionControlState = MutableStateFlow(loadInitialVersionControlState())
+    val appVersionControlState: StateFlow<AppVersionControlState> = _appVersionControlState.asStateFlow()
 
     // Dynamic Video Sessions from Firestore
     private val _videoSessionsFlow = MutableStateFlow<List<VideoSessionItem>>(loadInitialVideoSessions())
@@ -4794,32 +7008,604 @@ class AppRepository(private val context: Context) {
         )
     }
 
-    // Paid Test Series & Access Control
+    // Paid Test Series, Diamond Store & Access Control
+    private val _paymentConfig = MutableStateFlow(PaymentConfig())
+    val paymentConfig: StateFlow<PaymentConfig> = _paymentConfig.asStateFlow()
+
+    private fun parsePaymentConfigDoc(doc: com.google.firebase.firestore.DocumentSnapshot): PaymentConfig? {
+        if (!doc.exists()) return null
+        val adminUpiId = (
+            doc.getString("adminUpiId")
+                ?: doc.getString("upiId")
+                ?: doc.getString("upi")
+                ?: ""
+            ).trim()
+        val merchantName = (
+            doc.getString("merchantName")
+                ?: doc.getString("receiverName")
+                ?: doc.getString("merchant")
+                ?: "AceYourExam"
+            ).trim().ifBlank { "AceYourExam" }
+        val baseDiamonds = (doc.getLong("baseDiamonds") ?: 100L).toInt().coerceAtLeast(1)
+        val baseRupees = (doc.getLong("baseRupees") ?: 49L).toInt().coerceAtLeast(1)
+
+        val rawPackages = (doc.get("diamondPackages") ?: doc.get("plans")) as? List<*>
+        val parsedPackages = rawPackages?.mapIndexedNotNull { idx, item ->
+            val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
+            val id = (map["id"] ?: "pack_${idx + 1}").toString().trim().ifBlank { "pack_${idx + 1}" }
+            val diamonds = when (val d = map["diamonds"] ?: map["diamondCount"] ?: map["amount"]) {
+                is Number -> d.toInt()
+                is String -> d.replace(Regex("[^0-9]"), "").toIntOrNull() ?: 0
+                else -> 0
+            }
+            val priceInr = when (val p = map["priceInr"] ?: map["price"] ?: map["rupees"] ?: map["cost"]) {
+                is Number -> p.toInt()
+                is String -> p.replace(Regex("[^0-9.]"), "").toDoubleOrNull()?.toInt() ?: 0
+                else -> 0
+            }
+            val label = (map["label"] ?: map["title"] ?: map["name"] ?: "Diamond Pack").toString().trim().ifBlank { "Diamond Pack" }
+            if (diamonds > 0 && priceInr > 0) {
+                DiamondPackage(
+                    id = id,
+                    diamonds = diamonds,
+                    priceInr = priceInr,
+                    label = label
+                )
+            } else null
+        }.orEmpty()
+
+        val effectivePackages = if (parsedPackages.isNotEmpty()) {
+            parsedPackages
+        } else {
+            listOf(
+                DiamondPackage("pack_1", baseDiamonds, baseRupees, "Starter Pack"),
+                DiamondPackage("pack_2", (baseDiamonds * 2.5).toInt(), baseRupees * 2, "Popular Pack"),
+                DiamondPackage("pack_3", baseDiamonds * 6, baseRupees * 4, "Value Pack"),
+                DiamondPackage("pack_4", baseDiamonds * 15, baseRupees * 10, "Mega Exam Pack")
+            )
+        }
+
+        return PaymentConfig(
+            adminUpiId = adminUpiId,
+            merchantName = merchantName,
+            baseDiamonds = baseDiamonds,
+            baseRupees = baseRupees,
+            diamondPackages = effectivePackages
+        )
+    }
+
+    fun startListeningToPaymentConfig() {
+        var primarySnap: com.google.firebase.firestore.DocumentSnapshot? = null
+        var fallbackSnap: com.google.firebase.firestore.DocumentSnapshot? = null
+
+        fun recomputePaymentConfig() {
+            val pCfg = primarySnap?.let { parsePaymentConfigDoc(it) }
+            val fCfg = fallbackSnap?.let { parsePaymentConfigDoc(it) }
+            val merged = when {
+                pCfg != null && fCfg != null -> PaymentConfig(
+                    adminUpiId = pCfg.adminUpiId.ifBlank { fCfg.adminUpiId },
+                    merchantName = if (pCfg.merchantName != "AceYourExam" || fCfg.merchantName.isBlank()) pCfg.merchantName else fCfg.merchantName,
+                    baseDiamonds = pCfg.baseDiamonds,
+                    baseRupees = pCfg.baseRupees,
+                    diamondPackages = if (pCfg.diamondPackages.isNotEmpty()) pCfg.diamondPackages else fCfg.diamondPackages
+                )
+                pCfg != null -> pCfg
+                fCfg != null -> fCfg
+                else -> null
+            }
+            if (merged != null) {
+                _paymentConfig.value = merged
+            }
+        }
+
+        try {
+            db.collection("app_settings").document("payment_config")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null && snap.exists()) {
+                        primarySnap = snap
+                        recomputePaymentConfig()
+                    }
+                }
+        } catch (_: Exception) {}
+
+        try {
+            db.collection("app_directory").document("payment_config")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null && snap.exists()) {
+                        fallbackSnap = snap
+                        recomputePaymentConfig()
+                    }
+                }
+        } catch (_: Exception) {}
+    }
+
+    private fun loadAccessExpiryFromPrefs(): Map<String, Long> {
+        val jsonStr = prefs.getString("access_expiry_timestamps_json", null) ?: return emptyMap()
+        return try {
+            val jsonObj = org.json.JSONObject(jsonStr)
+            val map = mutableMapOf<String, Long>()
+            val keys = jsonObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = jsonObj.optLong(k, 0L)
+            }
+            map
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun saveAccessExpiryToPrefs(map: Map<String, Long>) {
+        try {
+            val jsonObj = org.json.JSONObject()
+            for ((k, v) in map) {
+                jsonObj.put(k, v)
+            }
+            prefs.edit().putString("access_expiry_timestamps_json", jsonObj.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
     private val _purchasedTestIds = MutableStateFlow<Set<String>>(
         prefs.getStringSet("purchased_test_ids_set", emptySet()) ?: emptySet()
     )
     val purchasedTestIds: StateFlow<Set<String>> = _purchasedTestIds.asStateFlow()
 
-    fun isTestPurchased(testId: String): Boolean {
-        return _purchasedTestIds.value.contains(testId)
+    private val _unlockedFolderIds = MutableStateFlow<Set<String>>(
+        prefs.getStringSet("unlocked_folder_ids_set", emptySet()) ?: emptySet()
+    )
+    val unlockedFolderIds: StateFlow<Set<String>> = _unlockedFolderIds.asStateFlow()
+
+    private val _unlockAllTests = MutableStateFlow(prefs.getBoolean("unlock_all_tests", false))
+    val unlockAllTests: StateFlow<Boolean> = _unlockAllTests.asStateFlow()
+
+    private val _revokedTestIds = MutableStateFlow<Set<String>>(
+        prefs.getStringSet("revoked_test_ids_set", emptySet()) ?: emptySet()
+    )
+    val revokedTestIds: StateFlow<Set<String>> = _revokedTestIds.asStateFlow()
+
+    private val _revokedFolderIds = MutableStateFlow<Set<String>>(
+        prefs.getStringSet("revoked_folder_ids_set", emptySet()) ?: emptySet()
+    )
+    val revokedFolderIds: StateFlow<Set<String>> = _revokedFolderIds.asStateFlow()
+
+    private val _accessExpiryTimestamps = MutableStateFlow<Map<String, Long>>(loadAccessExpiryFromPrefs())
+    val accessExpiryTimestamps: StateFlow<Map<String, Long>> = _accessExpiryTimestamps.asStateFlow()
+
+    private val _latestUserDocSnapshot = MutableStateFlow<com.google.firebase.firestore.DocumentSnapshot?>(null)
+    val latestUserDocSnapshot: StateFlow<com.google.firebase.firestore.DocumentSnapshot?> = _latestUserDocSnapshot.asStateFlow()
+
+    private fun syncEntitlementsFromDocSnapshot(snapshot: com.google.firebase.firestore.DocumentSnapshot) {
+        _latestUserDocSnapshot.value = snapshot
+
+        // 1. Gather all revocation keys from snapshot
+        val genericRevokedItems = buildList {
+            listOf("revokedItemIds", "revokedItems", "revokedFolderIds", "revokedFolders", "revokedFolderPaths", "revokedTestIds", "revokedTests", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
+                val raw = snapshot.get(fieldName)
+                if (raw is List<*>) {
+                    raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+                } else if (raw is Map<*, *>) {
+                    raw.filter { it.value == true || it.value == "true" || it.value == 1 || it.value == 1L }.keys.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+                }
+            }
+        }.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+
+        _revokedTestIds.value = genericRevokedItems
+        prefs.edit().putStringSet("revoked_test_ids_set", genericRevokedItems).apply()
+
+        _revokedFolderIds.value = genericRevokedItems
+        prefs.edit().putStringSet("revoked_folder_ids_set", genericRevokedItems).apply()
+
+        // 2. Gather access expiry timestamps
+        val parsedExpiryMap = mutableMapOf<String, Long>()
+        listOf("accessExpiryTimestamps", "planExpiryTimestamps", "batchExpiryTimestamps", "folderExpiryMap", "testExpiryMap").forEach { fieldName ->
+            val remoteExpiryMap = snapshot.get(fieldName) as? Map<*, *>
+            if (remoteExpiryMap != null) {
+                for ((k, v) in remoteExpiryMap) {
+                    val keyStr = k?.toString()?.trim() ?: continue
+                    if (keyStr.isBlank()) continue
+                    val exp = when (v) {
+                        is Number -> v.toLong()
+                        is String -> v.toLongOrNull() ?: 0L
+                        is com.google.firebase.Timestamp -> v.toDate().time
+                        else -> 0L
+                    }
+                    parsedExpiryMap[keyStr] = exp
+                }
+            }
+        }
+        _accessExpiryTimestamps.value = parsedExpiryMap
+        saveAccessExpiryToPrefs(parsedExpiryMap)
+
+        val now = System.currentTimeMillis()
+        val lowerRevoked = genericRevokedItems.map { it.lowercase(Locale.ROOT) }.toSet()
+
+        // 3. Sync Purchased Tests (strictly filtering out revoked or expired)
+        val remotePurchasedList = buildList {
+            (snapshot.get("purchasedTestIds") as? List<*>)?.let { addAll(it) }
+            (snapshot.get("purchasedTests") as? List<*>)?.let { addAll(it) }
+        }
+        if (remotePurchasedList.isNotEmpty() || snapshot.contains("purchasedTestIds")) {
+            val remotePurchasedSet = remotePurchasedList
+                .mapNotNull { it?.toString()?.trim() }
+                .filter { s -> s.isNotBlank() && s.lowercase(Locale.ROOT) !in lowerRevoked && (parsedExpiryMap[s] ?: 0L).let { exp -> exp == 0L || now < exp } }
+                .toSet()
+            _purchasedTestIds.value = remotePurchasedSet
+            prefs.edit().putStringSet("purchased_test_ids_set", remotePurchasedSet).apply()
+        }
+
+        // 4. Sync Unlocked Folders (strictly filtering out revoked or expired)
+        val remoteFolderList = buildList {
+            (snapshot.get("unlockedFolderIds") as? List<*>)?.let { addAll(it) }
+            (snapshot.get("unlockedFolders") as? List<*>)?.let { addAll(it) }
+            (snapshot.get("unlockedFolderPaths") as? List<*>)?.let { addAll(it) }
+            (snapshot.get("purchasedTestSeries") as? List<*>)?.let { addAll(it) }
+            (snapshot.get("purchasedBatches") as? List<*>)?.let { addAll(it) }
+            (snapshot.get("unlockedBatches") as? List<*>)?.let { addAll(it) }
+        }
+        if (remoteFolderList.isNotEmpty() || snapshot.contains("unlockedFolderIds") || snapshot.contains("purchasedBatches")) {
+            val remoteFolderSet = remoteFolderList
+                .mapNotNull { it?.toString()?.trim() }
+                .filter { s -> s.isNotBlank() && s.lowercase(Locale.ROOT) !in lowerRevoked && (parsedExpiryMap[s] ?: 0L).let { exp -> exp == 0L || now < exp } }
+                .toSet()
+            _unlockedFolderIds.value = remoteFolderSet
+            prefs.edit().putStringSet("unlocked_folder_ids_set", remoteFolderSet).apply()
+        }
+
+        if (snapshot.contains("unlockAllTests") || snapshot.contains("allTestsUnlocked")) {
+            val remoteUnlockAll = snapshot.getBoolean("unlockAllTests") == true || snapshot.getBoolean("allTestsUnlocked") == true
+            if (remoteUnlockAll != _unlockAllTests.value) {
+                _unlockAllTests.value = remoteUnlockAll
+                prefs.edit().putBoolean("unlock_all_tests", remoteUnlockAll).apply()
+            }
+        }
     }
 
-    fun unlockTestPurchase(testId: String, price: Int = 0) {
-        val updated = _purchasedTestIds.value.toMutableSet().apply { add(testId) }
-        _purchasedTestIds.value = updated
-        prefs.edit().putStringSet("purchased_test_ids_set", updated).apply()
+    fun isTestRevoked(testId: String, userDoc: com.google.firebase.firestore.DocumentSnapshot? = null): Boolean {
+        val clean = testId.trim()
+        if (clean.isBlank()) return false
+        val now = System.currentTimeMillis()
+        val localRevoked = _revokedTestIds.value
+        if (clean in localRevoked || clean.lowercase(Locale.ROOT) in localRevoked.map { it.lowercase(Locale.ROOT) }) return true
+        val doc = userDoc ?: _latestUserDocSnapshot.value
+        val remoteRevoked = buildList {
+            listOf("revokedItemIds", "revokedItems", "revokedTestIds", "revokedTests", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
+                val raw = doc?.get(fieldName)
+                if (raw is List<*>) raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+                else if (raw is Map<*, *>) raw.filter { it.value == true || it.value == "true" || it.value == 1 || it.value == 1L }.keys.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+            }
+        }.map { it.lowercase(Locale.ROOT) }
+        if (clean.lowercase(Locale.ROOT) in remoteRevoked) return true
 
-        // Sync purchase to Firestore under current user's profile
+        val exp = _accessExpiryTimestamps.value[clean] ?: 0L
+        return exp in 1L..now
+    }
+
+    fun isFolderRevoked(folderIdOrPath: String, userDoc: com.google.firebase.firestore.DocumentSnapshot? = null): Boolean {
+        val clean = folderIdOrPath.trim()
+        if (clean.isBlank()) return false
+        val now = System.currentTimeMillis()
+        val localRevoked = _revokedFolderIds.value
+        if (clean in localRevoked || clean.lowercase(Locale.ROOT) in localRevoked.map { it.lowercase(Locale.ROOT) }) return true
+        val doc = userDoc ?: _latestUserDocSnapshot.value
+        val remoteRevoked = buildList {
+            listOf("revokedItemIds", "revokedItems", "revokedFolderIds", "revokedFolders", "revokedFolderPaths", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
+                val raw = doc?.get(fieldName)
+                if (raw is List<*>) raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+                else if (raw is Map<*, *>) raw.filter { it.value == true || it.value == "true" || it.value == 1 || it.value == 1L }.keys.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
+            }
+        }.map { it.lowercase(Locale.ROOT) }
+        if (clean.lowercase(Locale.ROOT) in remoteRevoked) return true
+
+        val exp = _accessExpiryTimestamps.value[clean] ?: 0L
+        return exp in 1L..now
+    }
+
+    fun isItemValidityActive(key: String, userDoc: com.google.firebase.firestore.DocumentSnapshot? = null): Boolean {
+        val now = System.currentTimeMillis()
+        val remoteExpiryMap = userDoc?.get("accessExpiryTimestamps") as? Map<*, *>
+        if (remoteExpiryMap != null && remoteExpiryMap.containsKey(key)) {
+            val exp = when (val v = remoteExpiryMap[key]) {
+                is Number -> v.toLong()
+                is String -> v.toLongOrNull() ?: 0L
+                is com.google.firebase.Timestamp -> v.toDate().time
+                else -> 0L
+            }
+            return exp == 0L || now < exp
+        }
+        val localExp = _accessExpiryTimestamps.value[key]
+        if (localExp != null) {
+            return localExp == 0L || now < localExp
+        }
+        // Older grandfathered purchases default to active (lifetime access)
+        return true
+    }
+
+    fun isTestPurchased(testId: String, userDoc: com.google.firebase.firestore.DocumentSnapshot? = null): Boolean {
+        if (isTestRevoked(testId, userDoc)) return false
+        val isVip = _unlockAllTests.value || userDoc?.getBoolean("unlockAllTests") == true || userDoc?.getBoolean("allTestsUnlocked") == true
+        if (isVip) return true
+        val remotePurchased = (userDoc?.get("purchasedTestIds") as? List<*>)?.mapNotNull { it?.toString()?.trim() } ?: emptyList()
+        val isPurchased = testId in _purchasedTestIds.value || testId in remotePurchased
+        if (!isPurchased) return false
+        return isItemValidityActive(testId, userDoc)
+    }
+
+    fun isFolderUnlocked(folderIdOrPath: String, userDoc: com.google.firebase.firestore.DocumentSnapshot? = null): Boolean {
+        if (isFolderRevoked(folderIdOrPath, userDoc)) return false
+        val isVip = _unlockAllTests.value || userDoc?.getBoolean("unlockAllTests") == true || userDoc?.getBoolean("allTestsUnlocked") == true
+        if (isVip) return true
+        if (folderIdOrPath.isBlank()) return false
+        val clean = folderIdOrPath.trim()
+        val set = _unlockedFolderIds.value
+        val remoteFolders = (userDoc?.get("unlockedFolderIds") as? List<*>)?.mapNotNull { it?.toString()?.trim() } ?: emptyList()
+        val isUnlocked = clean in set || clean.lowercase(Locale.ROOT) in set.map { it.lowercase(Locale.ROOT) } ||
+                         clean in remoteFolders || clean.lowercase(Locale.ROOT) in remoteFolders.map { it.lowercase(Locale.ROOT) }
+        if (!isUnlocked) return false
+        return isItemValidityActive(clean, userDoc)
+    }
+
+    private fun writeBatchUnlockToFirestore(
+        folderIds: List<String>,
+        folderPaths: List<String>,
+        bundleTestIds: List<String>,
+        diamondPriceSpent: Int = 0,
+        expiryMillis: Long = 0L
+    ) {
+        val cleanFolderIds = folderIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleanFolderPaths = folderPaths.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleanTestIds = bundleTestIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
         try {
-            val user = FirebaseAuth.getInstance().currentUser
-            val uid = user?.uid ?: prefs.getString("local_user_uid", "guest_user") ?: "guest"
-            val data = hashMapOf(
-                "testId" to testId,
-                "purchasedAt" to Timestamp.now(),
-                "price" to price,
-                "status" to "ACTIVE"
+            val uid = getEffectiveUserId()
+            val emailKey = resolveCurrentEmailKey(explicitUid = uid)
+
+            val entitlementMap = hashMapOf<String, Any>(
+                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             )
-            db.collection("users").document(uid).collection("purchased_tests").document(testId).set(data)
+            if (cleanFolderIds.isNotEmpty()) {
+                entitlementMap["unlockedFolderIds"] = com.google.firebase.firestore.FieldValue.arrayUnion(*cleanFolderIds.toTypedArray())
+                entitlementMap["purchasedTestSeries"] = com.google.firebase.firestore.FieldValue.arrayUnion(*cleanFolderIds.toTypedArray())
+            }
+            if (cleanFolderPaths.isNotEmpty()) {
+                entitlementMap["unlockedFolderPaths"] = com.google.firebase.firestore.FieldValue.arrayUnion(*cleanFolderPaths.toTypedArray())
+            }
+            if (cleanTestIds.isNotEmpty()) {
+                entitlementMap["purchasedTestIds"] = com.google.firebase.firestore.FieldValue.arrayUnion(*cleanTestIds.toTypedArray())
+            }
+
+            // Record expiry timestamp in accessExpiryTimestamps map
+            val allKeys = (cleanFolderIds + cleanFolderPaths + cleanTestIds).distinct()
+            if (allKeys.isNotEmpty()) {
+                for (k in allKeys) {
+                    entitlementMap["accessExpiryTimestamps.$k"] = expiryMillis
+                }
+                val localMap = _accessExpiryTimestamps.value.toMutableMap()
+                for (k in allKeys) {
+                    localMap[k] = expiryMillis
+                }
+                _accessExpiryTimestamps.value = localMap
+                saveAccessExpiryToPrefs(localMap)
+            }
+
+            val userUpdateMap = HashMap<String, Any>(entitlementMap)
+            if (diamondPriceSpent > 0) {
+                userUpdateMap["diamonds"] = com.google.firebase.firestore.FieldValue.increment(-diamondPriceSpent.toLong())
+                userUpdateMap["diamondsExact"] = _userDiamondsExact.value
+                userUpdateMap["diamondsUpdatedAt"] = System.currentTimeMillis()
+            }
+
+            if (uid.isNotBlank()) {
+                db.collection("users").document(uid).set(userUpdateMap, SetOptions.merge())
+                db.collection("students").document(uid).set(entitlementMap, SetOptions.merge())
+            }
+            if (emailKey.isNotBlank()) {
+                db.collection("user_access_control").document(emailKey).set(entitlementMap, SetOptions.merge())
+            }
+            if (uid.isNotBlank() && uid != emailKey) {
+                db.collection("user_access_control").document(uid).set(entitlementMap, SetOptions.merge())
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun unlockFolderPurchase(
+        folderIdOrPath: String,
+        bundleFolderPath: String = "",
+        bundleTestIds: List<String> = emptyList(),
+        expiryMillis: Long = 0L
+    ) {
+        val clean = folderIdOrPath.trim()
+        val cleanPath = bundleFolderPath.trim()
+        val cleanTests = bundleTestIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (clean.isBlank() && cleanPath.isBlank() && cleanTests.isEmpty()) return
+
+        val updatedFolders = _unlockedFolderIds.value.toMutableSet().apply {
+            if (clean.isNotBlank()) add(clean)
+            if (cleanPath.isNotBlank()) add(cleanPath)
+        }
+        _unlockedFolderIds.value = updatedFolders
+        prefs.edit().putStringSet("unlocked_folder_ids_set", updatedFolders).apply()
+
+        if (cleanTests.isNotEmpty()) {
+            val updatedTests = _purchasedTestIds.value.toMutableSet().apply { addAll(cleanTests) }
+            _purchasedTestIds.value = updatedTests
+            prefs.edit().putStringSet("purchased_test_ids_set", updatedTests).apply()
+        }
+
+        syncUserDataToFirestore()
+        writeBatchUnlockToFirestore(
+            folderIds = listOfNotNull(clean.takeIf { it.isNotBlank() }),
+            folderPaths = listOfNotNull(cleanPath.takeIf { it.isNotBlank() }, clean.takeIf { it.contains("/") }),
+            bundleTestIds = cleanTests,
+            diamondPriceSpent = 0,
+            expiryMillis = expiryMillis
+        )
+    }
+
+    fun unlockFolderWithDiamonds(
+        folderIdsToUnlock: List<String>,
+        diamondPrice: Int,
+        bundleFolderPaths: List<String> = emptyList(),
+        bundleTestIds: List<String> = emptyList(),
+        expiryMillis: Long = 0L
+    ): Boolean {
+        val cleanIds = folderIdsToUnlock.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleanPaths = (bundleFolderPaths + cleanIds.filter { it.contains("/") }).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleanTests = bundleTestIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty() && cleanPaths.isEmpty() && cleanTests.isEmpty()) return false
+        if (diamondPrice > 0 && !spendDiamonds(diamondPrice)) return false
+
+        val updatedFolders = _unlockedFolderIds.value.toMutableSet().apply {
+            addAll(cleanIds)
+            addAll(cleanPaths)
+        }
+        _unlockedFolderIds.value = updatedFolders
+        prefs.edit().putStringSet("unlocked_folder_ids_set", updatedFolders).apply()
+
+        if (cleanTests.isNotEmpty()) {
+            val updatedTests = _purchasedTestIds.value.toMutableSet().apply { addAll(cleanTests) }
+            _purchasedTestIds.value = updatedTests
+            prefs.edit().putStringSet("purchased_test_ids_set", updatedTests).apply()
+        }
+
+        writeBatchUnlockToFirestore(
+            folderIds = cleanIds,
+            folderPaths = cleanPaths,
+            bundleTestIds = cleanTests,
+            diamondPriceSpent = diamondPrice,
+            expiryMillis = expiryMillis
+        )
+        return true
+    }
+
+    fun unlockTestPurchase(
+        testId: String,
+        price: Int = 0,
+        bundleTestIds: List<String> = emptyList(),
+        bundleFolderId: String = "",
+        bundleFolderPath: String = "",
+        expiryMillis: Long = 0L
+    ) {
+        val cleanId = testId.trim()
+        val allTestIds = (listOf(cleanId) + bundleTestIds).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (allTestIds.isEmpty()) return
+
+        val updatedTests = _purchasedTestIds.value.toMutableSet().apply { addAll(allTestIds) }
+        _purchasedTestIds.value = updatedTests
+        prefs.edit().putStringSet("purchased_test_ids_set", updatedTests).apply()
+
+        val folderIds = listOfNotNull(bundleFolderId.trim().takeIf { it.isNotBlank() })
+        val folderPaths = listOfNotNull(bundleFolderPath.trim().takeIf { it.isNotBlank() })
+        if (folderIds.isNotEmpty() || folderPaths.isNotEmpty()) {
+            val updatedFolders = _unlockedFolderIds.value.toMutableSet().apply {
+                addAll(folderIds)
+                addAll(folderPaths)
+            }
+            _unlockedFolderIds.value = updatedFolders
+            prefs.edit().putStringSet("unlocked_folder_ids_set", updatedFolders).apply()
+        }
+
+        syncUserDataToFirestore()
+        writeBatchUnlockToFirestore(
+            folderIds = folderIds,
+            folderPaths = folderPaths,
+            bundleTestIds = allTestIds,
+            diamondPriceSpent = 0,
+            expiryMillis = expiryMillis
+        )
+
+        try {
+            val uid = getEffectiveUserId()
+            for (tid in allTestIds) {
+                val data = hashMapOf(
+                    "testId" to tid,
+                    "purchasedAt" to Timestamp.now(),
+                    "price" to price,
+                    "expiryMillis" to expiryMillis,
+                    "status" to "ACTIVE"
+                )
+                db.collection("users").document(uid).collection("purchased_tests").document(tid).set(data)
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun unlockTestWithDiamonds(
+        testId: String,
+        diamondPrice: Int,
+        bundleTestIds: List<String> = emptyList(),
+        bundleFolderId: String = "",
+        bundleFolderPath: String = "",
+        expiryMillis: Long = 0L
+    ): Boolean {
+        val cleanId = testId.trim()
+        val allTestIds = (listOf(cleanId) + bundleTestIds).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (allTestIds.isEmpty()) return false
+        if (diamondPrice > 0 && !spendDiamonds(diamondPrice)) return false
+
+        val updatedTests = _purchasedTestIds.value.toMutableSet().apply { addAll(allTestIds) }
+        _purchasedTestIds.value = updatedTests
+        prefs.edit().putStringSet("purchased_test_ids_set", updatedTests).apply()
+
+        val folderIds = listOfNotNull(bundleFolderId.trim().takeIf { it.isNotBlank() })
+        val folderPaths = listOfNotNull(bundleFolderPath.trim().takeIf { it.isNotBlank() })
+        if (folderIds.isNotEmpty() || folderPaths.isNotEmpty()) {
+            val updatedFolders = _unlockedFolderIds.value.toMutableSet().apply {
+                addAll(folderIds)
+                addAll(folderPaths)
+            }
+            _unlockedFolderIds.value = updatedFolders
+            prefs.edit().putStringSet("unlocked_folder_ids_set", updatedFolders).apply()
+        }
+
+        writeBatchUnlockToFirestore(
+            folderIds = folderIds,
+            folderPaths = folderPaths,
+            bundleTestIds = allTestIds,
+            diamondPriceSpent = diamondPrice,
+            expiryMillis = expiryMillis
+        )
+
+        try {
+            val uid = getEffectiveUserId()
+            for (tid in allTestIds) {
+                val data = hashMapOf(
+                    "testId" to tid,
+                    "purchasedAt" to Timestamp.now(),
+                    "diamondPrice" to diamondPrice,
+                    "expiryMillis" to expiryMillis,
+                    "status" to "ACTIVE"
+                )
+                db.collection("users").document(uid).collection("purchased_tests").document(tid).set(data)
+            }
+        } catch (_: Exception) {}
+        return true
+    }
+
+    fun creditPurchasedDiamonds(diamondsToAdd: Int, packageId: String = "", priceInr: Int = 0) {
+        if (diamondsToAdd <= 0) return
+        val nowMs = System.currentTimeMillis()
+        val newExact = (_userDiamondsExact.value + diamondsToAdd.toDouble()).coerceAtLeast(0.0)
+        val newInt = newExact.toInt().coerceAtLeast(0)
+        _userDiamondsExact.value = newExact
+        _userDiamonds.value = newInt
+        prefs.edit()
+            .putFloat("user_diamonds_exact", newExact.toFloat())
+            .putInt("user_diamonds", newInt)
+            .putLong("diamonds_updated_at_ms", nowMs)
+            .apply()
+        com.example.widget.WidgetHelper.updateAllWidgets(context)
+
+        try {
+            val uid = getEffectiveUserId()
+            db.collection("users").document(uid).set(
+                hashMapOf<String, Any>(
+                    "diamonds" to com.google.firebase.firestore.FieldValue.increment(diamondsToAdd.toLong()),
+                    "diamondsExact" to newExact,
+                    "diamondsUpdatedAt" to nowMs,
+                    "lastDiamondPurchaseAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            )
         } catch (_: Exception) {}
     }
 
@@ -4905,9 +7691,12 @@ class AppRepository(private val context: Context) {
     }
 
     init {
-        // Priority 1: Immediately start listening to the folder/exam file system so the Home Screen populates right away
+        // Priority 1: Immediately start listening to the folder/exam file system & payment config so the Home Screen populates right away
         try {
             startListeningToFileSystem()
+            startListeningToPaymentConfig()
+            startListeningToStudyRewardConfig()
+            startForegroundStudyUsageTicker()
         } catch (e: Throwable) {
             android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
         }
@@ -4995,6 +7784,128 @@ class AppRepository(private val context: Context) {
 
             try {
                 val db = this@AppRepository.db
+
+                // Real-time App Version Control & Force Update Listener
+                val processVersionDoc: (com.google.firebase.firestore.DocumentSnapshot?) -> Unit = { doc ->
+                    if (doc != null && doc.exists()) {
+                        repoScope.launch(Dispatchers.Default) {
+                            val (installedCode, installedName) = resolveInstalledVersionPair()
+                            val minCode = (doc.get("minRequiredVersionCode") as? Number)?.toInt()
+                                ?: (doc.get("minVersionCode") as? Number)?.toInt()
+                                ?: (doc.get("minimumVersionCode") as? Number)?.toInt()
+                                ?: (doc.get("requiredVersionCode") as? Number)?.toInt()
+                                ?: doc.getString("minRequiredVersionCode")?.trim()?.toIntOrNull()
+                                ?: doc.getString("minVersionCode")?.trim()?.toIntOrNull()
+                                ?: installedCode
+
+                            val latestCode = (doc.get("latestVersionCode") as? Number)?.toInt()
+                                ?: (doc.get("versionCode") as? Number)?.toInt()
+                                ?: (doc.get("currentVersionCode") as? Number)?.toInt()
+                                ?: doc.getString("latestVersionCode")?.trim()?.toIntOrNull()
+                                ?: doc.getString("versionCode")?.trim()?.toIntOrNull()
+                                ?: minCode
+
+                            val latestName = (doc.getString("latestVersionName")
+                                ?: doc.getString("versionName")
+                                ?: doc.getString("latestVersion")
+                                ?: doc.getString("version")
+                                ?: if (latestCode > installedCode) "$latestCode.0" else installedName).trim()
+
+                            val forceFlag = doc.getBoolean("forceUpdate")
+                                ?: doc.getBoolean("isForceUpdate")
+                                ?: doc.getBoolean("mandatoryUpdate")
+                                ?: doc.getBoolean("blockOldVersions")
+                                ?: (minCode > installedCode)
+
+                            val rawBlocked = doc.get("blockedVersions") ?: doc.get("disabledVersions")
+                            val blockedList = when (rawBlocked) {
+                                is List<*> -> rawBlocked.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                                is String -> rawBlocked.split(",").mapNotNull { it.trim().takeIf { s -> s.isNotEmpty() } }
+                                else -> emptyList()
+                            }
+
+                            val rawWhatsNew = doc.get("whatsNew") ?: doc.get("releaseNotes") ?: doc.get("features")
+                            val whatsNewList = when (rawWhatsNew) {
+                                is List<*> -> rawWhatsNew.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                                is String -> rawWhatsNew.split("\n", "•").mapNotNull { it.trim().takeIf { s -> s.isNotEmpty() } }
+                                else -> emptyList()
+                            }
+
+                            val title = (doc.getString("updateTitle")
+                                ?: doc.getString("title")
+                                ?: "New Update Available! 🚀").trim()
+
+                            val message = (doc.getString("updateMessage")
+                                ?: doc.getString("message")
+                                ?: doc.getString("description")
+                                ?: "AceYourExam ka naya version (v$latestName) launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein. Purana version ab band kar diya gaya hai.").trim()
+
+                            val playStoreUrl = (doc.getString("updateUrl")
+                                ?: doc.getString("playStoreUrl")
+                                ?: doc.getString("storeUrl")
+                                ?: doc.getString("downloadUrl")
+                                ?: doc.getString("link")
+                                ?: "https://play.google.com/store/apps/details?id=${context.packageName}").trim()
+
+                            val apkDirectUrl = (doc.getString("apkDirectUrl")
+                                ?: doc.getString("apkUrl")
+                                ?: doc.getString("directDownloadUrl")
+                                ?: "").trim()
+
+                            val newState = AppVersionControlState(
+                                currentVersionCode = installedCode,
+                                currentVersionName = installedName,
+                                minRequiredVersionCode = minCode,
+                                latestVersionCode = maxOf(latestCode, minCode),
+                                latestVersionName = latestName,
+                                forceUpdate = forceFlag,
+                                blockedVersions = blockedList,
+                                updateTitle = title,
+                                updateMessage = message,
+                                whatsNew = if (whatsNewList.isNotEmpty()) whatsNewList else listOf(
+                                    "✨ New Exam Tests & Real-Time Folder Sync",
+                                    "💎 Improved Study Timer & Diamond Rewards",
+                                    "🔒 Enhanced Paid Test Security & Faster Performance"
+                                ),
+                                updateUrl = playStoreUrl,
+                                apkDirectUrl = apkDirectUrl
+                            )
+                            _appVersionControlState.value = newState
+                            persistVersionControlState(newState)
+                        }
+                    }
+                }
+
+                val versionControlRef = db.collection("app_config").document("version_control")
+                versionControlRef.addSnapshotListener { doc, _ -> processVersionDoc(doc) }
+                db.collection("settings").document("app_version").addSnapshotListener { doc, _ -> processVersionDoc(doc) }
+                db.collection("app_settings").document("version_control").addSnapshotListener { doc, _ -> processVersionDoc(doc) }
+
+                // Seed app_config/version_control once if it doesn't exist yet so Admin can easily edit it in Firebase Console
+                versionControlRef.get().addOnSuccessListener { doc ->
+                    if (doc != null && !doc.exists()) {
+                        val (installedCode, installedName) = resolveInstalledVersionPair()
+                        val seedData = mapOf(
+                            "minRequiredVersionCode" to installedCode,
+                            "latestVersionCode" to installedCode,
+                            "latestVersionName" to installedName,
+                            "forceUpdate" to true,
+                            "blockedVersions" to emptyList<String>(),
+                            "updateTitle" to "New Update Available! 🚀",
+                            "updateMessage" to "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein. Purana version ab band kar diya gaya hai.",
+                            "whatsNew" to listOf(
+                                "✨ New Exam Tests & Real-Time Folder Sync",
+                                "💎 Improved Study Timer & Diamond Rewards",
+                                "🔒 Enhanced Paid Test Security & Faster Performance"
+                            ),
+                            "updateUrl" to "https://play.google.com/store/apps/details?id=${context.packageName}",
+                            "apkDirectUrl" to "",
+                            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                        )
+                        versionControlRef.set(seedData, com.google.firebase.firestore.SetOptions.merge())
+                    }
+                }
+
                 val processBanners: (com.google.firebase.firestore.QuerySnapshot?) -> Unit = { snapshot ->
                     if (snapshot != null && !snapshot.isEmpty) {
                         repoScope.launch(Dispatchers.Default) {
@@ -5046,49 +7957,163 @@ class AppRepository(private val context: Context) {
                 db.collection("home_banners").addSnapshotListener { s, _ -> processBanners(s) }
                 db.collection("banners").addSnapshotListener { s, _ -> processBanners(s) }
 
-                // Real-time Notice Board listener
-                val processNotices: (com.google.firebase.firestore.QuerySnapshot?) -> Unit = { snapshot ->
-                    if (snapshot != null && !snapshot.isEmpty) {
+                // Real-time Notice Board listener (merges AdminX notices + auto-generated Test & Folder notices)
+                val adminNoticesMap = java.util.concurrent.ConcurrentHashMap<String, NoticeItem>()
+                val autoContentNoticesMap = java.util.concurrent.ConcurrentHashMap<String, NoticeItem>()
+
+                fun publishMergedNotices() {
+                    val merged = (adminNoticesMap.values + autoContentNoticesMap.values)
+                        .filter { it.id !in setOf("n1", "n2", "n3", "n4") }
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.timestampMillis }
+                        .take(80)
+                    _noticesFlow.value = merged
+                    persistNotices(merged)
+                }
+
+                val processNotices: (String, com.google.firebase.firestore.QuerySnapshot?) -> Unit = { sourcePrefix, snapshot ->
+                    if (snapshot != null) {
                         repoScope.launch(Dispatchers.Default) {
-                            val list = mutableListOf<NoticeItem>()
+                            val currentSourceIds = mutableSetOf<String>()
                             for (doc in snapshot.documents) {
-                                val id = doc.id
-                                val title = doc.getString("title") ?: doc.getString("name") ?: "Official Notice"
-                                val description = doc.getString("description") ?: doc.getString("message") ?: doc.getString("body") ?: ""
-                                val category = doc.getString("category") ?: doc.getString("type") ?: "General"
-                                val isUrgent = doc.getBoolean("isUrgent") ?: doc.getBoolean("urgent") ?: false
-                                val link = (doc.getString("link") ?: doc.getString("url") ?: doc.getString("targetUrl"))?.takeIf { it.isNotBlank() }
+                                val isActive = doc.getBoolean("isActive") ?: doc.getBoolean("active") ?: true
+                                val isDeleted = doc.getBoolean("isDeleted") ?: doc.getBoolean("deleted") ?: false
+                                if (!isActive || isDeleted) continue
+
+                                val key = "${sourcePrefix}_${doc.id}"
+                                currentSourceIds.add(key)
+                                val title = (doc.getString("title") ?: doc.getString("name") ?: doc.getString("heading") ?: "Official Notice").trim()
+                                val description = (doc.getString("description") ?: doc.getString("message") ?: doc.getString("body") ?: doc.getString("content") ?: "").trim()
+                                val rawCat = doc.getString("category") ?: doc.getString("type") ?: "Notice"
+                                val category = normalizeNoticeCategory(rawCat)
+                                val isUrgent = doc.getBoolean("isUrgent") ?: doc.getBoolean("urgent") ?: doc.getBoolean("important") ?: false
+                                val link = (doc.getString("link") ?: doc.getString("url") ?: doc.getString("targetUrl") ?: doc.getString("actionUrl"))?.takeIf { it.isNotBlank() }
                                 val timeMillis = try {
                                     doc.getTimestamp("timestamp")?.toDate()?.time
                                         ?: doc.getTimestamp("createdAt")?.toDate()?.time
-                                        ?: doc.getLong("timestampMillis")
+                                        ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                                        ?: (doc.get("timestampMillis") as? Number)?.toLong()
+                                        ?: (doc.get("createdAtMillis") as? Number)?.toLong()
                                         ?: System.currentTimeMillis()
                                 } catch (_: Exception) { System.currentTimeMillis() }
-                                val dateStr = doc.getString("date") ?: SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(timeMillis))
+                                val dateStr = doc.getString("date")?.takeIf { it.isNotBlank() }
+                                    ?: SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(Date(timeMillis))
 
-                                list.add(
-                                    NoticeItem(
-                                        id = id,
-                                        title = title,
-                                        date = dateStr,
-                                        category = category,
-                                        description = description,
-                                        isUrgent = isUrgent,
-                                        link = link,
-                                        timestampMillis = timeMillis
-                                    )
+                                adminNoticesMap[key] = NoticeItem(
+                                    id = doc.id,
+                                    title = title,
+                                    date = dateStr,
+                                    category = category,
+                                    description = description,
+                                    isUrgent = isUrgent,
+                                    link = link,
+                                    timestampMillis = timeMillis
                                 )
                             }
-                            if (list.isNotEmpty()) {
-                                val sorted = list.sortedByDescending { it.timestampMillis }
-                                _noticesFlow.value = sorted
-                                persistNotices(sorted)
+                            val toRemove = adminNoticesMap.keys.filter { it.startsWith("${sourcePrefix}_") && it !in currentSourceIds }
+                            toRemove.forEach { adminNoticesMap.remove(it) }
+                            publishMergedNotices()
+                        }
+                    }
+                }
+                db.collection("notices").addSnapshotListener { s, _ -> processNotices("notices", s) }
+                db.collection("notifications").addSnapshotListener { s, _ -> processNotices("notifications", s) }
+                db.collection("announcements").addSnapshotListener { s, _ -> processNotices("announcements", s) }
+
+                // Auto-generate real-time Test & Folder notices from live Firestore tests & folders
+                val processAutoTestNotices: (String, com.google.firebase.firestore.QuerySnapshot?) -> Unit = { prefix, snapshot ->
+                    if (snapshot != null) {
+                        repoScope.launch(Dispatchers.Default) {
+                            val seenKeys = mutableSetOf<String>()
+                            for (doc in snapshot.documents) {
+                                if (!FolderStructureSyncService.isDocApproved(doc)) continue
+                                val title = (doc.getString("title") ?: doc.getString("testTitle") ?: doc.getString("name") ?: "").trim()
+                                if (title.isBlank()) continue
+                                val examName = (doc.getString("examName") ?: doc.getString("category") ?: doc.getString("folderName") ?: "Competitive Exam").trim()
+                                val totalQ = (doc.get("totalQuestions") as? Number)?.toInt()
+                                    ?: (doc.get("questionCount") as? Number)?.toInt()
+                                    ?: (doc.get("questions") as? List<*>)?.size ?: 0
+                                val durationMin = (doc.get("durationMinutes") as? Number)?.toInt()
+                                    ?: (doc.get("duration") as? Number)?.toInt() ?: 0
+                                val timeMillis = try {
+                                    doc.getTimestamp("updatedAt")?.toDate()?.time
+                                        ?: doc.getTimestamp("createdAt")?.toDate()?.time
+                                        ?: (doc.get("updatedAt") as? Number)?.toLong()
+                                        ?: (doc.get("createdAt") as? Number)?.toLong()
+                                        ?: (doc.get("timestamp") as? Number)?.toLong()
+                                        ?: 0L
+                                } catch (_: Exception) { 0L }
+                                val effectiveTime = if (timeMillis > 0L) timeMillis else System.currentTimeMillis() - 3600_000L
+                                val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(effectiveTime))
+                                val key = "auto_test_${doc.id}"
+                                seenKeys.add(key)
+                                val detailsParts = mutableListOf<String>()
+                                if (examName.isNotBlank()) detailsParts.add("Folder: $examName")
+                                if (totalQ > 0) detailsParts.add("$totalQ Questions")
+                                if (durationMin > 0) detailsParts.add("$durationMin Mins")
+                                val desc = "New Test Uploaded: \"$title\" (${detailsParts.joinToString(" • ")}). Open the exam folder to attempt now!"
+
+                                autoContentNoticesMap[key] = NoticeItem(
+                                    id = key,
+                                    title = "New Test Live: $title",
+                                    date = dateStr,
+                                    category = "Test",
+                                    description = desc,
+                                    isUrgent = false,
+                                    link = null,
+                                    timestampMillis = effectiveTime
+                                )
+                            }
+                            if (prefix == "tests") {
+                                publishMergedNotices()
+                            } else {
+                                publishMergedNotices()
                             }
                         }
                     }
                 }
-                db.collection("notices").addSnapshotListener { s, _ -> processNotices(s) }
-                db.collection("notifications").addSnapshotListener { s, _ -> processNotices(s) }
+                db.collection("tests").addSnapshotListener { s, _ -> processAutoTestNotices("tests", s) }
+                db.collection("admin_submissions").addSnapshotListener { s, _ -> processAutoTestNotices("admin_submissions", s) }
+
+                val processAutoFolderNotices: (com.google.firebase.firestore.QuerySnapshot?) -> Unit = { snapshot ->
+                    if (snapshot != null) {
+                        repoScope.launch(Dispatchers.Default) {
+                            for (doc in snapshot.documents) {
+                                val isActive = doc.getBoolean("isActive") ?: doc.getBoolean("active") ?: true
+                                val isDeleted = doc.getBoolean("isDeleted") ?: doc.getBoolean("deleted") ?: false
+                                if (!isActive || isDeleted) continue
+                                val folderName = (doc.getString("name") ?: doc.getString("title") ?: doc.getString("folderName") ?: "").trim()
+                                if (folderName.isBlank()) continue
+                                val sectionName = (doc.getString("section") ?: doc.getString("category") ?: doc.getString("parentName") ?: "Exam Folder").trim()
+                                val timeMillis = try {
+                                    doc.getTimestamp("updatedAt")?.toDate()?.time
+                                        ?: doc.getTimestamp("createdAt")?.toDate()?.time
+                                        ?: (doc.get("updatedAt") as? Number)?.toLong()
+                                        ?: (doc.get("createdAt") as? Number)?.toLong()
+                                        ?: 0L
+                                } catch (_: Exception) { 0L }
+                                val effectiveTime = if (timeMillis > 0L) timeMillis else System.currentTimeMillis() - 7200_000L
+                                val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(effectiveTime))
+                                val key = "auto_folder_${doc.id}"
+                                val desc = "Exam Folder \"$folderName\" is available under $sectionName with updated test series, PYQs, and study materials."
+
+                                autoContentNoticesMap[key] = NoticeItem(
+                                    id = key,
+                                    title = "Folder Updated: $folderName",
+                                    date = dateStr,
+                                    category = "Folder",
+                                    description = desc,
+                                    isUrgent = false,
+                                    link = null,
+                                    timestampMillis = effectiveTime
+                                )
+                            }
+                            publishMergedNotices()
+                        }
+                    }
+                }
+                db.collection("exam_folders").addSnapshotListener { s, _ -> processAutoFolderNotices(s) }
+                db.collection("folders").addSnapshotListener { s, _ -> processAutoFolderNotices(s) }
 
                 // Real-time Video Sessions listener
                 val processVideos: (com.google.firebase.firestore.QuerySnapshot?) -> Unit = { snapshot ->
@@ -5202,131 +8227,15 @@ class AppRepository(private val context: Context) {
         val updated = (listOf(newNotice) + _noticesFlow.value.filter { it.title != title }).take(50)
         _noticesFlow.value = updated
         persistNotices(updated)
-
-        // Also push to Firestore notices collection if connection is active
-        try {
-            val data = hashMapOf(
-                "title" to title,
-                "category" to category,
-                "description" to description,
-                "isUrgent" to isUrgent,
-                "link" to (link ?: ""),
-                "timestamp" to com.google.firebase.Timestamp.now()
-            )
-            db.collection("notices").document("notice_${System.currentTimeMillis()}").set(data)
-        } catch (_: Exception) {}
     }
 
     private fun startNewContentAutoNotifier() {
-        var isFirstTests = true
-        var isFirstFolders = true
-        var isFirstVideos = true
-
-        try {
-            db.collection("admin_submissions").addSnapshotListener { snap, err ->
-                if (err == null && snap != null) {
-                    if (isFirstTests) {
-                        isFirstTests = false
-                    } else {
-                        for (dc in snap.documentChanges) {
-                            if (dc.type == com.google.firebase.firestore.DocumentChange.Type.ADDED ||
-                                dc.type == com.google.firebase.firestore.DocumentChange.Type.MODIFIED
-                            ) {
-                                val doc = dc.document
-                                if (!FolderStructureSyncService.isDocApproved(doc)) continue
-                                val title = doc.getString("title") ?: doc.getString("testTitle") ?: doc.getString("paperName") ?: "New Test Series"
-                                val exam = doc.getString("examName") ?: doc.getString("folderName") ?: "Competitive Exam"
-                                NotificationHelper.sendNotification(
-                                    context = context,
-                                    title = "📝 New Test Added: $title",
-                                    message = "A new test is now live for $exam. Attempt it now!",
-                                    channelId = NotificationHelper.CHANNEL_EXAM_ALERTS
-                                )
-                                addNoticeInternal(
-                                    title = "New Test Live: $title",
-                                    category = "TESTS",
-                                    description = "A new test series was published for $exam. Start practicing now!",
-                                    isUrgent = false,
-                                    link = "mock_tests"
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        try {
-            db.collection("app_directory").addSnapshotListener { snap, err ->
-                if (err == null && snap != null) {
-                    if (isFirstFolders) {
-                        isFirstFolders = false
-                    } else {
-                        for (dc in snap.documentChanges) {
-                            if (dc.type == com.google.firebase.firestore.DocumentChange.Type.ADDED) {
-                                val doc = dc.document
-                                val title = doc.getString("title") ?: doc.getString("name") ?: "New Exam Folder"
-                                NotificationHelper.sendNotification(
-                                    context = context,
-                                    title = "📁 New Exam Folder Added: $title",
-                                    message = "New study materials and practice sets have been added to this folder!",
-                                    channelId = NotificationHelper.CHANNEL_EXAM_ALERTS
-                                )
-                                addNoticeInternal(
-                                    title = "New Folder Added: $title",
-                                    category = "EXAMS",
-                                    description = "New exam folder $title added to study hierarchy.",
-                                    isUrgent = false,
-                                    link = "all_subjects"
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        try {
-            db.collection("video_sessions").addSnapshotListener { snap, err ->
-                if (err == null && snap != null) {
-                    if (isFirstVideos) {
-                        isFirstVideos = false
-                    } else {
-                        for (dc in snap.documentChanges) {
-                            if (dc.type == com.google.firebase.firestore.DocumentChange.Type.ADDED) {
-                                val doc = dc.document
-                                val title = doc.getString("title") ?: "Live Class"
-                                val link = doc.getString("link") ?: doc.getString("videoUrl") ?: ""
-                                NotificationHelper.sendNotification(
-                                    context = context,
-                                    title = "🎥 New Video Lecture: $title",
-                                    message = "A new video session is live now. Tap to watch!",
-                                    channelId = NotificationHelper.CHANNEL_EXAM_ALERTS
-                                )
-                                addNoticeInternal(
-                                    title = "New Video Session: $title",
-                                    category = "VIDEOS",
-                                    description = "New video lecture available now. Tap to watch directly.",
-                                    isUrgent = false,
-                                    link = link.ifBlank { "videos" }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
+        // Handled locally via existing snapshot listeners without attaching duplicate Firestore listeners
+        // or writing notice documents back to Firestore on every snapshot event.
     }
 
     private fun startDailyStudyNotificationScheduler() {
-        repoScope.launch(Dispatchers.Default) {
-            while (true) {
-                try {
-                    checkAndSendStudyNotifications()
-                } catch (_: Exception) {}
-                kotlinx.coroutines.delay(180000L) // check every 3 minutes
-            }
-        }
+        // Automatic background notification loop disabled so opening the app never triggers unwanted vibrations or popups.
     }
 
     private fun checkAndSendStudyNotifications() {
@@ -5495,14 +8404,23 @@ class AppRepository(private val context: Context) {
         _testAttempts.value = updated
         persistTestAttempts(updated)
 
-        // Integer points based on total questions in test (100 Qs -> 25 pts, 50 Qs -> 12 pts, no fractions)
-        val earnedPoints = (enrichedRecord.totalQuestions / 4).coerceAtLeast(1)
+        // Diamonds earned proportionally by total questions in test (100 Qs -> 25 Diamonds, 50 Qs -> 12.5, etc.)
+        // Fractional internally, displayed as integer (no decimal points shown in UI).
+        val exactEarnedDiamonds = (enrichedRecord.totalQuestions * 25.0) / 100.0
+        val earnedPoints = exactEarnedDiamonds.toInt()
         val attemptedQuestionsCount = (enrichedRecord.correctCount + enrichedRecord.incorrectCount).coerceIn(0, enrichedRecord.totalQuestions)
         val unattemptedQuestionsCount = (enrichedRecord.totalQuestions - attemptedQuestionsCount).coerceAtLeast(0)
 
-        // Award integer points / diamonds & streak
-        _userDiamonds.update { it + earnedPoints }
-        prefs.edit().putInt("user_diamonds", _userDiamonds.value).apply()
+        val nowMs = System.currentTimeMillis()
+        val newExactDiamonds = (_userDiamondsExact.value + exactEarnedDiamonds).coerceAtLeast(0.0)
+        _userDiamondsExact.value = newExactDiamonds
+        _userDiamonds.value = newExactDiamonds.toInt().coerceAtLeast(0)
+        prefs.edit()
+            .putFloat("user_diamonds_exact", newExactDiamonds.toFloat())
+            .putInt("user_diamonds", _userDiamonds.value)
+            .putLong("diamonds_updated_at_ms", nowMs)
+            .apply()
+        com.example.widget.WidgetHelper.updateAllWidgets(context)
 
         // Real-time Firestore sync to both users/{uid}/test_attempts and user_attempts
         try {
@@ -5556,6 +8474,9 @@ class AppRepository(private val context: Context) {
         } catch (e: Exception) {
             android.util.Log.w("AppRepository", "Failed to sync test attempt: ${e.message}")
         }
+
+        val studyMinsFromTest = maxOf(1, (enrichedRecord.timeSpentSeconds + 30) / 60)
+        addStudyMinutes(studyMinsFromTest)
 
         NotificationHelper.sendNotification(
             context,
@@ -5788,18 +8709,15 @@ class AppRepository(private val context: Context) {
         val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val todayStr = format.format(Date())
         val currentSet = _streakDates.value.toMutableSet()
-        val isNewDay = !currentSet.contains(todayStr)
+        val lastClaim = prefs.getString("last_streak_claim_date", null)
+        val isNewDay = !currentSet.contains(todayStr) || lastClaim != todayStr
         if (isNewDay) {
-            val lastClaim = prefs.getString("last_streak_claim_date", null)
-            val daysDiff = if (lastClaim != null) calculateDaysDifference(lastClaim, todayStr) else 1L
             val currentStreak = _userStreak.value
-
-            // Rule: Up to 2 off days allowed without breaking streak (daysDiff <= 3).
-            // Breaks only on 3 consecutive days absent without claiming (daysDiff >= 4).
-            val newStreak = if (daysDiff >= 4L) {
-                1
-            } else {
-                (currentStreak + 1).coerceAtLeast(1)
+            val newStreak = when {
+                lastClaim == null -> 1
+                lastClaim == todayStr -> currentStreak.coerceAtLeast(1)
+                isStreakContinuousBetween(lastClaim, todayStr) -> (currentStreak + 1).coerceAtLeast(1)
+                else -> 1
             }
 
             currentSet.add(todayStr)
@@ -5812,12 +8730,6 @@ class AppRepository(private val context: Context) {
                 .apply()
 
             com.example.widget.WidgetHelper.updateAllWidgets(context)
-
-            NotificationHelper.sendNotification(
-                context,
-                "🔥 Streak Claimed!",
-                "Day $newStreak streak claimed! Keep the study momentum burning!"
-            )
             syncUserDataToFirestore()
             syncDailyRecordToFirestore(todayStr)
             return true
@@ -5962,53 +8874,56 @@ class AppRepository(private val context: Context) {
     }
 
     fun logFocusSession(minutes: Int, subject: String) {
-        val currentMap = _subjectMinutesMap.value.toMutableMap()
-        val existing = currentMap[subject] ?: getSubjectMinutes(subject)
-        currentMap[subject] = existing + minutes
-        _subjectMinutesMap.value = currentMap
-
-        try {
-            val obj = org.json.JSONObject()
-            currentMap.forEach { (k, v) -> obj.put(k, v) }
-            prefs.edit().putString("subject_minutes_json", obj.toString()).apply()
-        } catch (_: Exception) {}
-
-        when (subject.lowercase().trim()) {
-            "math" -> {
-                _mathMinutes.update { it + minutes }
-                prefs.edit().putInt("math_minutes", _mathMinutes.value).apply()
-            }
-            "history" -> {
-                _historyMinutes.update { it + minutes }
-                prefs.edit().putInt("history_minutes", _historyMinutes.value).apply()
-            }
-            "english" -> {
-                _englishMinutes.update { it + minutes }
-                prefs.edit().putInt("english_minutes", _englishMinutes.value).apply()
-            }
-            else -> {
-                _englishMinutes.update { it + minutes }
-                prefs.edit().putInt("english_minutes", _englishMinutes.value).apply()
-            }
-        }
-        addStudyMinutes(minutes)
-        _userDiamonds.update { it + (minutes * 2) }
-        prefs.edit().putInt("user_diamonds", _userDiamonds.value).apply()
-
-        NotificationHelper.sendNotification(
-            context,
-            "🎉 Study Session Complete!",
-            "Great job! You studied $subject for $minutes min. Earned ${minutes * 2} Diamonds!"
-        )
-        syncUserDataToFirestore()
-        val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-        syncDailyRecordToFirestore(todayStr)
+        if (minutes <= 0) return
+        logFocusSessionSeconds(minutes * 60, subject)
     }
 
     fun logFocusSessionSeconds(seconds: Int, subject: String) {
         if (seconds <= 0) return
-        val calculatedMinutes = maxOf(1, (seconds + 30) / 60)
-        logFocusSession(calculatedMinutes, subject)
+        val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val currentSecMap = _subjectSecondsMap.value.toMutableMap()
+        val newTotalSecs = (currentSecMap[subject] ?: 0) + seconds
+        currentSecMap[subject] = newTotalSecs
+        _subjectSecondsMap.value = currentSecMap
+
+        try {
+            val secObj = org.json.JSONObject()
+            currentSecMap.forEach { (k, v) -> secObj.put(k, v) }
+            prefs.edit()
+                .putString("subject_seconds_date", todayStr)
+                .putString("subject_seconds_json", secObj.toString())
+                .apply()
+        } catch (_: Exception) {}
+
+        val currentMinMap = _subjectMinutesMap.value.toMutableMap()
+        currentMinMap[subject] = newTotalSecs / 60
+        _subjectMinutesMap.value = currentMinMap
+
+        try {
+            val minObj = org.json.JSONObject()
+            currentMinMap.forEach { (k, v) -> minObj.put(k, v) }
+            prefs.edit().putString("subject_minutes_json", minObj.toString()).apply()
+        } catch (_: Exception) {}
+
+        val addedWholeMinutes = seconds / 60
+        if (addedWholeMinutes > 0) {
+            when (subject.lowercase().trim()) {
+                "math" -> {
+                    _mathMinutes.update { it + addedWholeMinutes }
+                    prefs.edit().putInt("math_minutes", _mathMinutes.value).apply()
+                }
+                "history" -> {
+                    _historyMinutes.update { it + addedWholeMinutes }
+                    prefs.edit().putInt("history_minutes", _historyMinutes.value).apply()
+                }
+                else -> {
+                    _englishMinutes.update { it + addedWholeMinutes }
+                    prefs.edit().putInt("english_minutes", _englishMinutes.value).apply()
+                }
+            }
+        }
+        syncUserDataToFirestore()
+        syncDailyRecordToFirestore(todayStr)
     }
 
     // Persistent Focus Timer State (Defaults to 0:00, persists across app closes until manually stopped)
@@ -6066,14 +8981,11 @@ class AppRepository(private val context: Context) {
     }
 
     fun pauseFocusTimerPersistent(secondsLeft: Int) {
-        val updatedMins = (secondsLeft / 60).coerceAtLeast(1)
         _savedFocusSecondsLeft.value = secondsLeft
-        _savedFocusSelectedMinutes.value = updatedMins
         _savedFocusIsRunning.value = false
         _focusEndTimestampMs.value = 0L
         prefs.edit()
             .putInt("saved_focus_seconds_left", secondsLeft)
-            .putInt("saved_focus_selected_minutes", updatedMins)
             .putBoolean("saved_focus_is_running", false)
             .putLong("focus_end_timestamp_ms", 0L)
             .apply()
@@ -6212,15 +9124,17 @@ class AppRepository(private val context: Context) {
         }
 
         // Update last message in directChatUsers
+        val previewText = stripAttachmentPayloadPreview(text)
         _directChatUsers.update { list ->
             list.map {
-                if (it.id == userId) it.copy(lastMessage = text, lastMessageTime = "Just now") else it
+                if (it.id == userId) it.copy(lastMessage = previewText, lastMessageTime = "Just now") else it
             }
         }
 
         // Save real message in Firestore for authenticated chat
         try {
             val currentUid = getEffectiveUserId()
+            val nowMs = System.currentTimeMillis()
             val chatId = if (currentUid < userId) "${currentUid}_${userId}" else "${userId}_${currentUid}"
             val msgDoc = mapOf(
                 "id" to userMsg.id,
@@ -6229,6 +9143,7 @@ class AppRepository(private val context: Context) {
                 "recipientId" to userId,
                 "text" to text,
                 "timestamp" to Timestamp.now(),
+                "timestampMs" to nowMs,
                 "replySender" to replySender,
                 "replyText" to replyText
             )
@@ -6252,6 +9167,89 @@ class AppRepository(private val context: Context) {
 
     private val _chatSoundVibrationEnabled = MutableStateFlow(prefs.getBoolean("chat_sound_vibration_enabled", true))
     val chatSoundVibrationEnabled: StateFlow<Boolean> = _chatSoundVibrationEnabled.asStateFlow()
+
+    private val defaultQuickChips = listOf(
+        "Daily Target done? 🎯",
+        "Share mock score 📊",
+        "Doubt in Maths? 📐",
+        "Polity Quiz ready? 📚",
+        "Let's focus 25m ⏱️"
+    )
+
+    private fun loadSavedQuickChips(): List<String> {
+        val raw = prefs.getString("chat_custom_quick_chips_v1", null) ?: return defaultQuickChips
+        return try {
+            val arr = org.json.JSONArray(raw)
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotBlank()) list.add(item)
+            }
+            if (list.isEmpty()) defaultQuickChips else list
+        } catch (_: Exception) {
+            defaultQuickChips
+        }
+    }
+
+    private fun persistQuickChips(chips: List<String>) {
+        val arr = org.json.JSONArray()
+        chips.forEach { if (it.isNotBlank()) arr.put(it.trim()) }
+        prefs.edit().putString("chat_custom_quick_chips_v1", arr.toString()).apply()
+    }
+
+    private val _chatCustomQuickChips = MutableStateFlow(loadSavedQuickChips())
+    val chatCustomQuickChips: StateFlow<List<String>> = _chatCustomQuickChips.asStateFlow()
+
+    fun addCustomQuickChip(chip: String) {
+        val clean = chip.trim()
+        if (clean.isBlank()) return
+        val updated = (_chatCustomQuickChips.value + clean).distinct()
+        _chatCustomQuickChips.value = updated
+        persistQuickChips(updated)
+    }
+
+    fun updateCustomQuickChip(index: Int, newText: String) {
+        val clean = newText.trim()
+        if (clean.isBlank()) return
+        val current = _chatCustomQuickChips.value.toMutableList()
+        if (index in current.indices) {
+            current[index] = clean
+            _chatCustomQuickChips.value = current
+            persistQuickChips(current)
+        }
+    }
+
+    fun removeCustomQuickChip(index: Int) {
+        val current = _chatCustomQuickChips.value.toMutableList()
+        if (index in current.indices) {
+            current.removeAt(index)
+            _chatCustomQuickChips.value = current
+            persistQuickChips(current)
+        }
+    }
+
+    fun resetCustomQuickChips() {
+        _chatCustomQuickChips.value = defaultQuickChips
+        prefs.edit().remove("chat_custom_quick_chips_v1").apply()
+    }
+
+    fun stripAttachmentPayloadPreview(rawText: String): String {
+        val line1 = rawText
+            .substringBefore("\n[[SCORECARD_DATA:")
+            .substringBefore("\n[[PHOTO_DATA:")
+            .substringBefore("\n[[PDF_DATA:")
+            .substringBefore("\n[[PDF_URI:")
+            .substringBefore("\n[[VOICE_DATA:")
+            .substringBefore("\n[[VOICE_URI:")
+            .trim()
+        return when {
+            line1.startsWith("📷 [Photo Shared]") -> "📷 Photo Shared"
+            line1.startsWith("📄 [PDF Note Shared:") -> line1.lineSequence().firstOrNull() ?: "📄 PDF Note Shared"
+            line1.startsWith("🎙️ Voice Note") -> line1.lineSequence().firstOrNull() ?: "🎙️ Voice Note"
+            line1.startsWith("📊 [Test Score Card:") -> line1.lineSequence().firstOrNull() ?: "📊 Test Score Card"
+            else -> line1
+        }
+    }
 
     private val notifiedChatMessageIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val activeChatListeners = java.util.concurrent.ConcurrentHashMap<String, com.google.firebase.firestore.ListenerRegistration>()
@@ -6305,13 +9303,21 @@ class AppRepository(private val context: Context) {
                     if (err == null && snap != null) {
                         val liveCurrentUid = getEffectiveUserId()
                         if (isUserBlocked(otherUserId)) return@addSnapshotListener
+                        val clearedTs = prefs.getLong("chat_cleared_ts_${liveCurrentUid}_${otherUserId}", 0L)
+                        val deletedMsgIds = prefs.getStringSet("chat_deleted_msg_ids_${liveCurrentUid}_${otherUserId}", emptySet()) ?: emptySet()
+
                         val msgs = snap.documents.mapNotNull { doc ->
+                            if (doc.id in deletedMsgIds) return@mapNotNull null
                             val senderId = doc.getString("senderId") ?: ""
                             if (isUserBlocked(senderId)) return@mapNotNull null
                             val senderName = doc.getString("senderName") ?: "User"
                             val text = doc.getString("text") ?: ""
                             val isFromUser = (senderId == liveCurrentUid)
                             val ts = doc.getTimestamp("timestamp")?.toDate()
+                            val docTimeMs = ts?.time ?: doc.getLong("timestampMs") ?: 0L
+                            if (clearedTs > 0L && (docTimeMs == 0L || docTimeMs <= clearedTs)) {
+                                return@mapNotNull null
+                            }
                             val formattedTime = if (ts != null) {
                                 java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(ts)
                             } else "Just now"
@@ -6324,7 +9330,7 @@ class AppRepository(private val context: Context) {
                                     NotificationHelper.sendNotification(
                                         context = context,
                                         title = "💬 $senderName sent you a message",
-                                        message = text
+                                        message = stripAttachmentPayloadPreview(text)
                                     )
                                 }
                             }
@@ -6336,24 +9342,28 @@ class AppRepository(private val context: Context) {
                                 isFromUser = isFromUser,
                                 timestamp = formattedTime,
                                 replyToSender = doc.getString("replySender"),
-                                replyToText = doc.getString("replyText")
+                                replyToText = doc.getString("replyText"),
+                                isEdited = doc.getBoolean("isEdited") ?: false
                             )
                         }
                         isFirstSnapshot = false
                         // While taking a test, hold off live chat distractions until test is done
-                        if (msgs.isNotEmpty() && !isUserInDoNotDisturbTestMode()) {
+                        if (!isUserInDoNotDisturbTestMode()) {
                             _directMessages.update { map ->
                                 map + (otherUserId to msgs)
                             }
-                            val lastMsg = msgs.last()
-                            _directChatUsers.update { list ->
-                                list.map { user ->
-                                    if (user.id == otherUserId) {
-                                        user.copy(
-                                            lastMessage = lastMsg.text,
-                                            lastMessageTime = lastMsg.timestamp
-                                        )
-                                    } else user
+                            if (msgs.isNotEmpty()) {
+                                val lastMsg = msgs.last()
+                                val previewText = stripAttachmentPayloadPreview(lastMsg.text)
+                                _directChatUsers.update { list ->
+                                    list.map { user ->
+                                        if (user.id == otherUserId) {
+                                            user.copy(
+                                                lastMessage = previewText,
+                                                lastMessageTime = lastMsg.timestamp
+                                            )
+                                        } else user
+                                    }
                                 }
                             }
                         }
@@ -6375,10 +9385,43 @@ class AppRepository(private val context: Context) {
     }
 
     fun deleteDirectMessage(userId: String, messageId: String) {
+        deleteDirectMessages(userId, listOf(messageId))
+    }
+
+    fun deleteDirectMessages(userId: String, messageIds: Collection<String>) {
+        if (messageIds.isEmpty()) return
+        val idsToRemove = messageIds.toSet()
+        val currentUid = getEffectiveUserId()
+        val deletedSet = (prefs.getStringSet("chat_deleted_msg_ids_${currentUid}_${userId}", emptySet()) ?: emptySet()).toMutableSet()
+        deletedSet.addAll(idsToRemove)
+        prefs.edit().putStringSet("chat_deleted_msg_ids_${currentUid}_${userId}", deletedSet).apply()
+
+        var remainingLastText = ""
+        var remainingLastTime = ""
         _directMessages.update { map ->
             val list = map[userId] ?: return@update map
-            map + (userId to list.filterNot { it.id == messageId })
+            val updatedList = list.filterNot { it.id in idsToRemove }
+            remainingLastText = updatedList.lastOrNull()?.text?.let { stripAttachmentPayloadPreview(it) } ?: ""
+            remainingLastTime = updatedList.lastOrNull()?.timestamp ?: ""
+            map + (userId to updatedList)
         }
+        _directChatUsers.update { list ->
+            list.map {
+                if (it.id == userId) {
+                    it.copy(
+                        lastMessage = remainingLastText,
+                        lastMessageTime = remainingLastTime
+                    )
+                } else it
+            }
+        }
+        try {
+            val chatId = if (currentUid < userId) "${currentUid}_${userId}" else "${userId}_${currentUid}"
+            val messagesRef = db.collection("direct_chats").document(chatId).collection("messages")
+            idsToRemove.forEach { msgId ->
+                messagesRef.document(msgId).delete()
+            }
+        } catch (_: Exception) {}
     }
 
     fun editDirectMessage(userId: String, messageId: String, newText: String) {
@@ -6560,9 +9603,18 @@ class AppRepository(private val context: Context) {
         return userId in myBlockedSet
     }
 
+    fun isFriendDeleted(userId: String): Boolean {
+        if (userId.isBlank()) return false
+        val currentUid = getEffectiveUserId()
+        val myDeletedSet = prefs.getStringSet("chat_deleted_friends_v2_$currentUid", emptySet()) ?: emptySet()
+        return userId in myDeletedSet
+    }
+
     fun blockUser(userId: String) {
         val currentUid = getEffectiveUserId()
         if (userId.isBlank() || userId == currentUid) return
+        _directChatUsers.value.find { it.id == userId }?.let { saveKnownUserMetadata(it, currentUid) }
+
         val currentSet = (prefs.getStringSet("chat_blocked_v2_$currentUid", emptySet()) ?: emptySet()).toMutableSet()
         currentSet.add(userId)
         prefs.edit().putStringSet("chat_blocked_v2_$currentUid", currentSet).apply()
@@ -6574,6 +9626,7 @@ class AppRepository(private val context: Context) {
         _directChatUsers.update { list ->
             list.filterNot { it.id == userId }
         }
+        refreshBlockedAndDeletedLists(currentUid)
     }
 
     fun unblockUser(userId: String) {
@@ -6581,18 +9634,73 @@ class AppRepository(private val context: Context) {
         val currentSet = (prefs.getStringSet("chat_blocked_v2_$currentUid", emptySet()) ?: emptySet()).toMutableSet()
         currentSet.remove(userId)
         prefs.edit().putStringSet("chat_blocked_v2_$currentUid", currentSet).apply()
+        refreshBlockedAndDeletedLists(currentUid)
         rebuildDirectChatUsersFromSnapshots()
     }
 
+    fun deleteFriend(userId: String) {
+        val currentUid = getEffectiveUserId()
+        if (userId.isBlank() || userId == currentUid) return
+        _directChatUsers.value.find { it.id == userId }?.let { saveKnownUserMetadata(it, currentUid) }
+
+        val currentDeleted = (prefs.getStringSet("chat_deleted_friends_v2_$currentUid", emptySet()) ?: emptySet()).toMutableSet()
+        currentDeleted.add(userId)
+        prefs.edit().putStringSet("chat_deleted_friends_v2_$currentUid", currentDeleted).apply()
+
+        val chatId = if (currentUid < userId) "${currentUid}_${userId}" else "${userId}_${currentUid}"
+        activeChatListeners.remove(chatId)?.remove()
+
+        _directChatUsers.update { list ->
+            list.filterNot { it.id == userId }
+        }
+        refreshBlockedAndDeletedLists(currentUid)
+    }
+
+    fun restoreDeletedFriend(userId: String) {
+        val currentUid = getEffectiveUserId()
+        val currentDeleted = (prefs.getStringSet("chat_deleted_friends_v2_$currentUid", emptySet()) ?: emptySet()).toMutableSet()
+        currentDeleted.remove(userId)
+        prefs.edit().putStringSet("chat_deleted_friends_v2_$currentUid", currentDeleted).apply()
+        persistChatRequestStatus(userId, ChatRequestStatus.ACCEPTED)
+        refreshBlockedAndDeletedLists(currentUid)
+        rebuildDirectChatUsersFromSnapshots()
+        startListeningToChatMessages(userId)
+    }
+
     fun clearChatHistory(userId: String) {
+        val currentUid = getEffectiveUserId()
+        val nowMs = System.currentTimeMillis()
+        val existingMsgIds = _directMessages.value[userId]?.map { it.id }?.toSet() ?: emptySet()
+        val deletedSet = (prefs.getStringSet("chat_deleted_msg_ids_${currentUid}_${userId}", emptySet()) ?: emptySet()).toMutableSet()
+        deletedSet.addAll(existingMsgIds)
+
+        prefs.edit()
+            .putLong("chat_cleared_ts_${currentUid}_${userId}", nowMs)
+            .putStringSet("chat_deleted_msg_ids_${currentUid}_${userId}", deletedSet)
+            .apply()
+
         _directMessages.update { map ->
-            map - userId
+            map + (userId to emptyList())
         }
         _directChatUsers.update { list ->
             list.map {
                 if (it.id == userId) it.copy(lastMessage = "Chat cleared", unreadCount = 0) else it
             }
         }
+
+        // Permanently delete all message documents in Firestore for this chat
+        try {
+            val chatId = if (currentUid < userId) "${currentUid}_${userId}" else "${userId}_${currentUid}"
+            val msgsCol = db.collection("direct_chats").document(chatId).collection("messages")
+            existingMsgIds.forEach { msgId ->
+                try { msgsCol.document(msgId).delete() } catch (_: Exception) {}
+            }
+            msgsCol.get().addOnSuccessListener { snap ->
+                snap?.documents?.forEach { doc ->
+                    try { doc.reference.delete() } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     fun startOrGetDirectChat(userId: String, name: String, username: String, targetExam: String): DirectChatUser {

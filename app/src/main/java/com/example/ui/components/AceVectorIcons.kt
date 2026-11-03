@@ -126,35 +126,64 @@ fun resolveFolderIconType(iconType: String, folderName: String = ""): String {
             cleanExplicit == "trophy" -> "trophy"
 
         combined.contains("math") || combined.contains("quant") || combined.contains("arith") ||
-            combined.contains("algebra") || combined.contains("geometry") || combined.contains("गणित") ||
-            cleanExplicit == "pi" || cleanExplicit == "calculate" -> "calculate"
+            combined.contains("algebra") || combined.contains("geometry") || combined.contains("trigo") ||
+            combined.contains("mensuration") || combined.contains("number system") || combined.contains("data interpretation") ||
+            combined.contains("गणित") || cleanExplicit == "pi" || cleanExplicit == "calculate" -> "calculate"
 
         combined.contains("reason") || combined.contains("logic") || combined.contains("aptitude") ||
-            combined.contains("mental") || combined.contains("रीजनिंग") || combined.contains("तर्कशक्ति") ||
+            combined.contains("mental") || combined.contains("puzzle") || combined.contains("syllogism") ||
+            combined.contains("रीजनिंग") || combined.contains("तर्कशक्ति") ||
             cleanExplicit == "brain" || cleanExplicit == "psychology" -> "psychology"
 
-        combined.contains("geo") || combined.contains("भूगोल") || cleanExplicit == "globe" -> "globe"
-        combined.contains("hist") || combined.contains("इतिहास") || cleanExplicit == "helmet" -> "helmet"
-        combined.contains("bio") || combined.contains("जीव") || cleanExplicit == "dna" -> "dna"
-        combined.contains("chem") || combined.contains("रसायन") || cleanExplicit == "flask" -> "flask"
-        combined.contains("phys") || combined.contains("science") || combined.contains("विज्ञान") ||
-            cleanExplicit == "atom" || cleanExplicit == "science" -> "atom"
+        combined.contains("geo") || combined.contains("map") || combined.contains("atlas") ||
+            combined.contains("world") || combined.contains("solar") || combined.contains("भूगोल") ||
+            cleanExplicit == "globe" -> "globe"
 
-        combined.contains("gk") || combined.contains("general knowledge") || combined.contains("current") ||
-            combined.contains("affair") || combined.contains("static") || combined.contains("punjab") ||
-            combined.contains("haryana") || combined.contains("rajasthan") || combined.contains("bihar") ||
-            combined.contains("up ") || combined.contains("mp ") || combined.contains("सामान्य ज्ञान") ||
+        combined.contains("hist") || combined.contains("ancient") || combined.contains("medieval") ||
+            combined.contains("modern india") || combined.contains("freedom") || combined.contains("culture") ||
+            combined.contains("art") || combined.contains("इतिहास") || cleanExplicit == "helmet" -> "helmet"
+
+        combined.contains("bio") || combined.contains("zoology") || combined.contains("botany") ||
+            combined.contains("anatomy") || combined.contains("life science") || combined.contains("जीव") ||
+            cleanExplicit == "dna" -> "dna"
+
+        combined.contains("chem") || combined.contains("organic") || combined.contains("inorganic") ||
+            combined.contains("periodic") || combined.contains("रसायन") || cleanExplicit == "flask" -> "flask"
+
+        combined.contains("phys") || combined.contains("general science") || combined.contains("science") ||
+            combined.contains("mechanics") || combined.contains("optics") || combined.contains("विज्ञान") ||
+            combined.contains("भौतिक") || cleanExplicit == "atom" || cleanExplicit == "science" -> "atom"
+
+        combined.contains("gk") || combined.contains("general knowledge") || combined.contains("general awareness") ||
+            combined.contains("current") || combined.contains("affair") || combined.contains("static") ||
+            combined.contains("punjab") || combined.contains("haryana") || combined.contains("rajasthan") ||
+            combined.contains("bihar") || combined.contains("up ") || combined.contains("mp ") ||
+            combined.contains("india") || combined.contains("सामान्य ज्ञान") ||
             combined.contains("करंट") || cleanExplicit == "landmark" -> "landmark"
 
-        combined.contains("english") || combined.contains("hindi") || combined.contains("punjabi") ||
-            combined.contains("grammar") || combined.contains("vocab") || combined.contains("हिंदी") ||
-            combined.contains("पंजाबी") || combined.contains("अंग्रेजी") || cleanExplicit == "book" -> "book"
+        combined.contains("english") || combined.contains("vocab") || combined.contains("comprehension") ||
+            combined.contains("literature") || combined.contains("अंग्रेजी") -> "book"
+
+        combined.contains("hindi") || combined.contains("punjabi") || combined.contains("sanskrit") ||
+            combined.contains("grammar") || combined.contains("language") || combined.contains("हिंदी") ||
+            combined.contains("पंजाबी") || combined.contains("व्याकरण") -> "certificate"
+
+        combined.contains("pedagogy") || combined.contains("child") || combined.contains("cdp") ||
+            combined.contains("teaching aptitude") || combined.contains("बाल विकास") -> "school"
+
+        combined.contains("practice") || combined.contains("short") || combined.contains("quiz") ||
+            combined.contains(" प्रैक्टिस") -> "trophy"
+
+        combined.contains("note") || combined.contains("pdf") || combined.contains("material") ||
+            combined.contains("नोट्स") -> "book"
 
         else -> {
-            // For any custom/new exam folder added by the user that doesn't match a specific keyword,
-            // pick a rich exam emblem deterministically so every folder has a distinct, attractive icon.
             if (cleanName.isNotBlank()) {
-                val fallbackIcons = listOf("folder", "shield", "certificate", "trophy", "clipboard", "columns", "building", "book")
+                val fallbackIcons = listOf(
+                    "atom", "globe", "calculate", "psychology", "helmet",
+                    "gavel", "rupee", "dna", "flask", "landmark",
+                    "computer", "leaf", "book", "rocket", "shield", "certificate"
+                )
                 val idx = kotlin.math.abs(cleanName.hashCode()) % fallbackIcons.size
                 fallbackIcons[idx]
             } else {

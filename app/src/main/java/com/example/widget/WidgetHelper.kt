@@ -38,7 +38,7 @@ object WidgetHelper {
         val userName = prefs.getString("user_name", "Aman Deep") ?: "Aman Deep"
         val userGoal = prefs.getString("user_goal", "UPSC") ?: "UPSC"
         val streak = prefs.getInt("user_streak", 12)
-        val diamonds = prefs.getInt("user_diamonds", 450)
+        val diamonds = prefs.getInt("user_diamonds", 0)
         val todayFocusMinutes = prefs.getInt("today_focus_minutes", 45)
         val isTodayCompleted = prefs.getBoolean("today_checked_in", true)
 

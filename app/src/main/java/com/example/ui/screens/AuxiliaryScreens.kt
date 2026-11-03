@@ -43,9 +43,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.AdBanner
 import com.example.data.AppRepository
+import com.example.data.NoticeItem
 import com.example.ui.components.bouncyClick
 import com.example.ui.theme.*
 
@@ -184,14 +186,25 @@ fun NoticeBoardScreen(
     val notices by repository.noticesFlow.collectAsState()
     val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf("All") }
+    var selectedNoticeForPopup by remember { mutableStateOf<NoticeItem?>(null) }
 
-    val categories = remember(notices) {
-        listOf("All") + notices.map { it.category }.distinct().filter { it.isNotBlank() }
+    // Fixed 4 tabs: All, Test, Folder (instead of Exam), Notice
+    val categories = remember {
+        listOf("All", "Test", "Folder", "Notice")
+    }
+
+    fun mapNoticeTabCategory(rawCat: String): String {
+        val lower = rawCat.trim().lowercase()
+        return when {
+            lower.contains("test") || lower.contains("mock") || lower.contains("quiz") -> "Test"
+            lower.contains("folder") || lower.contains("exam") || lower.contains("batch") -> "Folder"
+            else -> "Notice"
+        }
     }
 
     val filteredNotices = remember(notices, selectedCategory) {
         if (selectedCategory == "All") notices
-        else notices.filter { it.category.equals(selectedCategory, ignoreCase = true) }
+        else notices.filter { mapNoticeTabCategory(it.category).equals(selectedCategory, ignoreCase = true) }
     }
 
     Column(
@@ -233,7 +246,7 @@ fun NoticeBoardScreen(
                     color = AceTextDark
                 )
                 Text(
-                    text = "Live notices, test uploads & exam updates",
+                    text = "Live notices, test uploads & folder updates",
                     fontSize = 12.sp,
                     color = Color(0xFF64748B)
                 )
@@ -257,7 +270,7 @@ fun NoticeBoardScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "LIVE • ${notices.size}",
+                        text = "LIVE • ${filteredNotices.size}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF166534)
@@ -277,6 +290,9 @@ fun NoticeBoardScreen(
         ) {
             categories.forEach { cat ->
                 val isSelected = selectedCategory.equals(cat, ignoreCase = true)
+                val countForCat = if (cat == "All") notices.size else notices.count {
+                    mapNoticeTabCategory(it.category).equals(cat, ignoreCase = true)
+                }
                 Box(
                     modifier = Modifier
                         .padding(bottom = 3.dp)
@@ -301,7 +317,7 @@ fun NoticeBoardScreen(
                         )
                     ) {
                         Text(
-                            text = cat,
+                            text = if (countForCat > 0) "$cat ($countForCat)" else cat,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                             color = if (isSelected) Color.White else Color(0xFF334155),
@@ -357,7 +373,7 @@ fun NoticeBoardScreen(
                             }
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "No Notices in This Category",
+                                text = "No Notices in '$selectedCategory'",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AceTextDark,
@@ -365,7 +381,7 @@ fun NoticeBoardScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Admin dwara update push hote hi yahan instant live display hoga.",
+                                text = "Jab AdminX se koi naya Test, Folder ya Notice push hoga, wo yahan real-time me dikhega.",
                                 fontSize = 12.5.sp,
                                 color = Color(0xFF64748B),
                                 textAlign = TextAlign.Center
@@ -381,18 +397,17 @@ fun NoticeBoardScreen(
             ) {
                 items(filteredNotices, key = { it.id }) { notice ->
                     val isUrgent = notice.isUrgent
-                    val categoryUpper = notice.category.uppercase()
+                    val normalizedCategory = mapNoticeTabCategory(notice.category)
+                    val categoryUpper = normalizedCategory.uppercase()
 
                     // Determine Category Icon & Palette
                     val (categoryIcon, categoryBg, categoryFg) = when {
-                        categoryUpper.contains("TEST") || categoryUpper.contains("EXAM") || categoryUpper.contains("MOCK") ->
+                        categoryUpper == "TEST" ->
                             Triple(Icons.Default.Quiz, Color(0xFFDCFCE7), Color(0xFF166534))
-                        categoryUpper.contains("ALERT") || categoryUpper.contains("URGENT") || isUrgent ->
+                        categoryUpper == "FOLDER" ->
+                            Triple(Icons.Default.Folder, Color(0xFFE0F2FE), Color(0xFF0369A1))
+                        isUrgent ->
                             Triple(Icons.Default.WarningAmber, Color(0xFFFFE4E6), Color(0xFFBE123C))
-                        categoryUpper.contains("NOTE") || categoryUpper.contains("STUDY") || categoryUpper.contains("PDF") ->
-                            Triple(Icons.Default.MenuBook, Color(0xFFFEF3C7), Color(0xFFB45309))
-                        categoryUpper.contains("VIDEO") || categoryUpper.contains("CLASS") ->
-                            Triple(Icons.Default.PlayCircle, Color(0xFFE0F2FE), Color(0xFF0369A1))
                         else ->
                             Triple(Icons.Default.Campaign, Color(0xFFEDE9FE), Color(0xFF6D28D9))
                     }
@@ -402,6 +417,7 @@ fun NoticeBoardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 4.dp)
+                            .bouncyClick { selectedNoticeForPopup = notice }
                     ) {
                         // Extruded Bottom Bevel Shadow
                         Box(
@@ -453,7 +469,7 @@ fun NoticeBoardScreen(
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
                                                 Text(
-                                                    text = notice.category.uppercase(),
+                                                    text = normalizedCategory.uppercase(),
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = categoryFg
@@ -525,18 +541,19 @@ fun NoticeBoardScreen(
                                     lineHeight = 22.sp
                                 )
 
-                                // Notice Description
+                                // Notice Description Preview
                                 if (notice.description.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = notice.description,
                                         fontSize = 13.sp,
                                         color = Color(0xFF475569),
-                                        lineHeight = 19.sp
+                                        lineHeight = 19.sp,
+                                        maxLines = 3
                                     )
                                 }
 
-                                // Actions Bar (Open Link + Share)
+                                // Actions Bar (View Notice Details Popup Button + Share)
                                 Spacer(modifier = Modifier.height(12.dp))
                                 HorizontalDivider(color = Color(0xFFF1F5F9))
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -546,63 +563,44 @@ fun NoticeBoardScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (!notice.link.isNullOrBlank()) {
-                                        // 3D Tactile Open Link Button
+                                    // Always show 3D Tactile "View Notice Details" Button -> opens Popup Modal
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(bottom = 2.dp)
+                                            .bouncyClick {
+                                                selectedNoticeForPopup = notice
+                                            }
+                                    ) {
                                         Box(
                                             modifier = Modifier
-                                                .padding(bottom = 2.dp)
-                                                .bouncyClick {
-                                                    val url = notice.link
-                                                    if (url.startsWith("http://") || url.startsWith("https://")) {
-                                                        try {
-                                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                            }
-                                                            context.startActivity(intent)
-                                                        } catch (e: Exception) {
-                                                            Toast.makeText(context, "Opening: $url", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    }
-                                                }
+                                                .matchParentSize()
+                                                .offset(y = 2.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFF166534))
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = AceGreenDark
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .matchParentSize()
-                                                    .offset(y = 2.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(Color(0xFF166534))
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = AceGreenDark
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.OpenInNew,
-                                                        contentDescription = null,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = "View Notice Details ↗",
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color.White
-                                                    )
-                                                }
+                                                Icon(
+                                                    imageVector = Icons.Default.Visibility,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "View Notice Details",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
                                             }
                                         }
-                                    } else {
-                                        Text(
-                                            text = "Official Academic Notice",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFF94A3B8)
-                                        )
                                     }
 
                                     // Share Notice Button
@@ -635,6 +633,244 @@ fun NoticeBoardScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= NOTICE DETAILS POPUP MODAL =================
+    val popupNotice = selectedNoticeForPopup
+    if (popupNotice != null) {
+        val normCat = mapNoticeTabCategory(popupNotice.category)
+        val (catIcon, catBg, catFg) = when (normCat.uppercase()) {
+            "TEST" -> Triple(Icons.Default.Quiz, Color(0xFFDCFCE7), Color(0xFF166534))
+            "FOLDER" -> Triple(Icons.Default.Folder, Color(0xFFE0F2FE), Color(0xFF0369A1))
+            else -> Triple(Icons.Default.Campaign, Color(0xFFEDE9FE), Color(0xFF6D28D9))
+        }
+
+        Dialog(
+            onDismissRequest = { selectedNoticeForPopup = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .padding(bottom = 5.dp)
+            ) {
+                // 3D Bottom Bevel
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .offset(y = 5.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF94A3B8))
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.White,
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFE2E8F0)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(20.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        // Modal Header
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = catBg,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, catFg.copy(alpha = 0.3f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = catIcon,
+                                        contentDescription = null,
+                                        tint = catFg,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = normCat.uppercase(),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = catFg
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = { selectedNoticeForPopup = null },
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF1F5F9))
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = Color(0xFF475569),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Date & Urgent status
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = Color(0xFF64748B),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = popupNotice.date,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF64748B)
+                            )
+                            if (popupNotice.isUrgent) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFDC2626)
+                                ) {
+                                    Text(
+                                        text = "URGENT",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Full Notice Title
+                        Text(
+                            text = popupNotice.title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Black,
+                            color = AceTextDark,
+                            lineHeight = 24.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        HorizontalDivider(color = Color(0xFFE2E8F0))
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Full Description Box
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = popupNotice.description.ifBlank { "No additional details provided for this notice." },
+                                fontSize = 14.sp,
+                                color = Color(0xFF334155),
+                                lineHeight = 21.sp,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+
+                        // Optional External Link Button if HTTP link is attached
+                        val validUrl = popupNotice.link?.takeIf {
+                            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                        }
+                        if (validUrl != null) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(validUrl)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Opening: $validUrl", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    Icons.Default.OpenInNew,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Open Official Link ↗",
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        // Bottom Action Buttons (Share + Close)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    try {
+                                        val sendIntent = Intent().apply {
+                                            action = Intent.ACTION_SEND
+                                            putExtra(
+                                                Intent.EXTRA_TEXT,
+                                                "📢 *${popupNotice.title}*\n\n${popupNotice.description}${if (validUrl != null) "\n\nLink: $validUrl" else ""}"
+                                            )
+                                            type = "text/plain"
+                                        }
+                                        val shareIntent = Intent.createChooser(sendIntent, "Share Notice")
+                                        shareIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(shareIntent)
+                                    } catch (_: Exception) {}
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Default.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Share", fontWeight = FontWeight.Bold)
+                            }
+
+                            Button(
+                                onClick = { selectedNoticeForPopup = null },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Close", fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         }
                     }
@@ -2784,6 +3020,8 @@ fun NotificationSettingsDialog(
     var newTestsAlerts by remember { mutableStateOf(prefs.getBoolean("notif_new_tests", true)) }
     var examNoticeAlerts by remember { mutableStateOf(prefs.getBoolean("notif_exam_notices", true)) }
     var streakProtectionAlerts by remember { mutableStateOf(prefs.getBoolean("notif_streak_alerts", true)) }
+    val chatNotifsEnabled by repository.chatNotificationsEnabled.collectAsState()
+    val chatSoundEnabled by repository.chatSoundVibrationEnabled.collectAsState()
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -2795,6 +3033,7 @@ fun NotificationSettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp)
             ) {
                 Row(
@@ -2811,7 +3050,7 @@ fun NotificationSettingsDialog(
                             color = AceTextDark
                         )
                         Text(
-                            text = "Manage alerts for tests, streaks & notices",
+                            text = "Manage alerts for chats, tests, streaks & notices",
                             fontSize = 12.sp,
                             color = Color(0xFF64748B)
                         )
@@ -2822,6 +3061,24 @@ fun NotificationSettingsDialog(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
+
+                NotificationToggleRow(
+                    title = "Chat Message Alerts",
+                    subtitle = "Receive notifications for new friend messages & requests",
+                    checked = chatNotifsEnabled,
+                    onCheckedChange = {
+                        repository.setChatNotificationsEnabled(it)
+                    }
+                )
+
+                NotificationToggleRow(
+                    title = "Chat Sound & Vibration",
+                    subtitle = "Play alert sound and vibrate on incoming messages",
+                    checked = chatSoundEnabled,
+                    onCheckedChange = {
+                        repository.setChatSoundVibrationEnabled(it)
+                    }
+                )
 
                 NotificationToggleRow(
                     title = "Daily Study Reminders",
@@ -2872,7 +3129,7 @@ fun NotificationSettingsDialog(
                         com.example.util.NotificationHelper.sendNotification(
                             context,
                             "🔔 Notification Preferences Saved",
-                            "Your study, mock test, and streak alert settings are active."
+                            "Your chat, study, mock test, and streak alert settings are active."
                         )
                         onDismiss()
                     },

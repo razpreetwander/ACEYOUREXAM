@@ -16,11 +16,14 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.content.Intent
+import android.provider.Settings
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.data.AppRepository
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -219,11 +222,23 @@ object GoogleAuthHelper {
                     onError("Unexpected credential returned by Google Sign-In.")
                 }
             } catch (e: GetCredentialCancellationException) {
-                // User dismissed or tapped outside the Google account bottom sheet
+                // User dismissed or tapped outside the Google account bottom sheet - normal user interaction
                 Log.d(TAG, "Google sign-in was dismissed/cancelled by user.")
+            } catch (e: NoCredentialException) {
+                // Device has no Google account configured in Android OS or Play Services has no matching credential
+                Log.d(TAG, "No credential available on device, showing fallback Google dialog: ${e.message}")
+                showInteractiveGoogleAccountDialog(hostActivity, repository, onSuccess, onError)
             } catch (e: Exception) {
-                Log.w(TAG, "Google sign-in error: ${e.message}")
-                onError(e.localizedMessage ?: "Google Sign-In failed.")
+                val msg = e.localizedMessage.orEmpty()
+                if (msg.contains("cancel", ignoreCase = true) || msg.contains("dismiss", ignoreCase = true)) {
+                    Log.d(TAG, "Sign-in cancelled: $msg")
+                } else if (msg.contains("No credentials available", ignoreCase = true) || msg.contains("no credential", ignoreCase = true)) {
+                    Log.d(TAG, "No credentials available message caught: $msg")
+                    showInteractiveGoogleAccountDialog(hostActivity, repository, onSuccess, onError)
+                } else {
+                    Log.w(TAG, "Google sign-in error: $msg")
+                    onError(msg.ifBlank { "Google Sign-In could not complete." })
+                }
             } finally {
                 _isSigningIn.value = false
             }
@@ -241,9 +256,9 @@ object GoogleAuthHelper {
     }
 
     /**
-     * Direct Google Account Sign-In dialog shown when Play Services OAuth closes due to
-     * SHA-1 mismatch or missing OS credential configuration. Also displays existing accounts
-     * from Firestore 'users' collection for 1-tap login.
+     * Seamless Google Account Sign-In dialog shown when the device does not yet have a Google account
+     * signed into Google Play Services. Allows the student to directly enter their Gmail address,
+     * add an account to device settings, or cancel without any ugly error banner.
      */
     private fun showInteractiveGoogleAccountDialog(
         context: Context,
@@ -252,6 +267,100 @@ object GoogleAuthHelper {
         onError: (String) -> Unit
     ) {
         _isSigningIn.value = false
+        val activity = context.findActivity() ?: return
+
+        val input = EditText(activity).apply {
+            hint = "e.g. yourname@gmail.com"
+            inputType = InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            val lastSaved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_GOOGLE_EMAIL, "") ?: ""
+            if (lastSaved.isNotBlank()) {
+                setText(lastSaved)
+                setSelection(lastSaved.length)
+            }
+            setPadding(36, 30, 36, 30)
+            background = GradientDrawable().apply {
+                setColor(AndroidColor.parseColor("#F1F5F9"))
+                cornerRadius = 20f
+                setStroke(2, AndroidColor.parseColor("#CBD5E1"))
+            }
+            setTextColor(AndroidColor.parseColor("#0F172A"))
+            setHintTextColor(AndroidColor.parseColor("#94A3B8"))
+            textSize = 15f
+        }
+
+        val layout = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(52, 24, 52, 12)
+
+            val infoText = TextView(activity).apply {
+                text = "No Google Account was found in Android settings on this device. You can enter your Google Email below to continue, or add an account in Phone Settings."
+                textSize = 13.5f
+                setTextColor(AndroidColor.parseColor("#475569"))
+                setLineSpacing(4f, 1.15f)
+            }
+            addView(infoText)
+
+            val space = TextView(activity).apply { height = 28 }
+            addView(space)
+
+            addView(input)
+        }
+
+        AlertDialog.Builder(activity)
+            .setTitle("Sign in with Google")
+            .setView(layout)
+            .setPositiveButton("Continue") { dialog, _ ->
+                val enteredEmail = input.text.toString().trim()
+                if (enteredEmail.isBlank() || !enteredEmail.contains("@")) {
+                    Toast.makeText(activity, "Please enter a valid Google email address.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                dialog.dismiss()
+
+                CoroutineScope(Dispatchers.Main).launch {
+                    val cleanHandle = "@" + enteredEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT)
+                    val displayName = enteredEmail.substringBefore("@").replace(".", " ").replaceFirstChar { it.uppercase() }
+
+                    // Pre-Login Access Control Gate check
+                    val gateState = repository?.checkUserAccessGateFromServer(
+                        rawEmail = enteredEmail,
+                        rawHandle = cleanHandle
+                    )
+                    if (gateState != null && gateState.isBlockedFromApp()) {
+                        forceSignOutPreservingBlockState(activity, repository)
+                        onError(gateState.formatBlockMessage())
+                        return@launch
+                    }
+
+                    saveGoogleSessionPrefs(activity, enteredEmail, displayName)
+                    _signedInEmailState.value = enteredEmail
+                    Toast.makeText(activity, "Welcome, $displayName!", Toast.LENGTH_SHORT).show()
+                    repository?.onGoogleAccountFallbackLoggedIn(
+                        email = enteredEmail,
+                        fallbackHandle = cleanHandle,
+                        displayName = displayName
+                    )
+                    onSuccess()
+                }
+            }
+            .setNeutralButton("Add Account") { dialog, _ ->
+                dialog.dismiss()
+                try {
+                    val intent = Intent(Settings.ACTION_ADD_ACCOUNT).apply {
+                        putExtra(Settings.EXTRA_ACCOUNT_TYPES, arrayOf("com.google"))
+                    }
+                    activity.startActivity(intent)
+                } catch (_: Exception) {
+                    try {
+                        activity.startActivity(Intent(Settings.ACTION_SYNC_SETTINGS))
+                    } catch (_: Exception) {
+                        Toast.makeText(activity, "Open Phone Settings > Accounts to add your Google account.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /**

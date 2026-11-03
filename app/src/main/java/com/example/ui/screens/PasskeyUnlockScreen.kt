@@ -237,17 +237,105 @@ fun PasskeyUnlockScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // Switch Account option
-        Text(
-            text = "Switch Account / Login with Another ID",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF0F4739),
-            modifier = Modifier
-                .clickable { onSwitchAccount() }
-                .padding(8.dp)
-        )
+        var showResetDialog by remember { mutableStateOf(false) }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "Forgot / Reset Passkey?",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFFDC2626),
+                modifier = Modifier
+                    .clickable { showResetDialog = true }
+                    .padding(6.dp)
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Switch Account option
+            Text(
+                text = "Switch Account / Login with Another ID",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF0F4739),
+                modifier = Modifier
+                    .clickable { onSwitchAccount() }
+                    .padding(8.dp)
+            )
+        }
+
+        if (showResetDialog) {
+            var newPass by remember { mutableStateOf("") }
+            var confirmPass by remember { mutableStateOf("") }
+            var resetErr by remember { mutableStateOf<String?>(null) }
+            AlertDialog(
+                onDismissRequest = { showResetDialog = false },
+                title = {
+                    Text("Reset 6-Digit Passkey 🔐", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = Color(0xFF0F4739))
+                },
+                text = {
+                    Column {
+                        Text(
+                            text = "Set a new 6-digit passkey for $userName ($userHandle):",
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF64748B)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = newPass,
+                            onValueChange = {
+                                if (it.length <= 6 && it.all { c -> c.isDigit() }) {
+                                    newPass = it
+                                    resetErr = null
+                                }
+                            },
+                            label = { Text("New 6-Digit Passkey") },
+                            singleLine = true
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = confirmPass,
+                            onValueChange = {
+                                if (it.length <= 6 && it.all { c -> c.isDigit() }) {
+                                    confirmPass = it
+                                    resetErr = null
+                                }
+                            },
+                            label = { Text("Confirm 6-Digit Passkey") },
+                            singleLine = true
+                        )
+                        if (resetErr != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(resetErr!!, color = Color(0xFFDC2626), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            when {
+                                newPass.length != 6 -> resetErr = "Passkey must be 6 digits"
+                                newPass != confirmPass -> resetErr = "Passkeys do not match"
+                                else -> {
+                                    repository.resetPasskey(newPass)
+                                    showResetDialog = false
+                                    onUnlockSuccess()
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F4739))
+                    ) {
+                        Text("Reset & Unlock", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showResetDialog = false }) {
+                        Text("Cancel", color = Color(0xFF64748B))
+                    }
+                }
+            )
+        }
     }
 }

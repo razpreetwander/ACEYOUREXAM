@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -36,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -43,13 +46,15 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppRepository
+import com.example.ui.components.CyanDiamondIcon
 import com.example.ui.theme.*
 
 data class DinoCharacterInfo(
     val id: Int,
     val name: String,
     val mainResId: Int,
-    val poses: List<Int>
+    val poses: List<Int>,
+    val diamondPrice: Int = 25
 )
 
 val dinoCharactersList = listOf(
@@ -62,7 +67,8 @@ val dinoCharactersList = listOf(
             R.drawable.dino_char1_pose2,
             R.drawable.dino_char1_pose3,
             R.drawable.dino_char1_pose4
-        )
+        ),
+        diamondPrice = 25
     ),
     DinoCharacterInfo(
         id = 2,
@@ -73,7 +79,8 @@ val dinoCharactersList = listOf(
             R.drawable.dino_char2_pose2,
             R.drawable.dino_char2_pose3,
             R.drawable.dino_char2_pose4
-        )
+        ),
+        diamondPrice = 50
     ),
     DinoCharacterInfo(
         id = 3,
@@ -84,7 +91,8 @@ val dinoCharactersList = listOf(
             R.drawable.dino_char3_pose2,
             R.drawable.dino_char3_pose3,
             R.drawable.dino_char3_pose4
-        )
+        ),
+        diamondPrice = 75
     ),
     DinoCharacterInfo(
         id = 4,
@@ -95,7 +103,8 @@ val dinoCharactersList = listOf(
             R.drawable.dino_char4_pose2,
             R.drawable.dino_char4_pose3,
             R.drawable.dino_char4_pose4
-        )
+        ),
+        diamondPrice = 100
     )
 )
 
@@ -136,16 +145,70 @@ fun YouScreen(
     val userBio by repository.userBio.collectAsState()
     val joinedDate by repository.joinedDate.collectAsState()
     val userAvatarCropMode by repository.userAvatarCropMode.collectAsState()
+    val userDiamonds by repository.userDiamonds.collectAsState()
+    val unlockedCharIds by repository.unlockedDinoCharIds.collectAsState()
+    val unlockedFolderIds by repository.unlockedFolderIds.collectAsState()
+    val accessExpiryTimestamps by repository.accessExpiryTimestamps.collectAsState()
+    val revokedFolderIds by repository.revokedFolderIds.collectAsState()
+    val fileSystemNodes by repository.fileSystemNodes.collectAsState()
 
-    // Dialog & Full Screen States
-    var showFullEditProfile by remember { mutableStateOf(false) }
-    var showFullSettingsScreen by remember { mutableStateOf(false) }
+    val activeBatchesList = remember(unlockedFolderIds, accessExpiryTimestamps, revokedFolderIds, fileSystemNodes) {
+        val nowMs = System.currentTimeMillis()
+        val lowerRevoked = revokedFolderIds.map { it.trim().lowercase(java.util.Locale.ROOT) }.toSet()
+        val seenTitles = mutableSetOf<String>()
+        val result = mutableListOf<Triple<String, Int, String>>() // Title, daysLeft (-1 = lifetime), expiryDateFormatted
+        val sdf = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.ENGLISH)
+
+        val candidateKeys = (unlockedFolderIds + accessExpiryTimestamps.keys).map { it.trim() }.filter { it.isNotBlank() }
+        for (rawKey in candidateKeys) {
+            val lowerKey = rawKey.lowercase(java.util.Locale.ROOT)
+            if (lowerKey in lowerRevoked) continue
+            if (rawKey !in unlockedFolderIds && unlockedFolderIds.none { it.equals(rawKey, ignoreCase = true) }) continue
+
+            val expMs = accessExpiryTimestamps[rawKey]
+                ?: accessExpiryTimestamps.entries.firstOrNull { it.key.equals(rawKey, ignoreCase = true) }?.value
+                ?: 0L
+            if (expMs in 1L..nowMs) continue // Already expired -> automatically locked
+
+            // Resolve clean batch/exam name
+            val matchedNode = fileSystemNodes.firstOrNull {
+                it.id.equals(rawKey, ignoreCase = true) ||
+                    it.fullPath.equals(rawKey, ignoreCase = true) ||
+                    it.title.equals(rawKey, ignoreCase = true)
+            }
+            val rawName = matchedNode?.title ?: rawKey.substringAfterLast("/").replace("_", " ").trim()
+            val cleanLower = rawName.lowercase(java.util.Locale.ROOT).trim()
+            if (cleanLower in setOf(
+                    "mock test", "mock tests", "pyq", "short practice set", "study notes",
+                    "competitive", "government & competitive exams", "school", "skills", "university"
+                )
+            ) continue
+            if (rawName.startsWith("test_", ignoreCase = true) || rawName.startsWith("sub_", ignoreCase = true)) continue
+
+            val displayTitle = rawName.uppercase(java.util.Locale.ROOT)
+            if (!seenTitles.add(displayTitle)) continue
+
+            val daysLeft = if (expMs > nowMs) {
+                kotlin.math.ceil((expMs - nowMs).toDouble() / (1000.0 * 60.0 * 60.0 * 24.0)).toInt().coerceAtLeast(1)
+            } else {
+                -1
+            }
+            val expDateStr = if (expMs > nowMs) sdf.format(java.util.Date(expMs)) else "Lifetime"
+            result.add(Triple(displayTitle, daysLeft, expDateStr))
+        }
+        result
+    }
+
+    // Dialog & Full Screen States (rememberSaveable keeps Settings open when returning from sub-routes)
+    var showFullEditProfile by rememberSaveable { mutableStateOf(false) }
+    var showFullSettingsScreen by rememberSaveable { mutableStateOf(false) }
     var showCharacterPickerDialog by remember { mutableStateOf(false) }
     var showPosePickerDialog by remember { mutableStateOf(false) }
     var showBackgroundPickerDialog by remember { mutableStateOf(false) }
     var showEditHandleDialog by remember { mutableStateOf(false) }
     var showSelectExamDialog by remember { mutableStateOf(false) }
 
+    val isCurrentCharUnlocked = userCharId > 0 && userCharId in unlockedCharIds
     val activeChar = dinoCharactersList.firstOrNull { it.id == userCharId } ?: dinoCharactersList[0]
     val activePoseRes = if (userPoseIndex == 0) activeChar.mainResId else activeChar.poses.getOrElse(userPoseIndex - 1) { activeChar.mainResId }
     val activeBgColor = Color(userProfileBgColor)
@@ -159,7 +222,7 @@ fun YouScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // ================= 1. TOP HEADER: Username, Share Icon & Gear Settings Icon =================
+        // ================= 1. TOP HEADER: Username, Diamonds Badge, Share Icon & Gear Settings Icon =================
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -168,12 +231,39 @@ fun YouScreen(
             Text(
                 text = if (userHandle.isBlank()) "Username" else if (userHandle.startsWith("@")) userHandle.removePrefix("@") else userHandle,
                 fontFamily = MinecraftFontFamily,
-                fontSize = 24.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF1B3B36)
+                color = Color(0xFF1B3B36),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFE0F2FE),
+                    border = BorderStroke(1.dp, Color(0xFF7DD3FC)),
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .clickable { onNavigate("buy_diamonds") }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CyanDiamondIcon(modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "$userDiamonds",
+                            fontFamily = MinecraftFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = Color(0xFF0284C7)
+                        )
+                    }
+                }
+
                 IconButton(
                     onClick = {
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -227,7 +317,7 @@ fun YouScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (userCharId == 0) {
+            if (!isCurrentCharUnlocked) {
                 Image(
                     painter = painterResource(id = R.drawable.dino_bush_top_asset),
                     contentDescription = "Dino Bush Placeholder",
@@ -276,7 +366,7 @@ fun YouScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    val activeCharRes = if (userCharId > 0) activePoseRes else R.drawable.dino_char1_main
+                    val activeCharRes = if (isCurrentCharUnlocked) activePoseRes else R.drawable.dino_bush_top_asset
                     when (userAvatarCropMode.lowercase()) {
                         "half" -> {
                             Box(
@@ -410,9 +500,6 @@ fun YouScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clickable {
-                            if (userCharId == 0) {
-                                repository.setDinoCharacterAndPose(1, 1)
-                            }
                             showPosePickerDialog = true
                         }
                 ) {
@@ -538,12 +625,71 @@ fun YouScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Free plan • Joined on $joinedDate",
+                    text = if (activeBatchesList.isNotEmpty()) {
+                        "Active Batch Member (${activeBatchesList.size}) • Joined on $joinedDate"
+                    } else {
+                        "Free plan • Joined on $joinedDate"
+                    },
                     fontSize = 12.sp,
                     fontFamily = MinecraftFontFamily,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF6B7280)
+                    color = if (activeBatchesList.isNotEmpty()) Color(0xFF059669) else Color(0xFF6B7280)
                 )
+
+                if (activeBatchesList.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        activeBatchesList.forEach { (batchTitle, daysLeft, expDateStr) ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFECFDF5),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6EE7B7)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "🔓 $batchTitle Batch",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF065F46)
+                                        )
+                                        Text(
+                                            text = if (daysLeft > 0) "Valid till $expDateStr" else "Full Unlocked Access",
+                                            fontSize = 10.5.sp,
+                                            color = Color(0xFF047857)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF059669)
+                                    ) {
+                                        Text(
+                                            text = if (daysLeft > 0) {
+                                                "⏳ $daysLeft ${if (daysLeft == 1) "Day" else "Days"} Left"
+                                            } else {
+                                                "✅ Active"
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(18.dp))
 
@@ -670,7 +816,6 @@ fun YouScreen(
             onDismiss = { showFullEditProfile = false },
             onOpenCharacterPicker = { showCharacterPickerDialog = true },
             onOpenPosePicker = {
-                if (userCharId == 0) repository.setDinoCharacterAndPose(1, 1)
                 showPosePickerDialog = true
             },
             onOpenBackgroundPicker = { showBackgroundPickerDialog = true }
@@ -696,13 +841,41 @@ fun YouScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Choose Main Character",
-                            fontFamily = MinecraftFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            color = Color(0xFF1B3B36)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Choose Main Character",
+                                fontFamily = MinecraftFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = Color(0xFF1B3B36)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Attempt tests (100 Qs = 25 💎) to buy characters",
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFE0F2FE),
+                            border = BorderStroke(1.dp, Color(0xFF7DD3FC))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CyanDiamondIcon(modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "$userDiamonds",
+                                    fontFamily = MinecraftFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    color = Color(0xFF0284C7)
+                                )
+                            }
+                        }
                         IconButton(onClick = { showCharacterPickerDialog = false }) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
                         }
@@ -717,31 +890,84 @@ fun YouScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         items(dinoCharactersList) { choice ->
-                            val isSelected = choice.id == userCharId
+                            val isUnlocked = choice.id in unlockedCharIds
+                            val isSelected = isUnlocked && choice.id == userCharId
+                            val canAfford = userDiamonds >= choice.diamondPrice
+
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (isSelected) Color(0xFFDCFCE7) else Color(0xFFF8FAFC),
-                                border = androidx.compose.foundation.BorderStroke(
+                                color = when {
+                                    isSelected -> Color(0xFFDCFCE7)
+                                    isUnlocked -> Color(0xFFF0FDF4)
+                                    else -> Color(0xFFF8FAFC)
+                                },
+                                border = BorderStroke(
                                     if (isSelected) 2.dp else 1.dp,
-                                    if (isSelected) Color(0xFF10B981) else Color(0xFFE2E8F0)
+                                    when {
+                                        isSelected -> Color(0xFF10B981)
+                                        isUnlocked -> Color(0xFF86EFAC)
+                                        canAfford -> Color(0xFF38BDF8)
+                                        else -> Color(0xFFE2E8F0)
+                                    }
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        // DIRECT MAIN CHARACTER DP SET
-                                        repository.setDinoCharacterAndPose(choice.id, 0)
-                                        showCharacterPickerDialog = false
+                                        if (isUnlocked) {
+                                            repository.setDinoCharacterAndPose(choice.id, 0)
+                                            Toast.makeText(context, "${choice.name} equipped!", Toast.LENGTH_SHORT).show()
+                                            showCharacterPickerDialog = false
+                                        } else {
+                                            val bought = repository.purchaseDinoCharacter(choice.id, choice.diamondPrice, 0)
+                                            if (bought) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "🎉 ${choice.name} purchased for ${choice.diamondPrice} Diamonds!",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                                showCharacterPickerDialog = false
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Need ${choice.diamondPrice} 💎 to buy ${choice.name} (You have $userDiamonds 💎). Attempt tests to earn Diamonds!",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
                                     }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(12.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Image(
-                                        painter = painterResource(id = choice.mainResId),
-                                        contentDescription = choice.name,
-                                        modifier = Modifier.size(80.dp)
-                                    )
+                                    Box(contentAlignment = Alignment.TopEnd, modifier = Modifier.fillMaxWidth()) {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = choice.mainResId),
+                                                contentDescription = choice.name,
+                                                modifier = Modifier.size(76.dp)
+                                            )
+                                        }
+                                        if (!isUnlocked) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color(0xFF0F172A).copy(alpha = 0.75f),
+                                                modifier = Modifier.size(22.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Lock,
+                                                        contentDescription = "Locked",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = choice.name,
@@ -751,12 +977,47 @@ fun YouScreen(
                                         color = Color(0xFF1B3B36),
                                         textAlign = TextAlign.Center
                                     )
-                                    Text(
-                                        text = "Set as Main DP",
-                                        fontSize = 10.sp,
-                                        color = Color(0xFF10B981),
-                                        textAlign = TextAlign.Center
-                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    if (isUnlocked) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isSelected) Color(0xFF10B981) else Color(0xFFDCFCE7)
+                                        ) {
+                                            Text(
+                                                text = if (isSelected) "Equipped ✓" else "Purchased • Set DP",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) Color.White else Color(0xFF15803D),
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    } else {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (canAfford) Color(0xFF0284C7) else Color(0xFFE2E8F0)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Buy • ",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (canAfford) Color.White else Color(0xFF475569)
+                                                )
+                                                CyanDiamondIcon(modifier = Modifier.size(13.dp))
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text(
+                                                    text = "${choice.diamondPrice}",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (canAfford) Color.White else Color(0xFF475569)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -777,8 +1038,15 @@ fun YouScreen(
         }
     }
 
-    // ================= POSE PICKER DIALOG (4 POSES FOR ACTIVE CHARACTER) =================
+    // ================= POSE PICKER DIALOG (4 POSES FOR SELECTED CHARACTER) =================
     if (showPosePickerDialog) {
+        var previewCharId by remember(userCharId) {
+            mutableIntStateOf(if (userCharId in 1..4) userCharId else 1)
+        }
+        val previewChar = dinoCharactersList.firstOrNull { it.id == previewCharId } ?: dinoCharactersList[0]
+        val isPreviewCharUnlocked = previewChar.id in unlockedCharIds
+        val canAffordPreviewChar = userDiamonds >= previewChar.diamondPrice
+
         Dialog(onDismissRequest = { showPosePickerDialog = false }) {
             Surface(
                 modifier = Modifier
@@ -796,15 +1064,112 @@ fun YouScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Select Pose for ${activeChar.name}",
-                            fontFamily = MinecraftFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = Color(0xFF1B3B36)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Select Pose • ${previewChar.name}",
+                                fontFamily = MinecraftFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = Color(0xFF1B3B36)
+                            )
+                            if (isPreviewCharUnlocked) {
+                                Text(
+                                    text = "Unlocked ✓ • Tap any pose to equip",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF10B981),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Unlock ${previewChar.name} for ",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF0284C7),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    CyanDiamondIcon(modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "${previewChar.diamondPrice}",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF0284C7),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFE0F2FE),
+                            border = BorderStroke(1.dp, Color(0xFF7DD3FC))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CyanDiamondIcon(modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "$userDiamonds",
+                                    fontFamily = MinecraftFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    color = Color(0xFF0284C7)
+                                )
+                            }
+                        }
                         IconButton(onClick = { showPosePickerDialog = false }) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Character Selector Tabs inside Pose Dialog
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        dinoCharactersList.forEach { charItem ->
+                            val isTabSelected = charItem.id == previewChar.id
+                            val isCharOwned = charItem.id in unlockedCharIds
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isTabSelected) Color(0xFF1B3B36) else Color(0xFFF1F5F9),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { previewCharId = charItem.id }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = charItem.name.removePrefix("Dino "),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isTabSelected) Color.White else Color(0xFF334155),
+                                        maxLines = 1
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isCharOwned) {
+                                            Text(
+                                                text = "Owned ✓",
+                                                fontSize = 9.sp,
+                                                color = if (isTabSelected) Color(0xFF86EFAC) else Color(0xFF64748B)
+                                            )
+                                        } else {
+                                            CyanDiamondIcon(modifier = Modifier.size(10.dp))
+                                            Spacer(modifier = Modifier.width(2.dp))
+                                            Text(
+                                                text = "${charItem.diamondPrice}",
+                                                fontSize = 9.sp,
+                                                color = if (isTabSelected) Color(0xFF86EFAC) else Color(0xFF64748B)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -816,21 +1181,39 @@ fun YouScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        itemsIndexed(activeChar.poses) { index, poseResId ->
+                        itemsIndexed(previewChar.poses) { index, poseResId ->
                             val poseNum = index + 1
-                            val isSelected = poseNum == userPoseIndex
+                            val isSelected = isPreviewCharUnlocked && previewChar.id == userCharId && poseNum == userPoseIndex
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (isSelected) Color(0xFFDCFCE7) else Color(0xFFF8FAFC),
-                                border = androidx.compose.foundation.BorderStroke(
+                                border = BorderStroke(
                                     if (isSelected) 2.dp else 1.dp,
                                     if (isSelected) Color(0xFF10B981) else Color(0xFFE2E8F0)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        repository.setDinoPoseIndex(poseNum)
-                                        showPosePickerDialog = false
+                                        if (isPreviewCharUnlocked) {
+                                            repository.setDinoCharacterAndPose(previewChar.id, poseNum)
+                                            showPosePickerDialog = false
+                                        } else {
+                                            val bought = repository.purchaseDinoCharacter(previewChar.id, previewChar.diamondPrice, poseNum)
+                                            if (bought) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "🎉 ${previewChar.name} (Pose $poseNum) purchased for ${previewChar.diamondPrice} Diamonds!",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                                showPosePickerDialog = false
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Need ${previewChar.diamondPrice} 💎 to unlock ${previewChar.name} & its poses (You have $userDiamonds 💎)",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
                                     }
                             ) {
                                 Column(
@@ -840,7 +1223,7 @@ fun YouScreen(
                                     Image(
                                         painter = painterResource(id = poseResId),
                                         contentDescription = "Pose $poseNum",
-                                        modifier = Modifier.size(80.dp)
+                                        modifier = Modifier.size(76.dp)
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
@@ -851,12 +1234,93 @@ fun YouScreen(
                                         color = Color(0xFF1B3B36),
                                         textAlign = TextAlign.Center
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    if (isSelected) {
+                                        Text(
+                                            text = "Equipped ✓",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF10B981),
+                                            textAlign = TextAlign.Center
+                                        )
+                                    } else if (isPreviewCharUnlocked) {
+                                        Text(
+                                            text = "Tap to Equip",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF10B981),
+                                            textAlign = TextAlign.Center
+                                        )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = "Buy • ",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (canAffordPreviewChar) Color(0xFF0284C7) else Color(0xFF64748B)
+                                            )
+                                            CyanDiamondIcon(modifier = Modifier.size(10.dp))
+                                            Spacer(modifier = Modifier.width(2.dp))
+                                            Text(
+                                                text = "${previewChar.diamondPrice}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (canAffordPreviewChar) Color(0xFF0284C7) else Color(0xFF64748B)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
+
+                    if (!isPreviewCharUnlocked) {
+                        Button(
+                            onClick = {
+                                val bought = repository.purchaseDinoCharacter(previewChar.id, previewChar.diamondPrice, 1)
+                                if (bought) {
+                                    Toast.makeText(
+                                        context,
+                                        "🎉 ${previewChar.name} unlocked for ${previewChar.diamondPrice} Diamonds!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    showPosePickerDialog = false
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Need ${previewChar.diamondPrice} 💎 to buy ${previewChar.name} (You have $userDiamonds 💎). Attempt tests to earn Diamonds!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (canAffordPreviewChar) Color(0xFF0284C7) else Color(0xFF64748B)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Buy ${previewChar.name} & Poses • ",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                CyanDiamondIcon(modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "${previewChar.diamondPrice}",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
 
                     Button(
                         onClick = { showPosePickerDialog = false },
@@ -1153,19 +1617,21 @@ fun YouScreen(
     }
 
     // ================= FULL SCREEN SETTINGS PAGE =================
-    if (showFullSettingsScreen) {
+    if (showFullSettingsScreen && !showFullEditProfile) {
         FullSettingsScreen(
             repository = repository,
             onDismiss = { showFullSettingsScreen = false },
             onOpenEditProfile = {
-                showFullSettingsScreen = false
+                // Keep showFullSettingsScreen = true so closing Edit Profile returns to Settings!
                 showFullEditProfile = true
             },
             onOpenSelectGoal = {
                 showSelectExamDialog = true
             },
             onNavigate = { dest ->
-                showFullSettingsScreen = false
+                if (dest == "login") {
+                    showFullSettingsScreen = false
+                }
                 onNavigate(dest)
             }
         )
@@ -1314,6 +1780,8 @@ fun EditProfileFullScreen(
     val userProfileBgColor by repository.userProfileBgColor.collectAsState()
     val userBgThemeIndex by repository.userBgThemeIndex.collectAsState()
     val userAvatarCropMode by repository.userAvatarCropMode.collectAsState()
+    val unlockedCharIds by repository.unlockedDinoCharIds.collectAsState()
+    val isCurrentCharUnlocked = userCharId > 0 && userCharId in unlockedCharIds
 
     var tempName by remember { mutableStateOf(userName) }
     var tempHandle by remember { mutableStateOf(userHandle.removePrefix("@")) }
@@ -1424,7 +1892,7 @@ fun EditProfileFullScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    if (userCharId == 0) {
+                    if (!isCurrentCharUnlocked) {
                         Image(
                             painter = painterResource(id = R.drawable.dino_bush_top_asset),
                             contentDescription = "Bush Placeholder",
@@ -1743,283 +2211,769 @@ fun FullSettingsScreen(
     val joinedDate by repository.joinedDate.collectAsState()
 
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialogInSettings by remember { mutableStateOf(false) }
+    var showRemindersDialogInSettings by remember { mutableStateOf(false) }
+    var showFeedbackDialogInSettings by remember { mutableStateOf(false) }
+    var showRateDialogInSettings by remember { mutableStateOf(false) }
+    var legalDialogTypeInSettings by remember { mutableStateOf<String?>(null) }
+
+    // Sub-screens inside Settings (return to Settings on Back)
+    var showQuickChipsSubScreen by remember { mutableStateOf(false) }
+    var showBlockedAndDeletedSubScreen by remember { mutableStateOf(false) }
+
+    val chatQuickChipsEnabled by repository.chatQuickChipsEnabled.collectAsState()
+    val chatEnterToSend by repository.chatEnterToSend.collectAsState()
+    val chatShowOnline by repository.chatShowOnlineStatus.collectAsState()
+    val blockedUsers by repository.blockedUsersList.collectAsState()
+    val deletedFriends by repository.deletedFriendsList.collectAsState()
+    val customQuickChips by repository.chatCustomQuickChips.collectAsState()
+
+    LaunchedEffect(Unit) {
+        repository.startListeningToFirestoreUsers()
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            when {
+                showQuickChipsSubScreen -> showQuickChipsSubScreen = false
+                showBlockedAndDeletedSubScreen -> showBlockedAndDeletedSubScreen = false
+                else -> onDismiss()
+            }
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xFFF8FAFC)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) {
-                // Top Bar with Back Button
-                Surface(
-                    color = Color.White,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(
-                                imageVector = Icons.Default.ArrowBack,
-                                contentDescription = "Back",
-                                tint = Color(0xFF0F172A)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Settings",
-                            fontFamily = MinecraftFontFamily,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1B3B36)
-                        )
-                    }
-                }
+        BackHandler(enabled = showQuickChipsSubScreen || showBlockedAndDeletedSubScreen) {
+            when {
+                showQuickChipsSubScreen -> showQuickChipsSubScreen = false
+                showBlockedAndDeletedSubScreen -> showBlockedAndDeletedSubScreen = false
+            }
+        }
 
+        if (showQuickChipsSubScreen) {
+            // ================= COMBINED QUICK SUGGESTION CHIPS SUB-SCREEN =================
+            var newChipInput by remember { mutableStateOf("") }
+            var editingChipIndex by remember { mutableStateOf<Int?>(null) }
+            var editingChipText by remember { mutableStateOf("") }
+
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFFF8FAFC)
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
                 ) {
-                    // Section 1: Account & Profile
-                    SettingsSectionCard(title = "ACCOUNT & PROFILE") {
-                        SettingsActionRow(
-                            icon = Icons.Default.Person,
-                            title = "Edit Profile",
-                            subtitle = "$userName ($userHandle)",
-                            onClick = onOpenEditProfile
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.AccountCircle,
-                            title = "View Public Profile",
-                            subtitle = "See how other students view your profile",
-                            onClick = { onNavigate("view_profile") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.EmojiEvents,
-                            title = "Target Exam / Goal",
-                            subtitle = userGoal,
-                            onClick = onOpenSelectGoal
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.Translate,
-                            title = "Study Medium",
-                            subtitle = studyMedium,
-                            onClick = { showLanguageDialog = true }
-                        )
-                    }
-
-                    // Section 2: Study & Notifications (Strictly 3 items)
-                    SettingsSectionCard(title = "STUDY & NOTIFICATIONS") {
-                        val timeFormatted = remember(reminderHour, reminderMinute) {
-                            val amPm = if (reminderHour >= 12) "PM" else "AM"
-                            val hr12 = when {
-                                reminderHour == 0 -> 12
-                                reminderHour > 12 -> reminderHour - 12
-                                else -> reminderHour
-                            }
-                            String.format("%02d:%02d %s", hr12, reminderMinute, amPm)
-                        }
-                        SettingsActionRow(
-                            icon = Icons.Default.Alarm,
-                            title = "Daily Study Reminders",
-                            subtitle = if (reminderActive) "Active • $timeFormatted" else "Off",
-                            onClick = { onNavigate("reminders") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.Notifications,
-                            title = "Notification Preferences",
-                            subtitle = "Manage exam alerts, test updates & friend requests",
-                            onClick = { onNavigate("notifications") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.Widgets,
-                            title = "Homescreen Widgets",
-                            subtitle = "Add streak & countdown widgets",
-                            onClick = { onNavigate("widgets") }
-                        )
-                    }
-
-                    // Section 3: Chat Settings
-                    val chatNotifsEnabled by repository.chatNotificationsEnabled.collectAsState()
-                    val chatSoundEnabled by repository.chatSoundVibrationEnabled.collectAsState()
-                    val chatQuickChipsEnabled by repository.chatQuickChipsEnabled.collectAsState()
-                    val chatEnterToSend by repository.chatEnterToSend.collectAsState()
-                    val chatShowOnline by repository.chatShowOnlineStatus.collectAsState()
-
-                    SettingsSectionCard(title = "CHAT SETTINGS") {
-                        SettingsToggleRow(
-                            icon = Icons.Default.NotificationsActive,
-                            title = "Chat Message Alerts",
-                            subtitle = "Receive notifications for new friend messages & requests",
-                            checked = chatNotifsEnabled,
-                            onCheckedChange = { repository.setChatNotificationsEnabled(it) }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsToggleRow(
-                            icon = Icons.Default.VolumeUp,
-                            title = "Chat Sound & Vibration",
-                            subtitle = "Play alert sound and vibrate on incoming messages",
-                            checked = chatSoundEnabled,
-                            onCheckedChange = { repository.setChatSoundVibrationEnabled(it) }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsToggleRow(
-                            icon = Icons.Default.AutoAwesome,
-                            title = "Quick Suggestion Chips",
-                            subtitle = "Show quick study prompts above the message input bar",
-                            checked = chatQuickChipsEnabled,
-                            onCheckedChange = { repository.setChatQuickChipsEnabled(it) }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsToggleRow(
-                            icon = Icons.Default.Send,
-                            title = "Enter Key Sends Message",
-                            subtitle = "Press Enter on the keyboard to send message immediately",
-                            checked = chatEnterToSend,
-                            onCheckedChange = { repository.setChatEnterToSend(it) }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsToggleRow(
-                            icon = Icons.Default.Visibility,
-                            title = "Show Active Online Status",
-                            subtitle = "Allow connected friends to see when you are online",
-                            checked = chatShowOnline,
-                            onCheckedChange = { repository.setChatShowOnlineStatus(it) }
-                        )
-                    }
-
-                    // Section 3: Help & Support
-                    SettingsSectionCard(title = "HELP & SUPPORT") {
-                        SettingsActionRow(
-                            icon = Icons.Default.HelpOutline,
-                            title = "FAQs",
-                            subtitle = "Frequently asked questions",
-                            onClick = { onNavigate("faqs") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.SupportAgent,
-                            title = "Help & Support Center",
-                            subtitle = "Contact support or report an issue",
-                            onClick = { onNavigate("support") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.Feedback,
-                            title = "Share Feedback",
-                            subtitle = "Tell us how we can improve AceYourExam",
-                            onClick = { onNavigate("feedback") }
-                        )
-                    }
-
-                    // Section 4: Community & Legal
-                    SettingsSectionCard(title = "COMMUNITY & ABOUT") {
-                        SettingsActionRow(
-                            icon = Icons.Default.Public,
-                            title = "Follow Us on Social Media",
-                            subtitle = "Join our Telegram, YouTube & Instagram channels",
-                            onClick = { onNavigate("follow_us") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.StarRate,
-                            title = "Rate AceYourExam",
-                            subtitle = "Enjoying the app? Leave us a 5-star rating",
-                            onClick = { onNavigate("rate") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.Share,
-                            title = "Share App with Friends",
-                            subtitle = "Invite friends to prepare together",
-                            onClick = { onNavigate("share") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.Description,
-                            title = "Terms of Use",
-                            subtitle = "Read our terms and conditions",
-                            onClick = { onNavigate("terms") }
-                        )
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
-                        SettingsActionRow(
-                            icon = Icons.Default.PrivacyTip,
-                            title = "Privacy Policy",
-                            subtitle = "How we protect your data",
-                            onClick = { onNavigate("privacy") }
-                        )
-                    }
-
-                    // Log Out Button
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFFFEE2E2),
-                        border = BorderStroke(1.dp, Color(0xFFFECACA)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                com.example.util.GoogleAuthHelper.signOut(context, repository) {
-                                    Toast.makeText(context, "Logged out successfully", Toast.LENGTH_SHORT).show()
-                                    onNavigate("login")
-                                }
-                            }
+                        color = Color.White,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalArrangement = Arrangement.Center,
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { showQuickChipsSubScreen = false }) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowBack,
+                                        contentDescription = "Back to Settings",
+                                        tint = Color(0xFF0F172A)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Quick Suggestion Chips",
+                                    fontFamily = MinecraftFontFamily,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1B3B36)
+                                )
+                            }
+                            TextButton(onClick = { repository.resetCustomQuickChips() }) {
+                                Text(
+                                    text = "Reset Default",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF0F4739),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Setting 1: Toggle Quick Suggestion Chips ON / OFF
+                        SettingsSectionCard(title = "QUICK SUGGESTION BAR") {
+                            SettingsToggleRow(
+                                icon = Icons.Default.AutoAwesome,
+                                title = "Quick Suggestion Chips",
+                                subtitle = "Show quick study prompts above the message input bar in Chat",
+                                checked = chatQuickChipsEnabled,
+                                onCheckedChange = { repository.setChatQuickChipsEnabled(it) }
+                            )
+                        }
+
+                        // Setting 2: Customize Quick Suggestion Chips
+                        SettingsSectionCard(title = "CUSTOMIZE QUICK SUGGESTION CHIPS (${customQuickChips.size})") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Add, edit, or remove quick messages shown above the chat input box:",
+                                    fontSize = 12.5.sp,
+                                    color = Color(0xFF64748B)
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = newChipInput,
+                                        onValueChange = { newChipInput = it },
+                                        placeholder = { Text("Add quick message...", fontSize = 13.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(
+                                        onClick = {
+                                            if (newChipInput.isNotBlank()) {
+                                                repository.addCustomQuickChip(newChipInput.trim())
+                                                newChipInput = ""
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F4739)),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Add", fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                }
+
+                                customQuickChips.forEachIndexed { idx, chipText ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        if (editingChipIndex == idx) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = editingChipText,
+                                                    onValueChange = { editingChipText = it },
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        if (editingChipText.isNotBlank()) {
+                                                            repository.updateCustomQuickChip(idx, editingChipText.trim())
+                                                        }
+                                                        editingChipIndex = null
+                                                    }
+                                                ) {
+                                                    Icon(Icons.Default.Check, contentDescription = "Save", tint = Color(0xFF16A34A))
+                                                }
+                                                IconButton(onClick = { editingChipIndex = null }) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color(0xFF64748B))
+                                                }
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = chipText,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF1E293B),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            editingChipIndex = idx
+                                                            editingChipText = chipText
+                                                        },
+                                                        modifier = Modifier.size(32.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Edit,
+                                                            contentDescription = "Edit",
+                                                            tint = Color(0xFF0F4739),
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { repository.removeCustomQuickChip(idx) },
+                                                        modifier = Modifier.size(32.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.DeleteOutline,
+                                                            contentDescription = "Delete",
+                                                            tint = Color(0xFFDC2626),
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (showBlockedAndDeletedSubScreen) {
+            // ================= BLOCKED STUDENTS & DELETED FRIENDS SUB-SCREEN (OPENS ON TAP) =================
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFFF8FAFC)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    Surface(
+                        color = Color.White,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Logout,
-                                contentDescription = "Log Out",
-                                tint = Color(0xFFDC2626),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            IconButton(onClick = { showBlockedAndDeletedSubScreen = false }) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowBack,
+                                    contentDescription = "Back to Settings",
+                                    tint = Color(0xFF0F172A)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Log Out",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFDC2626)
+                                text = "Blocked & Deleted Friends",
+                                fontFamily = MinecraftFontFamily,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1B3B36)
                             )
                         }
                     }
 
-                    Text(
-                        text = "AceYourExam v2.4.0 • Joined on $joinedDate",
-                        fontSize = 12.sp,
-                        fontFamily = MinecraftFontFamily,
-                        color = Color(0xFF64748B),
-                        textAlign = TextAlign.Center,
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                    )
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        // List 1: Blocked Students & Friends
+                        SettingsSectionCard(title = "BLOCKED STUDENTS & FRIENDS (${blockedUsers.size})") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (blockedUsers.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "No blocked students or friends.",
+                                            fontSize = 13.sp,
+                                            color = Color(0xFF64748B),
+                                            modifier = Modifier.padding(14.dp)
+                                        )
+                                    }
+                                } else {
+                                    blockedUsers.forEach { bUser ->
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = Color(0xFFFEF2F2),
+                                            border = BorderStroke(1.dp, Color(0xFFFECACA)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    UserAvatarBox(
+                                                        userCharId = bUser.userCharId,
+                                                        userPoseIndex = bUser.userPoseIndex,
+                                                        avatarBgColor = bUser.avatarBgColor,
+                                                        photoUrl = bUser.photoUrl,
+                                                        name = bUser.name,
+                                                        bgThemeIndex = bUser.bgThemeIndex,
+                                                        avatarCropMode = bUser.avatarCropMode,
+                                                        modifier = Modifier.size(40.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Column {
+                                                        Text(
+                                                            text = "${bUser.name} (${bUser.uidDisplay})",
+                                                            fontSize = 13.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFF0F172A),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${bUser.username} • ${bUser.targetExam}",
+                                                            fontSize = 11.5.sp,
+                                                            color = Color(0xFF64748B),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Button(
+                                                    onClick = {
+                                                        repository.unblockUser(bUser.id)
+                                                        Toast.makeText(context, "${bUser.name} unblocked", Toast.LENGTH_SHORT).show()
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F4739)),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                                    modifier = Modifier.height(34.dp)
+                                                ) {
+                                                    Text("Unblock", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // List 2: Deleted Friends
+                        SettingsSectionCard(title = "DELETED FRIENDS (${deletedFriends.size})") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (deletedFriends.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "No deleted friends.",
+                                            fontSize = 13.sp,
+                                            color = Color(0xFF64748B),
+                                            modifier = Modifier.padding(14.dp)
+                                        )
+                                    }
+                                } else {
+                                    deletedFriends.forEach { dUser ->
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = Color(0xFFF0FDF4),
+                                            border = BorderStroke(1.dp, Color(0xFFBBF7D0)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    UserAvatarBox(
+                                                        userCharId = dUser.userCharId,
+                                                        userPoseIndex = dUser.userPoseIndex,
+                                                        avatarBgColor = dUser.avatarBgColor,
+                                                        photoUrl = dUser.photoUrl,
+                                                        name = dUser.name,
+                                                        bgThemeIndex = dUser.bgThemeIndex,
+                                                        avatarCropMode = dUser.avatarCropMode,
+                                                        modifier = Modifier.size(40.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Column {
+                                                        Text(
+                                                            text = "${dUser.name} (${dUser.uidDisplay})",
+                                                            fontSize = 13.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFF0F172A),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${dUser.username} • ${dUser.targetExam}",
+                                                            fontSize = 11.5.sp,
+                                                            color = Color(0xFF64748B),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Button(
+                                                    onClick = {
+                                                        repository.restoreDeletedFriend(dUser.id)
+                                                        Toast.makeText(context, "${dUser.name} restored to Friends!", Toast.LENGTH_SHORT).show()
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                                    modifier = Modifier.height(34.dp)
+                                                ) {
+                                                    Text("Restore", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // ================= MAIN SETTINGS SCREEN =================
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFFF8FAFC)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    // Top Bar with Back Button
+                    Surface(
+                        color = Color.White,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = onDismiss) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color(0xFF0F172A)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Settings",
+                                fontFamily = MinecraftFontFamily,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1B3B36)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Section 1: Account & Profile
+                        SettingsSectionCard(title = "ACCOUNT & PROFILE") {
+                            SettingsActionRow(
+                                icon = Icons.Default.Person,
+                                title = "Edit Profile",
+                                subtitle = "$userName ($userHandle)",
+                                onClick = onOpenEditProfile
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.AccountCircle,
+                                title = "View Public Profile",
+                                subtitle = "See how other students view your profile",
+                                onClick = { onNavigate("view_profile") }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.EmojiEvents,
+                                title = "Target Exam / Goal",
+                                subtitle = userGoal,
+                                onClick = onOpenSelectGoal
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.Translate,
+                                title = "Study Medium",
+                                subtitle = studyMedium,
+                                onClick = { showLanguageDialog = true }
+                            )
+                        }
+
+                        // Section 2: Study & Notifications
+                        SettingsSectionCard(title = "STUDY & NOTIFICATIONS") {
+                            val timeFormatted = remember(reminderHour, reminderMinute) {
+                                val amPm = if (reminderHour >= 12) "PM" else "AM"
+                                val hr12 = when {
+                                    reminderHour == 0 -> 12
+                                    reminderHour > 12 -> reminderHour - 12
+                                    else -> reminderHour
+                                }
+                                String.format("%02d:%02d %s", hr12, reminderMinute, amPm)
+                            }
+                            SettingsActionRow(
+                                icon = Icons.Default.Alarm,
+                                title = "Daily Study Reminders",
+                                subtitle = if (reminderActive) "Active • $timeFormatted" else "Off",
+                                onClick = { showRemindersDialogInSettings = true }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.Notifications,
+                                title = "Notification Preferences",
+                                subtitle = "Chat message alerts, chat sound & vibration, tests & streaks",
+                                onClick = { showNotificationsDialogInSettings = true }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.Widgets,
+                                title = "Homescreen Widgets",
+                                subtitle = "Add streak & countdown widgets",
+                                onClick = { onNavigate("widgets") }
+                            )
+                        }
+
+                        // Section 3: Chat Settings
+                        SettingsSectionCard(title = "CHAT SETTINGS") {
+                            SettingsActionRow(
+                                icon = Icons.Default.AutoAwesome,
+                                title = "Quick Suggestion Chips",
+                                subtitle = if (chatQuickChipsEnabled) "On • ${customQuickChips.size} custom prompts" else "Off • Tap to manage & customize",
+                                onClick = { showQuickChipsSubScreen = true }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsToggleRow(
+                                icon = Icons.Default.Send,
+                                title = "Enter Key Sends Message",
+                                subtitle = "Press Enter on the keyboard to send message immediately",
+                                checked = chatEnterToSend,
+                                onCheckedChange = { repository.setChatEnterToSend(it) }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsToggleRow(
+                                icon = Icons.Default.Visibility,
+                                title = "Show Active Online Status",
+                                subtitle = "Allow connected friends to see when you are online",
+                                checked = chatShowOnline,
+                                onCheckedChange = { repository.setChatShowOnlineStatus(it) }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.Block,
+                                title = "Blocked Students & Deleted Friends",
+                                subtitle = "${blockedUsers.size} Blocked • ${deletedFriends.size} Deleted Friends",
+                                onClick = { showBlockedAndDeletedSubScreen = true }
+                            )
+                        }
+
+                        // Section 4: Help & Support
+                        SettingsSectionCard(title = "HELP & SUPPORT") {
+                            SettingsActionRow(
+                                icon = Icons.Default.HelpOutline,
+                                title = "FAQs",
+                                subtitle = "Frequently asked questions",
+                                onClick = { onNavigate("faqs") }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.SupportAgent,
+                                title = "Help & Support Center",
+                                subtitle = "Contact support or report an issue",
+                                onClick = { onNavigate("support") }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.Feedback,
+                                title = "Share Feedback",
+                                subtitle = "Tell us how we can improve AceYourExam",
+                                onClick = { showFeedbackDialogInSettings = true }
+                            )
+                        }
+
+                        // Section 5: Community & Legal
+                        SettingsSectionCard(title = "COMMUNITY & ABOUT") {
+                            SettingsActionRow(
+                                icon = Icons.Default.Public,
+                                title = "Follow Us on Social Media",
+                                subtitle = "Join our Telegram, YouTube & Instagram channels",
+                                onClick = { onNavigate("follow_us") }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.StarRate,
+                                title = "Rate AceYourExam",
+                                subtitle = "Enjoying the app? Leave us a 5-star rating",
+                                onClick = { showRateDialogInSettings = true }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.Share,
+                                title = "Share App with Friends",
+                                subtitle = "Invite friends to prepare together",
+                                onClick = { onNavigate("share") }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.Description,
+                                title = "Terms of Use",
+                                subtitle = "Read our terms and conditions",
+                                onClick = { legalDialogTypeInSettings = "terms" }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.PrivacyTip,
+                                title = "Privacy Policy",
+                                subtitle = "How we protect your data",
+                                onClick = { legalDialogTypeInSettings = "privacy" }
+                            )
+                        }
+
+                        // Log Out Button
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFFFEE2E2),
+                            border = BorderStroke(1.dp, Color(0xFFFECACA)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    com.example.util.GoogleAuthHelper.signOut(context, repository) {
+                                        Toast.makeText(context, "Logged out successfully", Toast.LENGTH_SHORT).show()
+                                        onNavigate("login")
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Logout,
+                                    contentDescription = "Log Out",
+                                    tint = Color(0xFFDC2626),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Log Out",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFDC2626)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "AceYourExam v2.4.0 • Joined on $joinedDate",
+                            fontSize = 12.sp,
+                            fontFamily = MinecraftFontFamily,
+                            color = Color(0xFF64748B),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }
+    }
+
+    // Dialogs opened from inside Settings stay on top of Settings and return to Settings when closed
+    if (showNotificationsDialogInSettings) {
+        NotificationSettingsDialog(
+            repository = repository,
+            onDismiss = { showNotificationsDialogInSettings = false }
+        )
+    }
+
+    if (showRemindersDialogInSettings) {
+        LessonReminderDialog(
+            repository = repository,
+            onDismiss = { showRemindersDialogInSettings = false }
+        )
+    }
+
+    if (showFeedbackDialogInSettings) {
+        ShareFeedbackDialog(
+            repository = repository,
+            onDismiss = { showFeedbackDialogInSettings = false }
+        )
+    }
+
+    if (showRateDialogInSettings) {
+        RateAppDialog(
+            onDismiss = { showRateDialogInSettings = false }
+        )
+    }
+
+    if (legalDialogTypeInSettings != null) {
+        LegalDocumentDialog(
+            isPrivacyPolicy = legalDialogTypeInSettings == "privacy",
+            onDismiss = { legalDialogTypeInSettings = null }
+        )
     }
 
     if (showLanguageDialog) {

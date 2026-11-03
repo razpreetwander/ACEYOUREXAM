@@ -51,6 +51,7 @@ import com.example.R
 import com.example.data.AppRepository
 import com.example.data.ChatRequestStatus
 import com.example.data.DirectChatUser
+import com.example.ui.components.CyanDiamondIcon
 import com.example.ui.components.FlameCanvas
 import com.example.ui.theme.AceGreen
 import com.example.ui.theme.AceTextDark
@@ -493,20 +494,24 @@ fun UserProfileScreen(
                                 )
                             }
 
-                            // Coins
+                            // Diamonds
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "Coins",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CyanDiamondIcon(modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Diamonds",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F172A)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = if (user.coins > 0) "${user.coins}" else "-",
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF64748B)
+                                    color = Color(0xFF0284C7)
                                 )
                             }
                         }
