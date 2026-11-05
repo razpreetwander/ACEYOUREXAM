@@ -901,7 +901,7 @@ fun SetTargetScreen(
                                     CyanDiamondIcon(modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Complete Target Reward: +$diamondReward Diamonds",
+                                        text = "Every $selectedMins Min Round Reward: +$diamondReward Diamonds",
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color.White
@@ -910,11 +910,14 @@ fun SetTargetScreen(
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
+                            val safeSel = selectedMins.coerceAtLeast(1)
+                            val completedRounds = todayStudyMinutes / safeSel
+                            val nextRoundTarget = (completedRounds + 1) * safeSel
                             Text(
-                                text = if (todayStudyMinutes >= selectedMins && selectedMins > 0) {
-                                    "✅ Today's active app time ($liveStudiedFormatted) meets this target!"
+                                text = if (completedRounds > 0) {
+                                    "✅ $completedRounds Round(s) Done (+${completedRounds * diamondReward} 💎 earned!) • Active: $liveStudiedFormatted / $nextRoundTarget min (Next +$diamondReward 💎)"
                                 } else {
-                                    "⏱️ Today's active app time: $liveStudiedFormatted / $selectedMins min (Counts automatically while using app)"
+                                    "⏱️ Today's active app time: $liveStudiedFormatted / $safeSel min (Continues after $safeSel min for 2x, 3x rewards!)"
                                 },
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,

@@ -145,13 +145,16 @@ fun MainAppScreen(
         repository.setIsTakingTest(currentRoute == ScreenRoute.MOCK_TEST)
     }
 
-    // Periodic foreground online heartbeat every 60s so active students appear online and inactive ones don't
-    LaunchedEffect(currentRoute, isGuest) {
-        if (currentRoute == ScreenRoute.MAIN || currentRoute == ScreenRoute.MOCK_TEST) {
+    // Periodic foreground online heartbeat every 60s ONLY while the app is actively in the foreground
+    val isAppForeground by repository.isAppInForeground.collectAsState()
+    LaunchedEffect(currentRoute, isGuest, isAppForeground) {
+        if (isAppForeground && (currentRoute == ScreenRoute.MAIN || currentRoute == ScreenRoute.MOCK_TEST)) {
             repository.setUserOnlineStatus(true)
-            while (true) {
+            while (repository.isAppInForeground.value) {
                 kotlinx.coroutines.delay(60_000L)
-                repository.setUserOnlineStatus(true)
+                if (repository.isAppInForeground.value) {
+                    repository.setUserOnlineStatus(true)
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -66,10 +67,13 @@ fun DuolingoStreakModalDialog(
 ) {
     val context = LocalContext.current
     val streakCount by repository.userStreak.collectAsState()
+    val highestStreak by repository.highestStreak.collectAsState()
     val streakDates by repository.streakDates.collectAsState()
     val restDates by repository.restDates.collectAsState()
     val dailyNotes by repository.dailyNotes.collectAsState()
     val dailyMinutesMap by repository.dailyStudyMinutesMap.collectAsState()
+
+    BackHandler(onBack = onDismiss)
 
     val todayCalendar = remember { Calendar.getInstance() }
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
@@ -192,6 +196,29 @@ fun DuolingoStreakModalDialog(
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
+
+                                if (highestStreak > streakCount) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color.White.copy(alpha = 0.22f),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("🏆", fontSize = 12.sp)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Previous Best: $highestStreak Days",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             // Stylized Flame with White Outline (Tappable for Celebration Animation)
@@ -275,20 +302,136 @@ fun DuolingoStreakModalDialog(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // ================= 2. STREAK CALENDAR (WHITE BODY) =================
+                // ================= 2. STREAK STATS SUMMARY (CURRENT, RECORD, TOTAL) =================
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Current Streak
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFFFFBEB),
+                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFFDE68A)),
+                        shadowElevation = 2.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("🔥", fontSize = 20.sp)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "$streakCount Days",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFD97706)
+                            )
+                            Text(
+                                text = "Current",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF92400E)
+                            )
+                        }
+                    }
+
+                    // Previous / All-Time Best Record (e.g. 100 days!)
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFFEF2F2),
+                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFFECACA)),
+                        shadowElevation = 2.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("🏆", fontSize = 20.sp)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "$highestStreak Days",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFDC2626)
+                            )
+                            Text(
+                                text = "Best Record",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF991B1B)
+                            )
+                        }
+                    }
+
+                    // Total Active Practiced Days
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFF0FDF4),
+                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFBBF7D0)),
+                        shadowElevation = 2.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("📅", fontSize = 20.sp)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${streakDates.size} Days",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF16A34A)
+                            )
+                            Text(
+                                text = "Total Active",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF166534)
+                            )
+                        }
+                    }
+                }
+
+                // ================= 3. STREAK CALENDAR (WHITE BODY) =================
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
                 ) {
-                    Text(
-                        text = "Streak Calendar",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1E293B)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Streak Calendar",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1E293B)
+                        )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                        if (highestStreak > streakCount) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFFEF3C7)
+                            ) {
+                                Text(
+                                    text = "Record: $highestStreak d 🏆",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // Calendar Card Container
                     Surface(
@@ -303,49 +446,164 @@ fun DuolingoStreakModalDialog(
                                 .fillMaxWidth()
                                 .padding(16.dp)
                         ) {
-                            // Month Navigation Header: < March 2024 >
+                            // Month & Year Navigation Header with Year skip (« / ») and Month skip (‹ / ›)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(
-                                    onClick = {
-                                        val prev = displayedCalendar.clone() as Calendar
-                                        prev.add(Calendar.MONTH, -1)
-                                        displayedCalendar = prev
-                                    },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.ArrowBackIos,
-                                        contentDescription = "Previous Month",
-                                        tint = Color(0xFF64748B),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // Prev Year «
+                                    IconButton(
+                                        onClick = {
+                                            val prev = displayedCalendar.clone() as Calendar
+                                            prev.add(Calendar.YEAR, -1)
+                                            displayedCalendar = prev
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Text("«", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B))
+                                    }
+
+                                    // Prev Month ‹
+                                    IconButton(
+                                        onClick = {
+                                            val prev = displayedCalendar.clone() as Calendar
+                                            prev.add(Calendar.MONTH, -1)
+                                            displayedCalendar = prev
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowBackIos,
+                                            contentDescription = "Previous Month",
+                                            tint = Color(0xFF64748B),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
                                 }
 
                                 Text(
                                     text = currentMonthYearText,
-                                    fontSize = 17.sp,
+                                    fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF1E293B)
                                 )
 
-                                IconButton(
-                                    onClick = {
-                                        val next = displayedCalendar.clone() as Calendar
-                                        next.add(Calendar.MONTH, 1)
-                                        displayedCalendar = next
-                                    },
-                                    modifier = Modifier.size(36.dp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // Next Month ›
+                                    IconButton(
+                                        onClick = {
+                                            val next = displayedCalendar.clone() as Calendar
+                                            next.add(Calendar.MONTH, 1)
+                                            displayedCalendar = next
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowForwardIos,
+                                            contentDescription = "Next Month",
+                                            tint = Color(0xFF64748B),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+
+                                    // Next Year »
+                                    IconButton(
+                                        onClick = {
+                                            val next = displayedCalendar.clone() as Calendar
+                                            next.add(Calendar.YEAR, 1)
+                                            displayedCalendar = next
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Text("»", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B))
+                                    }
+                                }
+                            }
+
+                            // Quick Navigation Chips (Today, Prev Year, Best Streak Period)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, bottom = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val currentDisplayedYear = displayedCalendar.get(Calendar.YEAR)
+                                val currentDisplayedMonth = displayedCalendar.get(Calendar.MONTH)
+                                val isShowingThisMonth = currentDisplayedYear == todayCalendar.get(Calendar.YEAR) &&
+                                        currentDisplayedMonth == todayCalendar.get(Calendar.MONTH)
+
+                                // Jump to This Month
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isShowingThisMonth) Color(0xFFE2E8F0) else Color(0xFFF1F5F9),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                    modifier = Modifier.clickable {
+                                        displayedCalendar = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1) }
+                                    }
                                 ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.ArrowForwardIos,
-                                        contentDescription = "Next Month",
-                                        tint = Color(0xFF64748B),
-                                        modifier = Modifier.size(16.dp)
+                                    Text(
+                                        text = "📅 This Month",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF334155),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
+                                }
+
+                                // Jump to Previous Year
+                                val prevYearVal = todayCalendar.get(Calendar.YEAR) - 1
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFF8FAFC),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                    modifier = Modifier.clickable {
+                                        val past = todayCalendar.clone() as Calendar
+                                        past.add(Calendar.YEAR, -1)
+                                        past.set(Calendar.DAY_OF_MONTH, 1)
+                                        displayedCalendar = past
+                                    }
+                                ) {
+                                    Text(
+                                        text = "⏪ Year $prevYearVal",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF475569),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+
+                                // Jump to Past Peak Streak Period
+                                if (highestStreak > 1 && streakDates.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFFFEF3C7),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A)),
+                                        modifier = Modifier.clickable {
+                                            val sorted = streakDates.sorted()
+                                            val target = sorted.firstOrNull() ?: todayDateStr
+                                            try {
+                                                val parsed = dateFormat.parse(target)
+                                                if (parsed != null) {
+                                                    val cal = Calendar.getInstance().apply {
+                                                        time = parsed
+                                                        set(Calendar.DAY_OF_MONTH, 1)
+                                                    }
+                                                    displayedCalendar = cal
+                                                }
+                                            } catch (_: Exception) {}
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "🏆 Peak ($highestStreak d)",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFB45309),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -564,7 +822,7 @@ fun DuolingoStreakModalDialog(
                                                 Text("Streak Status", fontSize = 11.sp, color = Color(0xFF64748B))
                                                 Text(
                                                     text = when {
-                                                        isStreakDay -> "🔥 Active (+1)"
+                                                        isStreakDay -> if (highestStreak > 1) "🔥 Active (+1) • Part of $highestStreak-d Record" else "🔥 Active (+1)"
                                                         isRestDay -> "🛡️ Rest Grace"
                                                         else -> "⏳ Inactive"
                                                     },

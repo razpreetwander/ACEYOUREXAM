@@ -830,8 +830,11 @@ fun LessonScreen(
                         }
                         val studiedMinsPart = todayStudySeconds / 60
                         val studiedSecsPart = todayStudySeconds % 60
+                        val safeTargetMins = dailyStudyTargetMinutes.coerceAtLeast(1)
+                        val completedCycles = studiedMinsPart / safeTargetMins
+                        val currentCycleTargetMins = (completedCycles + 1) * safeTargetMins
                         Text(
-                            text = "${studiedMinsPart}m %02ds / $dailyStudyTargetMinutes Min".format(studiedSecsPart),
+                            text = "${studiedMinsPart}m %02ds / $currentCycleTargetMins Min".format(studiedSecsPart),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White
@@ -871,9 +874,11 @@ fun LessonScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Progress Bar based on exact foreground seconds
-                val totalTargetSecs = (dailyStudyTargetMinutes * 60).coerceAtLeast(1)
-                val progressFraction = (todayStudySeconds.toFloat() / totalTargetSecs.toFloat()).coerceIn(0f, 1f)
+                // Progress Bar based on current cycle (resets smoothly after each 30m/target cycle and keeps counting!)
+                val singleCycleTargetSecs = (dailyStudyTargetMinutes * 60).coerceAtLeast(60)
+                val completedCyclesCount = todayStudySeconds / singleCycleTargetSecs
+                val secsInCurrentCycle = todayStudySeconds % singleCycleTargetSecs
+                val progressFraction = (secsInCurrentCycle.toFloat() / singleCycleTargetSecs.toFloat()).coerceIn(0f, 1f)
                 LinearProgressIndicator(
                     progress = { progressFraction },
                     modifier = Modifier
@@ -887,21 +892,26 @@ fun LessonScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 val progressPercent = (progressFraction * 100).toInt()
-                val remainingSecs = (totalTargetSecs - todayStudySeconds).coerceAtLeast(0)
-                val remainingMins = (remainingSecs + 59) / 60
+                val remainingSecsInCycle = (singleCycleTargetSecs - secsInCurrentCycle).coerceAtLeast(0)
+                val remainingMinsInCycle = (remainingSecsInCycle + 59) / 60
                 val targetDiamonds = remember(dailyStudyTargetMinutes, studyRewardDiamondsPerHour, customTargetRewardMap) {
                     repository.calculateDailyTargetDiamondReward(dailyStudyTargetMinutes)
                 }
+                val totalEarnedToday = completedCyclesCount * targetDiamonds
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "🔥 $progressPercent% completed • ${if (remainingSecs > 0) "$remainingMins mins left for +$targetDiamonds " else "Goal achieved! +$targetDiamonds "}",
+                        text = if (completedCyclesCount > 0) {
+                            "✅ Round $completedCyclesCount Done (+$totalEarnedToday 💎) • Round ${completedCyclesCount + 1}: $remainingMinsInCycle min left for +$targetDiamonds "
+                        } else {
+                            "🔥 $progressPercent% completed • $remainingMinsInCycle mins left for +$targetDiamonds "
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color.White.copy(alpha = 0.95f)
                     )
                     CyanDiamondIcon(modifier = Modifier.size(13.dp))
                     Text(
-                        text = if (remainingSecs > 0) "!" else " earned!",
+                        text = "!",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color.White.copy(alpha = 0.95f)

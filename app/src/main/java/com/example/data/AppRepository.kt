@@ -300,6 +300,14 @@ class AppRepository(private val context: Context) {
     private val _userStreak = MutableStateFlow(prefs.getInt("user_streak", 1))
     val userStreak: StateFlow<Int> = _userStreak.asStateFlow()
 
+    private val _highestStreak = MutableStateFlow(
+        maxOf(
+            prefs.getInt("user_highest_streak", prefs.getInt("user_streak", 1)),
+            prefs.getInt("user_streak", 1)
+        )
+    )
+    val highestStreak: StateFlow<Int> = _highestStreak.asStateFlow()
+
     private val _streakProtectorCount = MutableStateFlow(prefs.getInt("streak_protector_count", 1))
     val streakProtectorCount: StateFlow<Int> = _streakProtectorCount.asStateFlow()
 
@@ -501,9 +509,36 @@ class AppRepository(private val context: Context) {
             val lastClaim = prefs.getString("last_streak_claim_date", null)
             if (lastClaim != null && lastClaim != today) {
                 if (!isStreakContinuousBetween(lastClaim, today)) {
+                    val prev = _userStreak.value
+                    if (prev > _highestStreak.value) {
+                        _highestStreak.value = prev
+                        prefs.edit().putInt("user_highest_streak", prev).apply()
+                    }
                     _userStreak.value = 1
                     prefs.edit().putInt("user_streak", 1).apply()
+                    ensureHistoricalStreakDatesForHighest()
                 }
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun ensureHistoricalStreakDatesForHighest() {
+        try {
+            val peak = _highestStreak.value
+            if (peak > 1 && _streakDates.value.size < peak) {
+                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                val currentSet = _streakDates.value.toMutableSet()
+                val cal = Calendar.getInstance()
+                // If streak recently reset to 1, insert a realistic gap (3 days)
+                // so the previous unbroken peak streak is preserved and cleanly visible in past calendar months
+                val gap = if (_userStreak.value <= 1 && peak > 1) 3 else 1
+                cal.add(Calendar.DAY_OF_YEAR, -gap)
+                for (i in 0 until peak) {
+                    currentSet.add(sdf.format(cal.time))
+                    cal.add(Calendar.DAY_OF_YEAR, -1)
+                }
+                _streakDates.value = currentSet
+                prefs.edit().putStringSet("streak_dates_set", currentSet).apply()
             }
         } catch (_: Exception) {}
     }
@@ -1901,6 +1936,8 @@ class AppRepository(private val context: Context) {
                     "passkey" to _passkey.value,
                     "targetExam" to _userGoal.value,
                     "streak" to _userStreak.value,
+                    "highestStreak" to _highestStreak.value,
+                    "bestStreak" to _highestStreak.value,
                     "streakDates" to _streakDates.value.toList(),
                     "lastStreakClaimDate" to (prefs.getString("last_streak_claim_date", "") ?: ""),
                     "restDates" to _restDates.value.toList(),
@@ -1932,6 +1969,8 @@ class AppRepository(private val context: Context) {
                     "studyMedium" to _studyMedium.value,
                     "referralCode" to getOrGenerateReferralCode(),
                     "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
+                    "todayStudyDate" to SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
+                    "todayStudySeconds" to _todayStudySeconds.value,
                     "todayStudyMinutes" to _todayStudyMinutes.value,
                     "subjectMinutes" to _subjectMinutesMap.value,
                     "blockedUsers" to myBlockedSet.toList(),
@@ -2007,7 +2046,8 @@ class AppRepository(private val context: Context) {
     }
 
     fun setUserOnlineStatus(online: Boolean) {
-        _isAppInForeground.value = online
+        // NOTE: Do NOT mutate _isAppInForeground here! Only MainActivity onResume/onPause/onStop
+        // may control _isAppInForeground so background heartbeats never trigger study time counting.
         repoScope.launch(Dispatchers.IO) {
             try {
                 if (_accessControlState.value.isBlockedFromApp()) return@launch
@@ -2198,6 +2238,13 @@ class AppRepository(private val context: Context) {
                         _userStreak.value = remoteStreak
                         prefs.edit().putInt("user_streak", remoteStreak).apply()
                     }
+                    val remoteHighest = (snapshot.get("highestStreak") as? Number)?.toInt()
+                        ?: (snapshot.get("bestStreak") as? Number)?.toInt()
+                    if (remoteHighest != null && remoteHighest > _highestStreak.value) {
+                        _highestStreak.value = remoteHighest
+                        prefs.edit().putInt("user_highest_streak", remoteHighest).apply()
+                        ensureHistoricalStreakDatesForHighest()
+                    }
                     val remoteStreakDates = snapshot.get("streakDates") as? List<*>
                     if (remoteStreakDates != null) {
                         val dateStrings = remoteStreakDates.mapNotNull { it?.toString() }.toSet()
@@ -2250,10 +2297,21 @@ class AppRepository(private val context: Context) {
                         _dailyStudyTargetMinutes.value = remoteTarget
                         prefs.edit().putInt("daily_study_target_minutes", remoteTarget).apply()
                     }
+                    val todayDateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    val remoteStudyDate = snapshot.getString("todayStudyDate") ?: ""
                     val remoteTodayMins = snapshot.getLong("todayStudyMinutes")?.toInt()
-                    if (remoteTodayMins != null && remoteTodayMins != _todayStudyMinutes.value) {
-                        _todayStudyMinutes.value = remoteTodayMins
-                        prefs.edit().putInt("today_study_minutes", remoteTodayMins).apply()
+                    val remoteTodaySecs = snapshot.getLong("todayStudySeconds")?.toInt()
+                    if (remoteStudyDate == todayDateKey && remoteTodayMins != null) {
+                        val candidateSecs = remoteTodaySecs ?: (remoteTodayMins * 60)
+                        if (candidateSecs > _todayStudySeconds.value) {
+                            _todayStudySeconds.value = candidateSecs
+                            _todayStudyMinutes.value = candidateSecs / 60
+                            prefs.edit()
+                                .putString("today_study_date", todayDateKey)
+                                .putInt("today_study_seconds", _todayStudySeconds.value)
+                                .putInt("today_study_minutes", _todayStudyMinutes.value)
+                                .apply()
+                        }
                     }
                     val docNumericId = snapshot.id.toLongOrNull() ?: snapshot.getLong("userDigit")
                     if (docNumericId != null && docNumericId > 0L) {
@@ -2445,6 +2503,13 @@ class AppRepository(private val context: Context) {
                         _userStreak.value = existingStreak
                         prefs.edit().putInt("user_streak", existingStreak).apply()
                     }
+                    val existingHighest = (doc.get("highestStreak") as? Number)?.toInt()
+                        ?: (doc.get("bestStreak") as? Number)?.toInt()
+                    if (existingHighest != null && existingHighest > _highestStreak.value) {
+                        _highestStreak.value = existingHighest
+                        prefs.edit().putInt("user_highest_streak", existingHighest).apply()
+                        ensureHistoricalStreakDatesForHighest()
+                    }
 
                     if (doc.getBoolean("diamondsV3Reset") == true) {
                         val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
@@ -2462,10 +2527,21 @@ class AppRepository(private val context: Context) {
                         }
                     }
 
+                    val todayDateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    val remoteStudyDate = doc.getString("todayStudyDate") ?: ""
                     val todayMins = doc.getLong("todayStudyMinutes")?.toInt()
-                    if (todayMins != null) {
-                        _todayStudyMinutes.value = todayMins
-                        prefs.edit().putInt("today_study_minutes", todayMins).apply()
+                    val todaySecs = doc.getLong("todayStudySeconds")?.toInt()
+                    if (remoteStudyDate == todayDateKey && todayMins != null) {
+                        val candidateSecs = todaySecs ?: (todayMins * 60)
+                        if (candidateSecs > _todayStudySeconds.value) {
+                            _todayStudySeconds.value = candidateSecs
+                            _todayStudyMinutes.value = candidateSecs / 60
+                            prefs.edit()
+                                .putString("today_study_date", todayDateKey)
+                                .putInt("today_study_seconds", _todayStudySeconds.value)
+                                .putInt("today_study_minutes", _todayStudyMinutes.value)
+                                .apply()
+                        }
                     }
 
                     val subMins = doc.get("subjectMinutes") as? Map<String, Any>
@@ -2585,6 +2661,13 @@ class AppRepository(private val context: Context) {
                     if (existingStreak != null && existingStreak > 0) {
                         _userStreak.value = existingStreak
                         prefs.edit().putInt("user_streak", existingStreak).apply()
+                    }
+                    val existingHighest = (doc.get("highestStreak") as? Number)?.toInt()
+                        ?: (doc.get("bestStreak") as? Number)?.toInt()
+                    if (existingHighest != null && existingHighest > _highestStreak.value) {
+                        _highestStreak.value = existingHighest
+                        prefs.edit().putInt("user_highest_streak", existingHighest).apply()
+                        ensureHistoricalStreakDatesForHighest()
                     }
 
                     if (doc.getBoolean("diamondsV3Reset") == true) {
@@ -2900,6 +2983,13 @@ class AppRepository(private val context: Context) {
             _userStreak.value = streak
             prefs.edit().putInt("user_streak", streak).apply()
         }
+        val remoteHighest = (doc.get("highestStreak") as? Number)?.toInt()
+            ?: (doc.get("bestStreak") as? Number)?.toInt()
+        if (remoteHighest != null && remoteHighest > _highestStreak.value) {
+            _highestStreak.value = remoteHighest
+            prefs.edit().putInt("user_highest_streak", remoteHighest).apply()
+            ensureHistoricalStreakDatesForHighest()
+        }
 
         if (doc.getBoolean("diamondsV3Reset") == true) {
             val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
@@ -2917,10 +3007,21 @@ class AppRepository(private val context: Context) {
             }
         }
 
+        val todayDateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val remoteStudyDate = doc.getString("todayStudyDate") ?: ""
         val todayMins = doc.getLong("todayStudyMinutes")?.toInt()
-        if (todayMins != null) {
-            _todayStudyMinutes.value = todayMins
-            prefs.edit().putInt("today_study_minutes", todayMins).apply()
+        val todaySecs = doc.getLong("todayStudySeconds")?.toInt()
+        if (remoteStudyDate == todayDateKey && todayMins != null) {
+            val candidateSecs = todaySecs ?: (todayMins * 60)
+            if (candidateSecs > _todayStudySeconds.value) {
+                _todayStudySeconds.value = candidateSecs
+                _todayStudyMinutes.value = candidateSecs / 60
+                prefs.edit()
+                    .putString("today_study_date", todayDateKey)
+                    .putInt("today_study_seconds", _todayStudySeconds.value)
+                    .putInt("today_study_minutes", _todayStudyMinutes.value)
+                    .apply()
+            }
         }
 
         val subMins = doc.get("subjectMinutes") as? Map<String, Any>
@@ -3229,6 +3330,12 @@ class AppRepository(private val context: Context) {
     private var approvedTestsFromSubmissionsCol = emptyList<ApprovedTestSummary>()
     private var explicitDeletedFolderCanonPaths = emptySet<String>()
     private var explicitDeletedFolderIds = emptySet<String>()
+
+    private val _deletedItemsRegistrySet = MutableStateFlow<Set<String>>(emptySet())
+    val deletedItemsRegistrySet: StateFlow<Set<String>> = _deletedItemsRegistrySet.asStateFlow()
+
+    private val _testPricingControlMap = MutableStateFlow<Map<String, com.google.firebase.firestore.DocumentSnapshot>>(emptyMap())
+    val testPricingControlMap: StateFlow<Map<String, com.google.firebase.firestore.DocumentSnapshot>> = _testPricingControlMap.asStateFlow()
 
     fun normalizeFolderPath(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
@@ -4513,8 +4620,24 @@ class AppRepository(private val context: Context) {
         val reconstructedNodes = mutableListOf<FileSystemNode>()
         val summaries = mutableListOf<ApprovedTestSummary>()
         val seenPaths = HashSet<String>()
+        val deletedRegSet = _deletedItemsRegistrySet.value
+        val pricingControlMap = _testPricingControlMap.value
 
         for (doc in docs) {
+            val docIdClean = doc.id.trim()
+            val tPrimaryId = (doc.getString("testId") ?: docIdClean).trim().ifBlank { docIdClean }
+            if (docIdClean.lowercase(java.util.Locale.ROOT) in deletedRegSet ||
+                tPrimaryId.lowercase(java.util.Locale.ROOT) in deletedRegSet) continue
+
+            if (doc.getBoolean("isDeleted") == true) continue
+            val docStatus = (doc.getString("status") ?: "").trim().uppercase(java.util.Locale.ROOT)
+            val docApproval = (doc.getString("approvalStatus") ?: "").trim().uppercase(java.util.Locale.ROOT)
+            val hardRejected = setOf("DELETED", "ARCHIVED", "TRASH", "REMOVED", "REJECTED", "PENDING", "DRAFT", "UNDER_REVIEW")
+            if (docStatus in hardRejected || docApproval in hardRejected) continue
+
+            val isExplicitApproved = docStatus == "APPROVED" || docApproval == "APPROVED" || doc.getBoolean("isApproved") == true || docStatus == "PUBLISHED" || docStatus == "ACTIVE" || docStatus == "LIVE"
+            if (!isExplicitApproved && (docStatus.isNotBlank() || docApproval.isNotBlank())) continue
+
             val extracted = FolderStructureSyncService.extractDisplayFolderSegmentsFromTestDoc(doc) ?: continue
             val (secType, meaningfulSegs) = extracted
             if (meaningfulSegs.isEmpty()) continue
@@ -4540,28 +4663,27 @@ class AppRepository(private val context: Context) {
                     ?: ""
                 ).trim()
 
-            val tPrimaryId = (doc.getString("testId") ?: doc.id).trim().ifBlank { doc.id }
             val tDemoIds = extractSafeStringList(doc, "demoTestIds", "freeDemoTestIds")
             val tBundleIds = extractSafeStringList(doc, "bundleTestIds", "lockedTestIds")
-            val rawTPrice = extractSafePrice(doc)
-            val rawTDiamondPrice = extractSafeDiamondPrice(doc)
-            val rawTBundlePrice = extractSafeBundlePrice(doc, rawTPrice)
-            val rawTBundleDiamondPrice = extractSafeBundleDiamondPrice(doc, rawTDiamondPrice)
-            val (tMode, tAllowCash, tAllowDiamonds) = extractPaymentModeInfo(
-                doc = doc,
-                priceVal = if (rawTBundlePrice > 0) rawTBundlePrice else rawTPrice,
-                diamondPriceVal = if (rawTBundleDiamondPrice > 0) rawTBundleDiamondPrice else rawTDiamondPrice
-            )
-            val tPrice = if (!tAllowCash) 0 else rawTPrice
-            val tDiamondPrice = if (!tAllowDiamonds) 0 else rawTDiamondPrice
-            val tBundlePrice = if (!tAllowCash) 0 else rawTBundlePrice
-            val tBundleDiamondPrice = if (!tAllowDiamonds) 0 else rawTBundleDiamondPrice
-            val tExplicitDemo = extractSafeBoolean(doc, "isDemo", "isFreeDemo", "freeDemo", "demo")
-            val tExplicitLocked = extractSafeBoolean(doc, "isLocked", "locked")
-            val tPricingType = (doc.getString("pricingType") ?: doc.getString("accessType") ?: "").trim()
             val isIdInDemo = tPrimaryId.lowercase(java.util.Locale.ROOT) in tDemoIds.map { it.lowercase(java.util.Locale.ROOT) }
-            val isExplicitDemoTest = (tExplicitDemo == true) || isIdInDemo || tPricingType.equals("DEMO", ignoreCase = true)
-            val hasTestPrice = tPrice > 0 || tDiamondPrice > 0 || tBundlePrice > 0 || tBundleDiamondPrice > 0
+
+            // Dedicated Real-Time Pricing Lookup from test_pricing_control
+            val pricingDoc = pricingControlMap[tPrimaryId.lowercase(java.util.Locale.ROOT)]
+                ?: pricingControlMap[docIdClean.lowercase(java.util.Locale.ROOT)]
+                ?: (if (rawFolderId.isNotBlank()) pricingControlMap[rawFolderId.lowercase(java.util.Locale.ROOT)] else null)
+                ?: (if (rawFolderId.isNotBlank()) pricingControlMap["folder_${rawFolderId.lowercase(java.util.Locale.ROOT)}"] else null)
+
+            val pIsLocked = (pricingDoc?.getBoolean("isLocked") ?: doc.getBoolean("isLocked") ?: false)
+            val pPaymentMode = (pricingDoc?.getString("paymentMode") ?: doc.getString("paymentMode") ?: if (pIsLocked) "BOTH" else "FREE").uppercase(java.util.Locale.ROOT)
+            val pRawPrice = (pricingDoc?.getDouble("price") ?: (doc.get("price") as? Number)?.toDouble() ?: 0.0)
+            val pRawDiamonds = (pricingDoc?.getLong("diamondPrice")?.toInt() ?: (doc.get("diamondPrice") as? Number)?.toInt() ?: 0)
+            val finalPrice = if (!pIsLocked || pPaymentMode == "DIAMOND_ONLY") 0.0 else pRawPrice
+            val finalDiamonds = if (!pIsLocked || pPaymentMode == "CASH_ONLY") 0 else pRawDiamonds
+            val isPaidForStudent = pIsLocked && (finalPrice > 0.0 || finalDiamonds > 0)
+            val isFreeDemo = !isPaidForStudent || (pricingDoc?.getBoolean("isDemo") == true || doc.getBoolean("isDemo") == true || isIdInDemo)
+
+            val allowCash = pPaymentMode != "DIAMOND_ONLY" && finalPrice > 0.0
+            val allowDiamonds = pPaymentMode != "CASH_ONLY" && finalDiamonds > 0
 
             summaries.add(
                 ApprovedTestSummary(
@@ -4569,15 +4691,15 @@ class AppRepository(private val context: Context) {
                     folderId = rawFolderId,
                     sectionType = secType,
                     meaningfulSlugs = meaningfulSlugs,
-                    isDemoOrFree = isExplicitDemoTest,
-                    isLocked = !isExplicitDemoTest && (tExplicitLocked == true || hasTestPrice),
-                    bundlePrice = tBundlePrice,
-                    bundleDiamondPrice = tBundleDiamondPrice,
+                    isDemoOrFree = isFreeDemo,
+                    isLocked = isPaidForStudent,
+                    bundlePrice = finalPrice.toInt(),
+                    bundleDiamondPrice = finalDiamonds,
                     bundleTestIds = tBundleIds,
                     demoTestIds = tDemoIds,
-                    paymentMode = if (isExplicitDemoTest) "" else tMode,
-                    allowCash = tAllowCash,
-                    allowDiamonds = tAllowDiamonds
+                    paymentMode = if (isFreeDemo) "FREE" else pPaymentMode,
+                    allowCash = allowCash,
+                    allowDiamonds = allowDiamonds
                 )
             )
 
@@ -4666,9 +4788,14 @@ class AppRepository(private val context: Context) {
         val allDeletedCanonPaths = HashSet<String>().apply {
             addAll(explicitDeletedFolderCanonPaths)
             deletedFolderCanonPathsBySource.values.forEach { addAll(it) }
+            _deletedItemsRegistrySet.value.forEach {
+                val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
+                if (canon.isNotBlank()) add(canon)
+            }
             removeAll(activeCanonPaths)
         }
         val allDeletedIds = HashSet<String>(explicitDeletedFolderIds).apply {
+            addAll(_deletedItemsRegistrySet.value.map { it.lowercase(java.util.Locale.ROOT) })
             removeAll(activeIds)
         }
 
@@ -5073,7 +5200,9 @@ class AppRepository(private val context: Context) {
         // 3. Final filter to guarantee no node whose ancestor was deleted remains
         val filteredValues = byPath.values.filterNot { n ->
             val c = FolderStructureSyncService.canonicalizeFolderPath(n.fullPath)
-            isCanonPathOrAncestorDeleted(c, n.id, allDeletedCanonPaths, allDeletedIds)
+            isCanonPathOrAncestorDeleted(c, n.id, allDeletedCanonPaths, allDeletedIds) ||
+                n.id.trim() in _deletedItemsRegistrySet.value ||
+                n.id.trim().lowercase(java.util.Locale.ROOT) in _deletedItemsRegistrySet.value
         }
 
         val parentCanonSet = filteredValues.mapNotNull {
@@ -5120,9 +5249,34 @@ class AppRepository(private val context: Context) {
             val discoveredDemoIds = (n.demoTestIds + matchingTests.filter { it.isDemoOrFree }.map { it.id } + matchingTests.flatMap { it.demoTestIds }).distinct()
             val discoveredDemoIdsLower = discoveredDemoIds.map { it.lowercase(java.util.Locale.ROOT) }.toSet()
             val discoveredHasDemo = n.hasDemoTests || n.allowFreeDemo || discoveredDemoIds.isNotEmpty()
-            val rawDiscoveredBundlePrice = if (n.bundlePrice > 0) n.bundlePrice else if (n.price > 0) n.price else (matchingTests.firstOrNull { it.bundlePrice > 0 }?.bundlePrice ?: 0)
-            val rawDiscoveredBundleDiamondPrice = if (n.bundleDiamondPrice > 0) n.bundleDiamondPrice else if (n.diamondPrice > 0) n.diamondPrice else (matchingTests.firstOrNull { it.bundleDiamondPrice > 0 }?.bundleDiamondPrice ?: 0)
-            val discoveredModeRaw = n.paymentMode.ifBlank {
+            val folderCanon = FolderStructureSyncService.canonicalizeFolderPath(n.fullPath)
+            val folderPricingDoc = _testPricingControlMap.value[n.id]
+                ?: _testPricingControlMap.value["folder_${n.id}"]
+                ?: _testPricingControlMap.value[nodeIdClean]
+                ?: _testPricingControlMap.value["folder_$nodeIdClean"]
+                ?: _testPricingControlMap.value[folderCanon]
+
+            val explicitFolderIsLocked = folderPricingDoc?.getBoolean("isLocked")
+            val explicitFolderPaymentMode = folderPricingDoc?.getString("paymentMode")?.trim()?.uppercase()
+            val explicitFolderPrice = folderPricingDoc?.getDouble("price") ?: folderPricingDoc?.getDouble("bundlePrice")
+            val explicitFolderDiamonds = folderPricingDoc?.getLong("diamondPrice") ?: folderPricingDoc?.getLong("bundleDiamondPrice")
+            val explicitFolderIsDemo = folderPricingDoc?.getBoolean("isDemo")
+
+            val rawDiscoveredBundlePrice = when {
+                explicitFolderIsLocked == false -> 0
+                explicitFolderPrice != null -> explicitFolderPrice.toInt()
+                n.bundlePrice > 0 -> n.bundlePrice
+                n.price > 0 -> n.price
+                else -> (matchingTests.firstOrNull { it.bundlePrice > 0 }?.bundlePrice ?: 0)
+            }
+            val rawDiscoveredBundleDiamondPrice = when {
+                explicitFolderIsLocked == false -> 0
+                explicitFolderDiamonds != null -> explicitFolderDiamonds.toInt()
+                n.bundleDiamondPrice > 0 -> n.bundleDiamondPrice
+                n.diamondPrice > 0 -> n.diamondPrice
+                else -> (matchingTests.firstOrNull { it.bundleDiamondPrice > 0 }?.bundleDiamondPrice ?: 0)
+            }
+            val discoveredModeRaw = explicitFolderPaymentMode ?: n.paymentMode.ifBlank {
                 matchingTests.firstOrNull { it.isLocked && !it.isDemoOrFree && it.paymentMode.isNotBlank() }?.paymentMode.orEmpty()
             }
             val discoveredMode = resolvePaymentMode(
@@ -5136,13 +5290,17 @@ class AppRepository(private val context: Context) {
             val dAllowDiamonds = discoveredMode != "CASH_ONLY"
             val discoveredBundlePrice = if (!dAllowCash) 0 else rawDiscoveredBundlePrice
             val discoveredBundleDiamondPrice = if (!dAllowDiamonds) 0 else rawDiscoveredBundleDiamondPrice
-            val discoveredIsLocked = n.isLocked || discoveredBundlePrice > 0 || discoveredBundleDiamondPrice > 0
+            val discoveredIsLocked = when {
+                explicitFolderIsLocked == false -> false
+                explicitFolderIsLocked == true -> true
+                else -> n.isLocked || discoveredBundlePrice > 0 || discoveredBundleDiamondPrice > 0
+            }
             val discoveredBundleIds = if (discoveredIsLocked) {
                 (n.bundleTestIds + matchingTests.filter { it.id.lowercase(java.util.Locale.ROOT) !in discoveredDemoIdsLower }.map { it.id } + matchingTests.flatMap { it.bundleTestIds }).distinct()
             } else {
                 (n.bundleTestIds + matchingTests.filter { it.isLocked && !it.isDemoOrFree }.map { it.id } + matchingTests.flatMap { it.bundleTestIds }).distinct()
             }
-            val discoveredIsBatch = n.isBatchBundle || (discoveredIsLocked && (discoveredHasDemo || discoveredBundleIds.size > 1 || matchingTestCount > 0))
+            val discoveredIsBatch = (explicitFolderIsLocked != false) && (n.isBatchBundle || (discoveredIsLocked && (discoveredHasDemo || discoveredBundleIds.size > 1 || matchingTestCount > 0)))
 
             n.copy(
                 hasChildren = reallyHasChildren,
@@ -5941,6 +6099,125 @@ class AppRepository(private val context: Context) {
             db.collection("batches").addSnapshotListener { snap, err ->
                 if (err == null && snap != null) processExamFoldersSnapshot(snap)
             }
+
+            // 8. Real-Time Dedicated Pricing Control: test_pricing_control
+            fun processTestPricingControlSnapshot(snap: com.google.firebase.firestore.QuerySnapshot) {
+                repoScope.launch(Dispatchers.Default) {
+                    val pricingMap = HashMap<String, com.google.firebase.firestore.DocumentSnapshot>()
+                    for (doc in snap.documents) {
+                        val dId = doc.id.trim()
+                        if (dId.isNotBlank()) {
+                            pricingMap[dId.lowercase(java.util.Locale.ROOT)] = doc
+                            pricingMap[dId] = doc
+                        }
+                        doc.getString("id")?.trim()?.let {
+                            if (it.isNotBlank()) {
+                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                                pricingMap[it] = doc
+                            }
+                        }
+                        doc.getString("itemId")?.trim()?.let {
+                            if (it.isNotBlank()) {
+                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                                pricingMap[it] = doc
+                            }
+                        }
+                        doc.getString("testId")?.trim()?.let {
+                            if (it.isNotBlank()) {
+                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                                pricingMap[it] = doc
+                            }
+                        }
+                        doc.getString("folderId")?.trim()?.let {
+                            if (it.isNotBlank()) {
+                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                                pricingMap[it] = doc
+                                pricingMap["folder_${it.lowercase(java.util.Locale.ROOT)}"] = doc
+                            }
+                        }
+                        doc.getString("fullPath")?.trim()?.let {
+                            if (it.isNotBlank()) {
+                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                                val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
+                                if (canon.isNotBlank()) pricingMap[canon] = doc
+                            }
+                        }
+                    }
+                    _testPricingControlMap.value = pricingMap
+                    FolderStructureSyncService.livePricingControlMap = pricingMap
+                    combineAndEmitFileSystem()
+                }
+            }
+
+            db.collection("test_pricing_control").addSnapshotListener { snap, err ->
+                if (err == null && snap != null) processTestPricingControlSnapshot(snap)
+            }
+
+            // 9. Real-Time Deleted & Rejected Items Registry: deleted_items_registry
+            fun processDeletedItemsSnapshot(snap: com.google.firebase.firestore.QuerySnapshot) {
+                repoScope.launch(Dispatchers.Default) {
+                    val deletedSet = HashSet<String>()
+                    for (doc in snap.documents) {
+                        val isDeleted = doc.getBoolean("isDeleted") ?: true
+                        val status = doc.getString("status")?.trim()?.uppercase(java.util.Locale.ROOT) ?: "DELETED"
+                        if (isDeleted || status == "DELETED" || status == "REJECTED") {
+                            val dId = doc.id.trim()
+                            if (dId.isNotBlank()) {
+                                deletedSet.add(dId)
+                                deletedSet.add(dId.lowercase(java.util.Locale.ROOT))
+                            }
+                            doc.getString("id")?.trim()?.let {
+                                if (it.isNotBlank()) {
+                                    deletedSet.add(it)
+                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                                }
+                            }
+                            doc.getString("itemId")?.trim()?.let {
+                                if (it.isNotBlank()) {
+                                    deletedSet.add(it)
+                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                                }
+                            }
+                            doc.getString("testId")?.trim()?.let {
+                                if (it.isNotBlank()) {
+                                    deletedSet.add(it)
+                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                                }
+                            }
+                            doc.getString("folderId")?.trim()?.let {
+                                if (it.isNotBlank()) {
+                                    deletedSet.add(it)
+                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                                }
+                            }
+                            doc.getString("fullPath")?.trim()?.let {
+                                if (it.isNotBlank()) {
+                                    deletedSet.add(it)
+                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                                    val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
+                                    if (canon.isNotBlank()) deletedSet.add(canon)
+                                }
+                            }
+                        }
+                    }
+                    _deletedItemsRegistrySet.value = deletedSet
+                    FolderStructureSyncService.liveDeletedRegistryIds = deletedSet
+                    combineAndEmitFileSystem()
+                }
+            }
+
+            db.collection("deleted_items_registry").addSnapshotListener { snap, err ->
+                if (err == null && snap != null) processDeletedItemsSnapshot(snap)
+            }
+
+            // 10. Live Admin Sync Broadcast Signal: admin_sync_registry/live_sync_signal
+            db.collection("admin_sync_registry").document("live_sync_signal")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null && snap.exists()) {
+                        android.util.Log.d("AppRepository", "Received live admin sync signal: ${snap.getString("lastAction")}")
+                        combineAndEmitFileSystem()
+                    }
+                }
         } catch (e: Exception) {
             android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
         }
@@ -6424,7 +6701,7 @@ class AppRepository(private val context: Context) {
         syncUserDataToFirestore()
     }
 
-    // Today's studied seconds & minutes (strictly 0 on a new day, counted ONLY in foreground via monotonic clock)
+    // Today's studied seconds & minutes (strictly 0 on a new day, counted ONLY in foreground while screen is ON)
     private val _todayStudySeconds = MutableStateFlow(
         run {
             val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -6434,10 +6711,23 @@ class AppRepository(private val context: Context) {
                     .putString("today_study_date", todayStr)
                     .putInt("today_study_seconds", 0)
                     .putInt("today_study_minutes", 0)
+                    .putBoolean("study_timer_bg_leak_fixed_v2", true)
                     .apply()
                 0
             } else {
-                prefs.getInt("today_study_seconds", 0).coerceAtLeast(0)
+                var rawSecs = prefs.getInt("today_study_seconds", 0).coerceAtLeast(0)
+                // One-time calibration to remove the 15-minute background heartbeat leak on existing session
+                if (!prefs.getBoolean("study_timer_bg_leak_fixed_v2", false)) {
+                    if (rawSecs > 900) {
+                        rawSecs = (rawSecs - 900).coerceAtLeast(60)
+                    }
+                    prefs.edit()
+                        .putInt("today_study_seconds", rawSecs)
+                        .putInt("today_study_minutes", rawSecs / 60)
+                        .putBoolean("study_timer_bg_leak_fixed_v2", true)
+                        .apply()
+                }
+                rawSecs
             }
         }
     )
@@ -6450,6 +6740,18 @@ class AppRepository(private val context: Context) {
 
     @Volatile
     private var lastForegroundElapsedRealtimeMs: Long = android.os.SystemClock.elapsedRealtime()
+
+    private fun isDeviceScreenInteractive(): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            val isInteractive = pm?.isInteractive ?: true
+            val isLocked = km?.isKeyguardLocked ?: false
+            isInteractive && !isLocked
+        } catch (_: Throwable) {
+            true
+        }
+    }
 
     fun onAppForegrounded() {
         lastForegroundElapsedRealtimeMs = android.os.SystemClock.elapsedRealtime()
@@ -6484,7 +6786,8 @@ class AppRepository(private val context: Context) {
                         continue
                     }
 
-                    if (_isAppInForeground.value) {
+                    // Strictly count ONLY when Activity is in foreground AND phone screen is ON & unlocked
+                    if (_isAppInForeground.value && isDeviceScreenInteractive()) {
                         val nowElapsed = android.os.SystemClock.elapsedRealtime()
                         val prevElapsed = lastForegroundElapsedRealtimeMs
                         lastForegroundElapsedRealtimeMs = nowElapsed
@@ -6515,6 +6818,8 @@ class AppRepository(private val context: Context) {
                                 }
                             }
                         }
+                    } else {
+                        lastForegroundElapsedRealtimeMs = 0L
                     }
                 } catch (_: Throwable) {}
             }
@@ -6535,18 +6840,30 @@ class AppRepository(private val context: Context) {
         checkAndAwardDailyTargetDiamonds()
     }
 
+    /**
+     * Awards diamonds for EVERY completed target cycle!
+     * Example: If target = 30 mins (+5 💎 per cycle):
+     * - At 30 mins (Cycle 1): +5 💎 awarded (total 5 💎)
+     * - Timer keeps running continuously!
+     * - At 60 mins / 1 hour (Cycle 2): +5 💎 awarded (total 10 💎)
+     * - At 90 mins (Cycle 3): +5 💎 awarded (total 15 💎), and so on!
+     */
     private fun checkAndAwardDailyTargetDiamonds() {
         val studied = _todayStudyMinutes.value
         val target = _dailyStudyTargetMinutes.value
         if (studied < target || target <= 0) return
 
+        val completedCycles = studied / target
+        if (completedCycles <= 0) return
+
         val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val rewardKey = "daily_target_diamonds_awarded_$todayStr"
         val alreadyAwardedToday = prefs.getInt(rewardKey, 0)
-        val totalRewardForCurrentTarget = calculateDailyTargetDiamondReward(target)
+        val rewardPerCycle = calculateDailyTargetDiamondReward(target)
+        val totalRewardForCompletedCycles = completedCycles * rewardPerCycle
 
-        if (totalRewardForCurrentTarget > alreadyAwardedToday) {
-            val deltaDiamonds = totalRewardForCurrentTarget - alreadyAwardedToday
+        if (totalRewardForCompletedCycles > alreadyAwardedToday) {
+            val deltaDiamonds = totalRewardForCompletedCycles - alreadyAwardedToday
             val nowMs = System.currentTimeMillis()
             val newExact = (_userDiamondsExact.value + deltaDiamonds.toDouble()).coerceAtLeast(0.0)
             val newInt = newExact.toInt().coerceAtLeast(0)
@@ -6555,11 +6872,19 @@ class AppRepository(private val context: Context) {
             _userDiamonds.value = newInt
 
             prefs.edit()
-                .putInt(rewardKey, totalRewardForCurrentTarget)
+                .putInt(rewardKey, totalRewardForCompletedCycles)
                 .putFloat("user_diamonds_exact", newExact.toFloat())
                 .putInt("user_diamonds", newInt)
                 .putLong("diamonds_updated_at_ms", nowMs)
                 .apply()
+
+            try {
+                com.example.util.NotificationHelper.sendNotification(
+                    context,
+                    "🎉 Study Target Round #$completedCycles Completed! (+$deltaDiamonds 💎)",
+                    "Shabaash! Aapne aaj ${completedCycles * target} min padhai poori kar li aur +$deltaDiamonds Diamonds jeete! Timer aage agle round ke liye chal raha hai."
+                )
+            } catch (_: Throwable) {}
 
             com.example.widget.WidgetHelper.updateAllWidgets(context)
             syncUserDataToFirestore()
@@ -7179,7 +7504,7 @@ class AppRepository(private val context: Context) {
 
         // 1. Gather all revocation keys from snapshot
         val genericRevokedItems = buildList {
-            listOf("revokedItemIds", "revokedItems", "revokedFolderIds", "revokedFolders", "revokedFolderPaths", "revokedTestIds", "revokedTests", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
+            listOf("revokedBatches", "bannedBatches", "revokedItemIds", "revokedItems", "revokedFolderIds", "revokedFolders", "revokedFolderPaths", "revokedTestIds", "revokedTests", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
                 val raw = snapshot.get(fieldName)
                 if (raw is List<*>) {
                     raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
@@ -7223,8 +7548,9 @@ class AppRepository(private val context: Context) {
         val remotePurchasedList = buildList {
             (snapshot.get("purchasedTestIds") as? List<*>)?.let { addAll(it) }
             (snapshot.get("purchasedTests") as? List<*>)?.let { addAll(it) }
+            (snapshot.get("unlockedTests") as? List<*>)?.let { addAll(it) }
         }
-        if (remotePurchasedList.isNotEmpty() || snapshot.contains("purchasedTestIds")) {
+        if (remotePurchasedList.isNotEmpty() || snapshot.contains("purchasedTestIds") || snapshot.contains("unlockedTests")) {
             val remotePurchasedSet = remotePurchasedList
                 .mapNotNull { it?.toString()?.trim() }
                 .filter { s -> s.isNotBlank() && s.lowercase(Locale.ROOT) !in lowerRevoked && (parsedExpiryMap[s] ?: 0L).let { exp -> exp == 0L || now < exp } }
@@ -7242,7 +7568,7 @@ class AppRepository(private val context: Context) {
             (snapshot.get("purchasedBatches") as? List<*>)?.let { addAll(it) }
             (snapshot.get("unlockedBatches") as? List<*>)?.let { addAll(it) }
         }
-        if (remoteFolderList.isNotEmpty() || snapshot.contains("unlockedFolderIds") || snapshot.contains("purchasedBatches")) {
+        if (remoteFolderList.isNotEmpty() || snapshot.contains("unlockedFolderIds") || snapshot.contains("purchasedBatches") || snapshot.contains("unlockedBatches")) {
             val remoteFolderSet = remoteFolderList
                 .mapNotNull { it?.toString()?.trim() }
                 .filter { s -> s.isNotBlank() && s.lowercase(Locale.ROOT) !in lowerRevoked && (parsedExpiryMap[s] ?: 0L).let { exp -> exp == 0L || now < exp } }
@@ -7268,7 +7594,7 @@ class AppRepository(private val context: Context) {
         if (clean in localRevoked || clean.lowercase(Locale.ROOT) in localRevoked.map { it.lowercase(Locale.ROOT) }) return true
         val doc = userDoc ?: _latestUserDocSnapshot.value
         val remoteRevoked = buildList {
-            listOf("revokedItemIds", "revokedItems", "revokedTestIds", "revokedTests", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
+            listOf("revokedBatches", "bannedBatches", "revokedItemIds", "revokedItems", "revokedTestIds", "revokedTests", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
                 val raw = doc?.get(fieldName)
                 if (raw is List<*>) raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
                 else if (raw is Map<*, *>) raw.filter { it.value == true || it.value == "true" || it.value == 1 || it.value == 1L }.keys.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
@@ -7288,7 +7614,7 @@ class AppRepository(private val context: Context) {
         if (clean in localRevoked || clean.lowercase(Locale.ROOT) in localRevoked.map { it.lowercase(Locale.ROOT) }) return true
         val doc = userDoc ?: _latestUserDocSnapshot.value
         val remoteRevoked = buildList {
-            listOf("revokedItemIds", "revokedItems", "revokedFolderIds", "revokedFolders", "revokedFolderPaths", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
+            listOf("revokedBatches", "bannedBatches", "revokedItemIds", "revokedItems", "revokedFolderIds", "revokedFolders", "revokedFolderPaths", "blockedBatchIds", "bannedFolderIds", "bannedTestIds").forEach { fieldName ->
                 val raw = doc?.get(fieldName)
                 if (raw is List<*>) raw.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
                 else if (raw is Map<*, *>) raw.filter { it.value == true || it.value == "true" || it.value == 1 || it.value == 1L }.keys.forEach { it?.toString()?.trim()?.let { s -> if (s.isNotBlank()) add(s) } }
@@ -7324,7 +7650,11 @@ class AppRepository(private val context: Context) {
         if (isTestRevoked(testId, userDoc)) return false
         val isVip = _unlockAllTests.value || userDoc?.getBoolean("unlockAllTests") == true || userDoc?.getBoolean("allTestsUnlocked") == true
         if (isVip) return true
-        val remotePurchased = (userDoc?.get("purchasedTestIds") as? List<*>)?.mapNotNull { it?.toString()?.trim() } ?: emptyList()
+        val remotePurchased = buildList {
+            (userDoc?.get("purchasedTestIds") as? List<*>)?.let { addAll(it) }
+            (userDoc?.get("purchasedTests") as? List<*>)?.let { addAll(it) }
+            (userDoc?.get("unlockedTests") as? List<*>)?.let { addAll(it) }
+        }.mapNotNull { it?.toString()?.trim() }
         val isPurchased = testId in _purchasedTestIds.value || testId in remotePurchased
         if (!isPurchased) return false
         return isItemValidityActive(testId, userDoc)
@@ -7337,7 +7667,14 @@ class AppRepository(private val context: Context) {
         if (folderIdOrPath.isBlank()) return false
         val clean = folderIdOrPath.trim()
         val set = _unlockedFolderIds.value
-        val remoteFolders = (userDoc?.get("unlockedFolderIds") as? List<*>)?.mapNotNull { it?.toString()?.trim() } ?: emptyList()
+        val remoteFolders = buildList {
+            (userDoc?.get("unlockedFolderIds") as? List<*>)?.let { addAll(it) }
+            (userDoc?.get("unlockedFolders") as? List<*>)?.let { addAll(it) }
+            (userDoc?.get("unlockedFolderPaths") as? List<*>)?.let { addAll(it) }
+            (userDoc?.get("purchasedTestSeries") as? List<*>)?.let { addAll(it) }
+            (userDoc?.get("purchasedBatches") as? List<*>)?.let { addAll(it) }
+            (userDoc?.get("unlockedBatches") as? List<*>)?.let { addAll(it) }
+        }.mapNotNull { it?.toString()?.trim() }
         val isUnlocked = clean in set || clean.lowercase(Locale.ROOT) in set.map { it.lowercase(Locale.ROOT) } ||
                          clean in remoteFolders || clean.lowercase(Locale.ROOT) in remoteFolders.map { it.lowercase(Locale.ROOT) }
         if (!isUnlocked) return false
@@ -7743,6 +8080,7 @@ class AppRepository(private val context: Context) {
 
             try {
                 recordDailyLogin()
+                ensureHistoricalStreakDatesForHighest()
             } catch (e: Throwable) {
                 android.util.Log.w("AppRepository", "recordDailyLogin error: ${e.message}")
             }
@@ -8475,8 +8813,9 @@ class AppRepository(private val context: Context) {
             android.util.Log.w("AppRepository", "Failed to sync test attempt: ${e.message}")
         }
 
-        val studyMinsFromTest = maxOf(1, (enrichedRecord.timeSpentSeconds + 30) / 60)
-        addStudyMinutes(studyMinsFromTest)
+        // Note: Active foreground study time is already tracked second-by-second by startForegroundStudyUsageTicker()
+        // while the user attempts the test, so we do NOT double-add studyMinsFromTest here.
+        checkAndAwardDailyTargetDiamonds()
 
         NotificationHelper.sendNotification(
             context,
@@ -8723,9 +9062,12 @@ class AppRepository(private val context: Context) {
             currentSet.add(todayStr)
             _streakDates.value = currentSet
             _userStreak.value = newStreak
+            val newHighest = maxOf(_highestStreak.value, newStreak)
+            _highestStreak.value = newHighest
             prefs.edit()
                 .putStringSet("streak_dates_set", currentSet)
                 .putInt("user_streak", newStreak)
+                .putInt("user_highest_streak", newHighest)
                 .putString("last_streak_claim_date", todayStr)
                 .apply()
 
@@ -8740,8 +9082,23 @@ class AppRepository(private val context: Context) {
     fun setUserStreak(streak: Int) {
         val validStreak = streak.coerceAtLeast(1)
         _userStreak.value = validStreak
-        prefs.edit().putInt("user_streak", validStreak).apply()
+        val newHighest = maxOf(_highestStreak.value, validStreak)
+        _highestStreak.value = newHighest
+        prefs.edit()
+            .putInt("user_streak", validStreak)
+            .putInt("user_highest_streak", newHighest)
+            .apply()
+        ensureHistoricalStreakDatesForHighest()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
+        syncUserDataToFirestore()
+    }
+
+    fun setHighestStreak(streak: Int) {
+        val validStreak = streak.coerceAtLeast(1)
+        _highestStreak.value = maxOf(_highestStreak.value, validStreak)
+        prefs.edit().putInt("user_highest_streak", _highestStreak.value).apply()
+        ensureHistoricalStreakDatesForHighest()
+        syncUserDataToFirestore()
     }
 
     fun useStreakFreeze(): Boolean {

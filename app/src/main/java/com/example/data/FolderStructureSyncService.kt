@@ -25,6 +25,12 @@ object FolderStructureSyncService {
     private val NON_ALPHANUM_REGEX = Regex("[^a-z0-9]+")
     private val MULTI_UNDERSCORE_REGEX = Regex("_+")
 
+    @Volatile
+    var livePricingControlMap: Map<String, DocumentSnapshot> = emptyMap()
+
+    @Volatile
+    var liveDeletedRegistryIds: Set<String> = emptySet()
+
     val KNOWN_COMPETITIVE_EXAM_SLUGS = setOf(
         "ssc", "ssc_cgl", "ssc_chsl", "ssc_mts", "ssc_gd", "ssc_cpo", "ssc_steno",
         "police", "punjab_police", "chandigarh_police", "delhi_police", "up_police", "haryana_police", "rajasthan_police", "bihar_police", "mp_police",
@@ -1203,10 +1209,34 @@ object FolderStructureSyncService {
                 }
             }
 
+        val pricingListener = try {
+            db.collection("test_pricing_control")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) {
+                        val map = snap.documents.associateBy { it.id }
+                        livePricingControlMap = livePricingControlMap + map
+                        recomputeAndEmit()
+                    }
+                }
+        } catch (_: Exception) { null }
+
+        val deletedListener = try {
+            db.collection("deleted_items_registry")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) {
+                        val ids = snap.documents.map { it.id.trim() }.toSet()
+                        liveDeletedRegistryIds = liveDeletedRegistryIds + ids
+                        recomputeAndEmit()
+                    }
+                }
+        } catch (_: Exception) { null }
+
         return ListenerRegistration {
             computeJob?.cancel()
             try { subListener.remove() } catch (_: Exception) {}
             try { testsListener.remove() } catch (_: Exception) {}
+            try { pricingListener?.remove() } catch (_: Exception) {}
+            try { deletedListener?.remove() } catch (_: Exception) {}
         }
     }
 
@@ -1281,35 +1311,60 @@ object FolderStructureSyncService {
                 }
             }
 
+        val pricingListener = try {
+            db.collection("test_pricing_control")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) {
+                        val map = snap.documents.associateBy { it.id }
+                        livePricingControlMap = livePricingControlMap + map
+                        recomputeAndEmit()
+                    }
+                }
+        } catch (_: Exception) { null }
+
+        val deletedListener = try {
+            db.collection("deleted_items_registry")
+                .addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) {
+                        val ids = snap.documents.map { it.id.trim() }.toSet()
+                        liveDeletedRegistryIds = liveDeletedRegistryIds + ids
+                        recomputeAndEmit()
+                    }
+                }
+        } catch (_: Exception) { null }
+
         return ListenerRegistration {
             computeJob?.cancel()
             try { subListener.remove() } catch (_: Exception) {}
             try { testsListener.remove() } catch (_: Exception) {}
+            try { pricingListener?.remove() } catch (_: Exception) {}
+            try { deletedListener?.remove() } catch (_: Exception) {}
         }
     }
 
     /**
      * Strictly checks whether a test document in `'admin_submissions'` or `'tests'` is APPROVED and NOT deleted:
      * - `isDeleted != true` (and `isActive != false`)
-     * - `status` is `"approved"` / `"LOCKED"` (case-insensitive) OR `approvalStatus == "APPROVED"` OR `isApproved == true`
-     * - `status` / `approvalStatus` is NEVER `"rejected"`, `"pending"`, or `"DELETED"`.
+     * - not present in `liveDeletedRegistryIds`
+     * - `status` / `approvalStatus` is NEVER `"rejected"`, `"pending"`, or `"DELETED"`
+     * - ONLY APPROVED tests pass.
      */
     fun isDocApproved(doc: DocumentSnapshot): Boolean {
         if (!doc.exists()) return false
+        val docId = doc.id.trim()
+        if (docId.isNotBlank()) {
+            if (docId in liveDeletedRegistryIds || docId.lowercase(Locale.ROOT) in liveDeletedRegistryIds) return false
+        }
+        val altId = (doc.getString("testId") ?: doc.getString("originalDocId") ?: doc.getString("id") ?: "").trim()
+        if (altId.isNotBlank()) {
+            if (altId in liveDeletedRegistryIds || altId.lowercase(Locale.ROOT) in liveDeletedRegistryIds) return false
+        }
+
         if (doc.getSafeBoolean("isDeleted", "deleted", "isRemoved", "removed") == true) return false
 
         val status = (doc.getString("status") ?: "").trim().uppercase(Locale.ROOT)
         val approvalStatus = (doc.getString("approvalStatus") ?: "").trim().uppercase(Locale.ROOT)
         val testStatus = (doc.getString("testStatus") ?: doc.getString("state") ?: "").trim().uppercase(Locale.ROOT)
-        val lockStatus = (doc.getString("lockStatus") ?: "").trim().uppercase(Locale.ROOT)
-
-        val isLockedTest = doc.getSafeBoolean("isLocked", "locked", "isPaid", "paid") == true ||
-            status == "LOCKED" || status == "PAID" || status == "PREMIUM" ||
-            lockStatus == "LOCKED" || lockStatus == "PAID" ||
-            (doc.getSafeDouble("price", "bundlePrice", "diamondPrice", "bundleDiamondPrice") ?: 0.0) > 0.0
-
-        // Only reject `isActive == false` if the test is NOT locked (sometimes locking toggles isActive in AdminX)
-        if (!isLockedTest && doc.getSafeBoolean("isActive", "active") == false) return false
 
         val hardDeletedStatuses = setOf(
             "DELETED", "ARCHIVED", "TRASH", "REMOVED", "REJECTED"
@@ -1318,19 +1373,17 @@ object FolderStructureSyncService {
             return false
         }
 
-        if (isLockedTest) {
-            return true
-        }
-
         val pendingStatuses = setOf("DRAFT", "PENDING", "UNDER_REVIEW", "UNAPPROVED", "INACTIVE")
         if (status in pendingStatuses || approvalStatus in pendingStatuses || testStatus in pendingStatuses) {
             return false
         }
 
+        if (doc.getSafeBoolean("isActive", "active") == false) return false
+
         val isApprovedBool = doc.getSafeBoolean("isApproved", "approved")
         if (isApprovedBool == false) return false
 
-        if (status == "APPROVED" || approvalStatus == "APPROVED" || status == "PUBLISHED" || status == "ACTIVE" || status == "LIVE" || status == "LOCKED" || status == "PAID" || isApprovedBool == true || (status.isBlank() && approvalStatus.isBlank())) {
+        if (status == "APPROVED" || approvalStatus == "APPROVED" || status == "PUBLISHED" || status == "ACTIVE" || status == "LIVE" || isApprovedBool == true || (status.isBlank() && approvalStatus.isBlank())) {
             return true
         }
         return false
@@ -1714,65 +1767,43 @@ object FolderStructureSyncService {
         val isIdInDemoList = primaryId.lowercase(Locale.ROOT) in demoIdsLower ||
             alternateIds.any { it.lowercase(Locale.ROOT) in demoIdsLower }
 
-        val explicitIsDemo = doc.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo")
-        val isExplicitLocked = doc.getSafeBoolean("isLocked", "locked")
-        val isExplicitPaid = doc.getSafeBoolean("isPaid", "is_paid", "paid")
+        // Dedicated Real-Time Pricing Lookup from test_pricing_control
+        val pricingDoc = livePricingControlMap[primaryId]
+            ?: alternateIds.firstNotNullOfOrNull { livePricingControlMap[it] }
+            ?: livePricingControlMap[primaryId.lowercase(Locale.ROOT)]
+            ?: livePricingControlMap["test_$primaryId"]
+
+        // Determine if a test is PAID (Locked) or FREE (Unlocked) using the exact rule:
+        val isLocked = (pricingDoc?.getBoolean("isLocked") ?: doc.getBoolean("isLocked") ?: doc.getSafeBoolean("isLocked", "locked") ?: false)
+        val rawPaymentMode = (pricingDoc?.getString("paymentMode") ?: doc.getString("paymentMode") ?: if (isLocked) "BOTH" else "FREE").trim().uppercase(Locale.ROOT)
+        val paymentMode = if (rawPaymentMode.isBlank()) (if (isLocked) "BOTH" else "FREE") else rawPaymentMode
+
+        val rawPriceVal = (pricingDoc?.getDouble("price") ?: doc.getDouble("price") ?: (doc.getSafeDouble("price", "priceInRupees", "cost", "fee", "amount") ?: 0.0))
+        val rawDiamondsVal = (pricingDoc?.getLong("diamondPrice") ?: doc.getLong("diamondPrice") ?: doc.getSafeLong("diamondPrice", "diamondsRequired", "diamonds") ?: 0L)
+
+        val rawPrice = rawPriceVal.toInt().coerceAtLeast(0)
+        val rawDiamonds = rawDiamondsVal.toInt().coerceAtLeast(0)
+
+        val finalPrice = if (!isLocked || paymentMode == "DIAMOND_ONLY") 0 else rawPrice
+        val finalDiamonds = if (!isLocked || paymentMode == "CASH_ONLY") 0 else rawDiamonds
+        val isPaidForStudent = isLocked && (finalPrice > 0 || finalDiamonds > 0)
+        val isFreeDemo = !isPaidForStudent || (pricingDoc?.getBoolean("isDemo") == true || doc.getBoolean("isDemo") == true || doc.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo") == true || isIdInDemoList)
+
+        // Batch Bundle pricing fields
         val isBatchBundle = doc.getSafeBoolean("isBatchBundle", "isBundle", "batchBundle") == true || bundleTestIds.isNotEmpty()
+        val rawBundlePrice = (pricingDoc?.getDouble("bundlePrice") ?: doc.getSafeDouble("bundlePrice") ?: rawPrice.toDouble()).toInt().coerceAtLeast(0)
+        val rawBundleDiamondPrice = (pricingDoc?.getLong("bundleDiamondPrice")?.toInt() ?: doc.getSafeLong("bundleDiamondPrice")?.toInt() ?: rawDiamonds).coerceAtLeast(0)
+        val finalBundlePrice = if (!isLocked || paymentMode == "DIAMOND_ONLY") 0 else if (rawBundlePrice > 0) rawBundlePrice else finalPrice
+        val finalBundleDiamondPrice = if (!isLocked || paymentMode == "CASH_ONLY") 0 else if (rawBundleDiamondPrice > 0) rawBundleDiamondPrice else finalDiamonds
 
-        val rawPrice = (doc.getSafeDouble("price", "bundlePrice", "priceInRupees", "cost", "fee", "amount") ?: 0.0).toInt().coerceAtLeast(0)
-        val rawBundlePrice = (doc.getSafeDouble("bundlePrice", "price", "priceInRupees", "cost", "fee", "amount") ?: rawPrice.toDouble()).toInt().coerceAtLeast(0)
-        val rawDiamondPrice = (doc.getSafeDouble("diamondPrice", "bundleDiamondPrice", "diamondsRequired", "diamondCost", "diamonds") ?: 0.0).toInt().coerceAtLeast(0)
-        val rawBundleDiamondPrice = (doc.getSafeDouble("bundleDiamondPrice", "diamondPrice", "diamondsRequired", "diamondCost", "diamonds") ?: rawDiamondPrice.toDouble()).toInt().coerceAtLeast(0)
+        val allowCashResolved = paymentMode != "DIAMOND_ONLY"
+        val allowDiamondsResolved = paymentMode != "CASH_ONLY"
 
-        val rawPaymentMode = (doc.getString("paymentMode") ?: doc.getString("unlockMode") ?: doc.getString("purchaseMode") ?: "").trim().uppercase(Locale.ROOT)
-        val explicitAllowCash = doc.getSafeBoolean("allowCash", "cashAllowed", "enableCash")
-        val explicitAllowDiamonds = doc.getSafeBoolean("allowDiamonds", "diamondsAllowed", "enableDiamonds")
-
-        val statusStr = (doc.getString("status") ?: "").trim()
-        val lockStatusStr = (doc.getString("lockStatus") ?: "").trim()
-        val pricingTypeStr = (doc.getString("pricingType") ?: doc.getString("accessType") ?: doc.getString("tier") ?: "").trim()
-
-        val explicitIsFree = doc.getSafeBoolean("isFree", "free", "is_free") == true
-        val isFreeDemoResolved = (explicitIsDemo == true) ||
-            explicitIsFree ||
-            isIdInDemoList ||
-            pricingTypeStr.equals("DEMO", ignoreCase = true) ||
-            lockStatusStr.equals("DEMO", ignoreCase = true) ||
-            (isExplicitLocked == false) ||
-            (rawPrice <= 0 && rawDiamondPrice <= 0 && rawBundlePrice <= 0 && rawBundleDiamondPrice <= 0)
-
-        val resolvedMode = resolvePaymentMode(
-            rawPaymentMode = rawPaymentMode,
-            allowCash = explicitAllowCash,
-            allowDiamonds = explicitAllowDiamonds,
-            priceInr = if (rawBundlePrice > 0) rawBundlePrice else rawPrice,
-            diamondPrice = if (rawBundleDiamondPrice > 0) rawBundleDiamondPrice else rawDiamondPrice
-        )
-        val allowCashResolved = resolvedMode != "DIAMOND_ONLY"
-        val allowDiamondsResolved = resolvedMode != "CASH_ONLY"
-
-        val effectivePrice = if (isFreeDemoResolved || !allowCashResolved) 0 else rawPrice
-        val effectiveDiamondPrice = if (isFreeDemoResolved || !allowDiamondsResolved) 0 else rawDiamondPrice
-        val finalBundlePrice = if (isFreeDemoResolved || !allowCashResolved) 0 else if (rawBundlePrice > 0) rawBundlePrice else effectivePrice
-        val finalBundleDiamondPrice = if (isFreeDemoResolved || !allowDiamondsResolved) 0 else if (rawBundleDiamondPrice > 0) rawBundleDiamondPrice else effectiveDiamondPrice
-        val hasAnyPrice = effectivePrice > 0 || effectiveDiamondPrice > 0 || finalBundlePrice > 0 || finalBundleDiamondPrice > 0
-
-        val resolvedIsPaid = if (isFreeDemoResolved) {
-            false
-        } else {
-            hasAnyPrice || ((isExplicitPaid == true) && (isExplicitLocked == true))
-        }
-
-        val resolvedIsLocked = if (isFreeDemoResolved) {
-            false
-        } else {
-            hasAnyPrice ||
-                (isExplicitLocked == true) ||
-                statusStr.equals("LOCKED", ignoreCase = true) ||
-                lockStatusStr.equals("LOCKED", ignoreCase = true)
-        }
-
-        val finalIsDemo = isFreeDemoResolved
+        val effectivePrice = if (isFreeDemo) 0 else finalPrice
+        val effectiveDiamondPrice = if (isFreeDemo) 0 else finalDiamonds
+        val resolvedIsPaid = isPaidForStudent && !isFreeDemo
+        val resolvedIsLocked = isPaidForStudent && !isFreeDemo
+        val finalIsDemo = isFreeDemo
 
         val seriesName = (
             doc.getString("seriesName")
@@ -1828,7 +1859,7 @@ object FolderStructureSyncService {
             bundleFolderPath = bundleFolderPath,
             bundleTestIds = bundleTestIds,
             demoTestIds = demoTestIds,
-            paymentMode = if (finalIsDemo) "" else resolvedMode,
+            paymentMode = if (finalIsDemo) "" else paymentMode,
             allowCash = allowCashResolved,
             allowDiamonds = allowDiamondsResolved
         )
