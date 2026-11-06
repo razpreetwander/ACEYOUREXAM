@@ -26,6 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -73,9 +76,8 @@ fun MockTestScreen(
         engine.loadTestAndResumeOrStart(testId, repository.selectedLanguage.value, repository)
     }
 
-    // Check if test was previously resumed or started
-    var testStarted by rememberSaveable { mutableStateOf(false) }
-    var selectedPreLanguage by rememberSaveable { mutableStateOf<String?>(null) }
+    var testStarted by rememberSaveable(testId) { mutableStateOf(false) }
+    var selectedPreLanguage by rememberSaveable(testId) { mutableStateOf<String?>(null) }
     var showGridSheet by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var hasLoggedTestTime by rememberSaveable { mutableStateOf(false) }
@@ -167,8 +169,8 @@ fun MockTestScreen(
         val c = config ?: return@CompositionLocalProvider
         val s = state
 
-        // Initialize pre-test language choice using global language preference
-        if (selectedPreLanguage == null && c.languages.isNotEmpty()) {
+        // Initialize pre-test language choice using global language preference, strictly within c.languages
+        if ((selectedPreLanguage == null || c.languages.none { com.example.util.LanguageUtils.matchesLanguage(it, selectedPreLanguage) }) && c.languages.isNotEmpty()) {
             selectedPreLanguage = if (c.languages.any { com.example.util.LanguageUtils.matchesLanguage(it, globalLang) }) {
                 c.languages.first { com.example.util.LanguageUtils.matchesLanguage(it, globalLang) }
             } else {
@@ -747,17 +749,7 @@ private fun PreTestLanguageSelectionScreen(
                     }
 
                     val getDisplay = { lang: String ->
-                        when (lang.trim().lowercase(java.util.Locale.ROOT)) {
-                            "hindi", "hi" -> "Hindi"
-                            "english", "en" -> "English"
-                            "punjabi", "pa" -> "Punjabi"
-                            "marathi", "mr" -> "Marathi"
-                            "bengali", "bn" -> "Bengali"
-                            "gujarati", "gu" -> "Gujarati"
-                            "tamil", "ta" -> "Tamil"
-                            "telugu", "te" -> "Telugu"
-                            else -> lang
-                        }
+                        com.example.util.LanguageUtils.getLanguageDisplayName(lang)
                     }
 
                     if (supportedLanguages.size <= 3) {
@@ -891,14 +883,76 @@ private fun ActiveMockTestQuestionScreen(
     val currentSubject = currentQ?.subject ?: "General"
     val selectedTabIndex = subjects.indexOf(currentSubject).coerceAtLeast(0)
 
-    // Language resolution: Show ONLY the active single language
-    val activeLang = state.currentLanguage
+    // Language resolution: Show ONLY the active single language strictly from config.languages
+    val availableLanguages = remember(config.languages) {
+        config.languages.map { com.example.util.LanguageUtils.normalizeLanguage(it) }.distinct().ifEmpty { listOf("English") }
+    }
+    val activeLang = remember(state.currentLanguage, availableLanguages) {
+        availableLanguages.firstOrNull { com.example.util.LanguageUtils.matchesLanguage(it, state.currentLanguage) }
+            ?: availableLanguages.first()
+    }
     val questionText = currentQ?.getTextForLanguage(activeLang) ?: ""
     val optionsList = currentQ?.getOptionsForLanguage(activeLang) ?: emptyList()
     val selectedOptionIndex = currentQ?.let { state.answers[it.id] ?: state.answers[it.baseId] }
 
     var showPauseConfirmDialog by remember { mutableStateOf(false) }
     var languageMenuExpanded by remember { mutableStateOf(false) }
+    var zoomImageUrl by remember { mutableStateOf<String?>(null) }
+
+    if (zoomImageUrl != null) {
+        Dialog(onDismissRequest = { zoomImageUrl = null }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Diagram / Image View",
+                            fontFamily = FontFamily.Default,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = AceTextDark
+                        )
+                        IconButton(onClick = { zoomImageUrl = null }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = AceTextDark)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFF8FAFC))
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = zoomImageUrl,
+                            contentDescription = "Zoomed Question or Option Image",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 200.dp, max = 460.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     if (showPauseConfirmDialog) {
         AlertDialog(
@@ -1045,8 +1099,8 @@ private fun ActiveMockTestQuestionScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                        // Instant Language Switcher Button
-                        if (config.languages.size > 1) {
+                        // Instant Language Switcher Button (shows ONLY languages available in this test)
+                        if (availableLanguages.isNotEmpty()) {
                             Surface(
                                 onClick = { languageMenuExpanded = true },
                                 shape = RoundedCornerShape(8.dp),
@@ -1066,19 +1120,21 @@ private fun ActiveMockTestQuestionScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = state.currentLanguage.take(3).uppercase(),
+                                        text = com.example.util.LanguageUtils.getLanguageShortCode(activeLang),
                                         fontFamily = FontFamily.Default,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
                                         color = AceGreenDark
                                     )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Icon(
-                                        Icons.Default.ArrowDropDown,
-                                        contentDescription = null,
-                                        tint = AceGreenDark,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    if (availableLanguages.size > 1) {
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Icon(
+                                            Icons.Default.ArrowDropDown,
+                                            contentDescription = null,
+                                            tint = AceGreenDark,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -1113,7 +1169,7 @@ private fun ActiveMockTestQuestionScreen(
                                                     color = Color(0xFF0F172A)
                                                 )
                                                 Text(
-                                                    text = "Select preferred exam medium",
+                                                    text = if (availableLanguages.size == 1) "1 language available in this test" else "Select preferred exam medium (${availableLanguages.size} available)",
                                                     fontFamily = FontFamily.Default,
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.Medium,
@@ -1124,7 +1180,10 @@ private fun ActiveMockTestQuestionScreen(
                                     },
                                     text = {
                                         Column(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 360.dp)
+                                                .verticalScroll(rememberScrollState()),
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Text(
@@ -1134,16 +1193,9 @@ private fun ActiveMockTestQuestionScreen(
                                                 color = Color(0xFF475569)
                                             )
 
-                                            config.languages.forEach { lang ->
-                                                val isSelected = state.currentLanguage.equals(lang, ignoreCase = true)
-                                                val displayName = when (lang.lowercase()) {
-                                                    "hindi" -> "Hindi"
-                                                    "english" -> "English"
-                                                    "punjabi" -> "Punjabi"
-                                                    "marathi" -> "Marathi"
-                                                    "bengali" -> "Bengali"
-                                                    else -> lang
-                                                }
+                                            availableLanguages.forEach { lang ->
+                                                val isSelected = com.example.util.LanguageUtils.matchesLanguage(activeLang, lang)
+                                                val displayName = com.example.util.LanguageUtils.getLanguageDisplayName(lang)
 
                                                 Surface(
                                                     shape = RoundedCornerShape(14.dp),
@@ -1381,12 +1433,44 @@ private fun ActiveMockTestQuestionScreen(
                         lineHeight = 26.sp
                     )
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    // Question Image (with tap-to-zoom support)
+                    if (!currentQ?.imageUrl.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { zoomImageUrl = currentQ?.imageUrl }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 120.dp, max = 240.dp)
+                                    .padding(6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = currentQ?.imageUrl,
+                                    contentDescription = "Question Image",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 120.dp, max = 240.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
 
                     // Options List (Single language)
                     optionsList.forEachIndexed { optIndex, optText ->
                         val isChosen = selectedOptionIndex == optIndex
                         val optionLabel = ('A'.code + optIndex).toChar().toString()
+                        val optImg = currentQ?.optionImages?.getOrNull(optIndex)
 
                         Surface(
                             modifier = Modifier
@@ -1401,52 +1485,91 @@ private fun ActiveMockTestQuestionScreen(
                                 color = if (isChosen) AceGreen else Color(0xFFE2E8F0)
                             )
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(14.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isChosen) AceGreen else Color(0xFFF1F5F9))
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isChosen) AceGreen else Color(0xFFCBD5E1),
-                                            shape = CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = optionLabel,
-                                        fontFamily = FontFamily.Default,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = if (isChosen) Color.White else AceTextDark
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isChosen) AceGreen else Color(0xFFF1F5F9))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isChosen) AceGreen else Color(0xFFCBD5E1),
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = optionLabel,
+                                            fontFamily = FontFamily.Default,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = if (isChosen) Color.White else AceTextDark
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(12.dp))
+
+                                    if (optText.isNotBlank()) {
+                                        Text(
+                                            text = optText,
+                                            fontFamily = FontFamily.Default,
+                                            fontSize = 15.sp,
+                                            fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isChosen) AceGreenDark else AceTextDark,
+                                            lineHeight = 22.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+
+                                    if (isChosen) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = AceGreen,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
 
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Text(
-                                    text = optText,
-                                    fontFamily = FontFamily.Default,
-                                    fontSize = 15.sp,
-                                    fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isChosen) AceGreenDark else AceTextDark,
-                                    lineHeight = 22.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                if (isChosen) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "Selected",
-                                        tint = AceGreen,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                // Option Image (if present)
+                                if (!optImg.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { zoomImageUrl = optImg }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 120.dp)
+                                                .padding(4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AsyncImage(
+                                                model = optImg,
+                                                contentDescription = "Option $optionLabel Image",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 120.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1654,6 +1777,62 @@ private fun TestResultReviewScreen(
     var selectedSectionTab by remember { mutableIntStateOf(0) } // 0 = Performance Overview, 1 = Question Review & Solutions
     var reviewFilter by remember { mutableStateOf("All") } // "All", "Correct", "Wrong", "Unattempted"
     var solutionLanguage by remember { mutableStateOf(state.currentLanguage) }
+    var zoomImageUrl by remember { mutableStateOf<String?>(null) }
+
+    if (zoomImageUrl != null) {
+        Dialog(onDismissRequest = { zoomImageUrl = null }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Diagram / Image View",
+                            fontFamily = FontFamily.Default,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = AceTextDark
+                        )
+                        IconButton(onClick = { zoomImageUrl = null }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = AceTextDark)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFF8FAFC))
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = zoomImageUrl,
+                            contentDescription = "Zoomed Question or Option Image",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 200.dp, max = 460.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     val activeReviewQuestions = remember(solutionLanguage, config) {
         config.getQuestionsForLanguage(solutionLanguage)
@@ -2156,12 +2335,13 @@ private fun TestResultReviewScreen(
                         if (config.languages.size > 1) {
                             Row(
                                 modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color(0xFFE2E8F0))
                                     .padding(2.dp)
                             ) {
                                 config.languages.forEach { lang ->
-                                    val isSelected = solutionLanguage.equals(lang, ignoreCase = true)
+                                    val isSelected = com.example.util.LanguageUtils.matchesLanguage(solutionLanguage, lang)
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
@@ -2170,7 +2350,7 @@ private fun TestResultReviewScreen(
                                             .padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
                                         Text(
-                                            text = lang.take(2).uppercase(),
+                                            text = com.example.util.LanguageUtils.getLanguageShortCode(lang),
                                             fontFamily = FontFamily.Default,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                                             fontSize = 11.sp,
@@ -2298,12 +2478,44 @@ private fun TestResultReviewScreen(
                             lineHeight = 22.sp
                         )
 
+                        // Question Image (if present, with tap-to-zoom)
+                        if (q.imageUrl.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFF8FAFC),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { zoomImageUrl = q.imageUrl }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 120.dp, max = 240.dp)
+                                        .padding(6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AsyncImage(
+                                        model = q.imageUrl,
+                                        contentDescription = "Question Image",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 120.dp, max = 240.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(12.dp))
 
                         // All 4 Options (A, B, C, D) with Green & Red Highlighting
                         qOpts.forEachIndexed { optIndex, optText ->
                             val isCorrectAnswer = optIndex == q.correctOptionIndex
                             val isUserSelected = userChoice == optIndex
+                            val optImg = q.optionImages.getOrNull(optIndex)
 
                             val (optBg, optBorder, textColor) = when {
                                 isCorrectAnswer -> Triple(Color(0xFFF0FDF4), Color(0xFF16A34A), Color(0xFF14532D))
@@ -2322,47 +2534,86 @@ private fun TestResultReviewScreen(
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp)
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(10.dp)
                                 ) {
-                                    val optLetter = ('A'.code + optIndex).toChar().toString()
-                                    Text(
-                                        text = "$optLetter.",
-                                        fontFamily = FontFamily.Default,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = textColor
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = optText,
-                                        fontFamily = FontFamily.Default,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isCorrectAnswer || isUserSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = textColor,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (isCorrectAnswer) {
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val optLetter = ('A'.code + optIndex).toChar().toString()
                                         Text(
-                                            text = "✓ Correct Answer",
+                                            text = "$optLetter.",
                                             fontFamily = FontFamily.Default,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = Color(0xFF16A34A)
+                                            fontSize = 13.sp,
+                                            color = textColor
                                         )
-                                    } else if (isUserSelected) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "✗ Your Answer",
-                                            fontFamily = FontFamily.Default,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = Color(0xFFEF4444)
-                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        if (optText.isNotBlank()) {
+                                            Text(
+                                                text = optText,
+                                                fontFamily = FontFamily.Default,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (isCorrectAnswer || isUserSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = textColor,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        } else {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                        if (isCorrectAnswer) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "✓ Correct Answer",
+                                                fontFamily = FontFamily.Default,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF16A34A)
+                                            )
+                                        } else if (isUserSelected) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "✗ Your Answer",
+                                                fontFamily = FontFamily.Default,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = Color(0xFFEF4444)
+                                            )
+                                        }
+                                    }
+
+                                    // Option Image (if present)
+                                    if (!optImg.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFFF8FAFC),
+                                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { zoomImageUrl = optImg }
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 120.dp)
+                                                    .padding(4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                AsyncImage(
+                                                    model = optImg,
+                                                    contentDescription = "Option ${('A'.code + optIndex).toChar()} Image",
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(max = 120.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

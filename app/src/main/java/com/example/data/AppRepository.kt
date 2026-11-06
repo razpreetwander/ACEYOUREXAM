@@ -699,6 +699,7 @@ class AppRepository(private val context: Context) {
     // Displayed integer diamonds (never shows decimal points in UI, e.g. 12.5 shows as 12)
     private val _userDiamonds = MutableStateFlow(_userDiamondsExact.value.toInt().coerceAtLeast(0))
     val userDiamonds: StateFlow<Int> = _userDiamonds.asStateFlow()
+    @Volatile private var lastLocalDiamondMutationMs: Long = 0L
 
     /**
      * Purchases a Dino character (Dino Explorer, Dino Scholar, Dino Hero, Dino Champ) using Diamonds.
@@ -714,7 +715,9 @@ class AppRepository(private val context: Context) {
             return false
         }
         val nowMs = System.currentTimeMillis()
-        val newExact = (_userDiamondsExact.value - price.toDouble()).coerceAtLeast(0.0)
+        lastLocalDiamondMutationMs = nowMs
+        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+        val newExact = (baseExact - price.toDouble()).coerceAtLeast(0.0)
         val newInt = newExact.toInt().coerceAtLeast(0)
         val newUnlocked = _unlockedDinoCharIds.value + charId
 
@@ -741,14 +744,17 @@ class AppRepository(private val context: Context) {
     fun spendDiamonds(amount: Int): Boolean {
         if (amount <= 0) return true
         if (_userDiamonds.value < amount) return false
-        val newExact = (_userDiamondsExact.value - amount.toDouble()).coerceAtLeast(0.0)
+        val nowMs = System.currentTimeMillis()
+        lastLocalDiamondMutationMs = nowMs
+        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+        val newExact = (baseExact - amount.toDouble()).coerceAtLeast(0.0)
         val newInt = newExact.toInt().coerceAtLeast(0)
         _userDiamondsExact.value = newExact
         _userDiamonds.value = newInt
         prefs.edit()
             .putFloat("user_diamonds_exact", newExact.toFloat())
             .putInt("user_diamonds", newInt)
-            .putLong("diamonds_updated_at_ms", System.currentTimeMillis())
+            .putLong("diamonds_updated_at_ms", nowMs)
             .apply()
         syncUserDataToFirestore()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
@@ -943,6 +949,22 @@ class AppRepository(private val context: Context) {
      * migrates any legacy long-UID documents in 'users' to sequential numeric IDs ("1", "2", "3", ...),
      * and resolves or assigns the current user's sequential numeric UID starting from 1.
      */
+    fun isValidRealEmail(raw: String?): Boolean {
+        val clean = raw?.trim()?.lowercase(Locale.ROOT) ?: return false
+        if (clean.isBlank() || !clean.contains("@") || !clean.contains(".")) return false
+        val localPart = clean.substringBefore("@")
+        val domainPart = clean.substringAfter("@")
+        if (localPart.isBlank() || domainPart.isBlank()) return false
+        // Reject previously auto-generated fake emails like "1@gmail.com", "student_aye@gmail.com", "student@gmail.com"
+        if (localPart.all { it.isDigit() }) return false
+        if (localPart in setOf("student_aye", "student", "guest", "local_user", "anonymous", "unknown")) return false
+        return true
+    }
+
+    /**
+     * Cleans up bogus/fake documents in 'user_access_control', 'users', and 'students',
+     * and resolves or assigns the current student's sequential UID while preserving their real Gmail & Firebase Auth UID.
+     */
     private suspend fun resolveAndMigrateSequentialUid(
         email: String? = null,
         authUid: String? = null,
@@ -960,14 +982,61 @@ class AppRepository(private val context: Context) {
                 }
             } catch (_: Exception) {}
 
-            // 2. Fetch all documents in 'users' collection
+            // 1b. Clean up bogus non-email or fake-email documents in 'user_access_control'
+            val uacSnap = try { db.collection("user_access_control").get().await() } catch (_: Exception) { null }
+            val uidOwnedByOtherEmail = mutableMapOf<String, String>()
+            var uacUidForThisEmail: String? = null
+            val cleanEmail = email?.trim()?.lowercase(Locale.ROOT)?.takeIf { isValidRealEmail(it) } ?: ""
+            val cleanHandle = handle?.trim()?.lowercase(Locale.ROOT) ?: ""
+            val cleanAuthUid = authUid?.trim() ?: ""
+
+            if (uacSnap != null) {
+                for (uDoc in uacSnap.documents) {
+                    val docId = uDoc.id.trim().lowercase(Locale.ROOT)
+                    val docEmail = (uDoc.getString("lowercaseEmail") ?: uDoc.getString("email") ?: docId)
+                        .trim().lowercase(Locale.ROOT)
+                    if (!isValidRealEmail(docId) || !isValidRealEmail(docEmail)) {
+                        try {
+                            uDoc.reference.delete()
+                        } catch (_: Exception) {}
+                        continue
+                    }
+                    val uUid = uDoc.getString("uid")?.trim() ?: ""
+                    if (uUid.isNotBlank()) {
+                        if (docEmail == cleanEmail) {
+                            uacUidForThisEmail = uUid
+                        } else {
+                            uidOwnedByOtherEmail[uUid] = docEmail
+                        }
+                    }
+                }
+            }
+
+            // 2. Fetch all documents in 'users' collection and remove bogus guest/fake-email records
             val usersSnap = db.collection("users").get().await()
-            val allDocs = usersSnap.documents
+            val validDocs = mutableListOf<DocumentSnapshot>()
+            for (doc in usersSnap.documents) {
+                val docEmail = (doc.getString("lowercaseEmail") ?: doc.getString("email") ?: "").trim().lowercase(Locale.ROOT)
+                val docHandle = (doc.getString("handle") ?: "").trim().lowercase(Locale.ROOT)
+                val docName = (doc.getString("name") ?: "").trim()
+                val hasFakeEmail = docEmail.isNotBlank() && !isValidRealEmail(docEmail)
+                val isBogusUnauthenticatedGuest = docEmail.isBlank() &&
+                    (docHandle == "@student_aye" || docHandle == "student_aye" || docHandle.isBlank()) &&
+                    (docName.equals("Student", ignoreCase = true) || docName.isBlank())
+                if (hasFakeEmail || isBogusUnauthenticatedGuest) {
+                    try {
+                        db.collection("users").document(doc.id).delete()
+                        db.collection("students").document(doc.id).delete()
+                    } catch (_: Exception) {}
+                    continue
+                }
+                validDocs.add(doc)
+            }
 
             val numericDocs = mutableMapOf<Long, DocumentSnapshot>()
             val legacyDocs = mutableListOf<DocumentSnapshot>()
 
-            for (doc in allDocs) {
+            for (doc in validDocs) {
                 val idNum = doc.id.toLongOrNull()
                 if (idNum != null && idNum > 0L) {
                     numericDocs[idNum] = doc
@@ -979,19 +1048,21 @@ class AppRepository(private val context: Context) {
             var maxId = numericDocs.keys.maxOrNull() ?: 0L
             val previousLocalUid = prefs.getString("local_user_uid", null)
 
-            // 3. Migrate any legacy non-numeric documents in 'users' to sequential numeric IDs (1, 2, 3...)
+            // 3. Migrate any legacy non-numeric documents for real users to sequential numeric IDs (1, 2, 3...)
             for (legacyDoc in legacyDocs) {
-                val legEmail = legacyDoc.getString("email")?.trim()?.lowercase(Locale.ROOT) ?: ""
+                val legEmail = (legacyDoc.getString("lowercaseEmail") ?: legacyDoc.getString("email") ?: "")
+                    .trim().lowercase(Locale.ROOT)
                 val legHandle = legacyDoc.getString("handle")?.trim()?.lowercase(Locale.ROOT) ?: ""
                 val legAuthUid = legacyDoc.getString("authUid") ?: legacyDoc.id
 
                 val existingNumericMatch = numericDocs.entries.firstOrNull { (_, nDoc) ->
-                    val nEmail = nDoc.getString("email")?.trim()?.lowercase(Locale.ROOT) ?: ""
+                    val nEmail = (nDoc.getString("lowercaseEmail") ?: nDoc.getString("email") ?: "")
+                        .trim().lowercase(Locale.ROOT)
                     val nHandle = nDoc.getString("handle")?.trim()?.lowercase(Locale.ROOT) ?: ""
                     val nAuthUid = nDoc.getString("authUid") ?: ""
-                    (legEmail.isNotBlank() && legEmail == nEmail) ||
+                    (isValidRealEmail(legEmail) && legEmail == nEmail) ||
                         (legAuthUid.isNotBlank() && legAuthUid == nAuthUid) ||
-                        (legHandle.isNotBlank() && legHandle != "@student_aye" && legHandle == nHandle)
+                        (legHandle.isNotBlank() && legHandle != "@student_aye" && legHandle != "@student" && legHandle == nHandle)
                 }
 
                 if (existingNumericMatch != null) {
@@ -1024,66 +1095,30 @@ class AppRepository(private val context: Context) {
                 }
             }
 
-            // 4. Re-check preferredUid or match by email / authUid / handle
-            val cleanEmail = email?.trim()?.lowercase(Locale.ROOT) ?: ""
-            val cleanHandle = handle?.trim()?.lowercase(Locale.ROOT) ?: ""
-            val cleanAuthUid = authUid?.trim() ?: ""
-
-            val refreshedSnap = if (legacyDocs.isNotEmpty()) {
-                try { db.collection("users").get().await() } catch (_: Exception) { usersSnap }
+            // 4. Re-check preferredUid or match by real email / authUid / handle
+            val refreshedDocs = if (legacyDocs.isNotEmpty()) {
+                try { db.collection("users").get().await().documents } catch (_: Exception) { validDocs }
             } else {
-                usersSnap
-            }
-
-            val prefNum = preferredUid?.toLongOrNull()?.takeIf { it > 0L }
-            if (prefNum != null) {
-                val existingPrefDoc = refreshedSnap.documents.firstOrNull { it.id == prefNum.toString() }
-                val existingPrefEmail = (existingPrefDoc?.getString("lowercaseEmail") ?: existingPrefDoc?.getString("email") ?: "")
-                    .trim().lowercase(Locale.ROOT)
-                // Only use preferredUid if it doesn't belong to a different email
-                if (cleanEmail.isBlank() || existingPrefEmail.isBlank() || existingPrefEmail == cleanEmail) {
-                    setSequentialUid(prefNum)
-                    return prefNum.toString()
-                }
+                validDocs
             }
 
             var currentMax = 0L
-            for (doc in refreshedSnap.documents) {
+            for (doc in refreshedDocs) {
                 val idNum = doc.id.toLongOrNull() ?: continue
                 if (idNum > currentMax) currentMax = idNum
             }
 
-            // First priority: if email is known, match strictly by email
+            // First priority: if real email is known, match strictly by email or authUid
             if (cleanEmail.isNotBlank()) {
-                // Check if user_access_control already has a dedicated uid for this email or if another email owns a uid
-                val uacSnap = try { db.collection("user_access_control").get().await() } catch (_: Exception) { null }
-                val uidOwnedByOtherEmail = mutableMapOf<String, String>()
-                var uacUidForThisEmail: String? = null
-                if (uacSnap != null) {
-                    for (uDoc in uacSnap.documents) {
-                        val uEmail = (uDoc.getString("lowercaseEmail") ?: uDoc.getString("email") ?: uDoc.id)
-                            .trim().lowercase(Locale.ROOT)
-                        val uUid = uDoc.getString("uid")?.trim() ?: ""
-                        if (uUid.isNotBlank() && uEmail.isNotBlank()) {
-                            if (uEmail == cleanEmail) {
-                                uacUidForThisEmail = uUid
-                            } else {
-                                uidOwnedByOtherEmail[uUid] = uEmail
-                            }
-                        }
-                    }
-                }
-
-                for (doc in refreshedSnap.documents) {
+                for (doc in refreshedDocs) {
                     val idNum = doc.id.toLongOrNull() ?: continue
                     val idStr = idNum.toString()
                     val docEmail = (doc.getString("lowercaseEmail") ?: doc.getString("email") ?: "")
                         .trim().lowercase(Locale.ROOT)
-                    if (docEmail == cleanEmail) {
-                        // Make sure this UID wasn't originally owned by another (e.g. banned) email in user_access_control
+                    val docAuthUid = (doc.getString("authUid") ?: "").trim()
+                    if (docEmail == cleanEmail || (cleanAuthUid.isNotBlank() && docAuthUid == cleanAuthUid && (docEmail.isBlank() || docEmail == cleanEmail))) {
                         val rightfulOwnerEmail = uidOwnedByOtherEmail[idStr]
                         if (rightfulOwnerEmail != null && rightfulOwnerEmail != cleanEmail) {
-                            // Restore the rightful owner's email on that collided doc and give cleanEmail a fresh UID!
                             try {
                                 db.collection("users").document(idStr).set(
                                     mapOf("email" to rightfulOwnerEmail, "lowercaseEmail" to rightfulOwnerEmail),
@@ -1108,14 +1143,25 @@ class AppRepository(private val context: Context) {
                     return existingUacNum.toString()
                 }
 
-                // Always assign a brand-new sequential UID (currentMax + 1) for a new email
+                // Assign a brand-new sequential UID (currentMax + 1) for a new email
                 val nextId = (currentMax + 1L).coerceAtLeast(1L)
                 setSequentialUid(nextId)
                 return nextId.toString()
             }
 
+            val prefNum = preferredUid?.toLongOrNull()?.takeIf { it > 0L }
+            if (prefNum != null) {
+                val existingPrefDoc = refreshedDocs.firstOrNull { it.id == prefNum.toString() }
+                val existingPrefEmail = (existingPrefDoc?.getString("lowercaseEmail") ?: existingPrefDoc?.getString("email") ?: "")
+                    .trim().lowercase(Locale.ROOT)
+                if (existingPrefEmail.isBlank()) {
+                    setSequentialUid(prefNum)
+                    return prefNum.toString()
+                }
+            }
+
             // When email is blank (e.g. Username & Passkey login): match by authUid or handle
-            for (doc in refreshedSnap.documents) {
+            for (doc in refreshedDocs) {
                 val idNum = doc.id.toLongOrNull() ?: continue
                 val docHandle = doc.getString("handle")?.trim()?.lowercase(Locale.ROOT) ?: ""
                 val docAuthUid = doc.getString("authUid")?.trim() ?: ""
@@ -1145,24 +1191,20 @@ class AppRepository(private val context: Context) {
     }
 
     fun resolveCurrentEmailKey(explicitEmail: String = "", explicitUid: String = ""): String {
-        val explicitClean = explicitEmail.trim().lowercase(Locale.ROOT)
-        if (explicitClean.isNotBlank() && explicitClean.contains("@")) {
-            return explicitClean
+        val candidates = listOf(
+            explicitEmail.trim(),
+            com.example.util.GoogleAuthHelper.currentUser?.email?.trim() ?: "",
+            com.example.util.GoogleAuthHelper.signedInEmailState.value?.trim() ?: "",
+            prefs.getString("google_signed_in_email", "")?.trim() ?: "",
+            prefs.getString("user_email", "")?.trim() ?: "",
+            prefs.getString("last_access_control_email", "")?.trim() ?: ""
+        )
+        for (raw in candidates) {
+            if (isValidRealEmail(raw)) {
+                return raw.lowercase(Locale.ROOT)
+            }
         }
-        val candidate = (com.example.util.GoogleAuthHelper.currentUser?.email?.trim() ?: "")
-            .ifBlank { com.example.util.GoogleAuthHelper.signedInEmailState.value?.trim() ?: "" }
-            .ifBlank { prefs.getString("google_signed_in_email", "")?.trim() ?: "" }
-            .ifBlank { prefs.getString("last_access_control_email", "")?.trim() ?: "" }
-
-        if (candidate.isNotBlank() && candidate.contains("@")) {
-            return candidate.lowercase(Locale.ROOT)
-        }
-        val cleanHandle = _userHandle.value.removePrefix("@").trim().lowercase(Locale.ROOT)
-        if (cleanHandle.isNotBlank() && cleanHandle != "student_aye" && cleanHandle != "student") {
-            return if (cleanHandle.contains("@")) cleanHandle else "$cleanHandle@gmail.com"
-        }
-        val uidPart = explicitUid.trim().ifBlank { getEffectiveUserId().trim() }.lowercase(Locale.ROOT)
-        return if (uidPart.isNotBlank()) "$uidPart@gmail.com" else ""
+        return ""
     }
 
     private fun listTargetsAceYourExam(list: List<*>?): Boolean {
@@ -1893,11 +1935,18 @@ class AppRepository(private val context: Context) {
                 if (_accessControlState.value.isBlockedFromApp()) return@launch
 
                 val cleanHandle = _userHandle.value.trim()
-                val email = com.example.util.GoogleAuthHelper.signedInEmailState.value
-                    ?: com.example.util.GoogleAuthHelper.currentUser?.email
-                    ?: prefs.getString("last_access_control_email", "")
-                    ?: ""
-                val authUid = com.example.util.GoogleAuthHelper.currentUser?.uid ?: ""
+                val email = resolveCurrentEmailKey()
+                val authUid = (com.example.util.GoogleAuthHelper.currentUser?.uid
+                    ?: prefs.getString("authenticated_user_uid", "")
+                    ?: "").trim()
+
+                // Never create fake unauthenticated guest records in Firestore when user has not signed in
+                val hasVerifiedProfile = !_isGuestMode.value ||
+                    com.example.util.GoogleAuthHelper.isLoggedIn ||
+                    email.isNotBlank() ||
+                    _isPhoneVerified.value ||
+                    (cleanHandle.isNotBlank() && cleanHandle != "@student_aye" && cleanHandle != "@student")
+                if (!hasVerifiedProfile) return@launch
 
                 val uid = if (!prefs.getBoolean("has_assigned_sequential_uid", false)) {
                     resolveAndMigrateSequentialUid(
@@ -1926,8 +1975,11 @@ class AppRepository(private val context: Context) {
 
                 val docData = hashMapOf<String, Any>(
                     "uid" to uid,
+                    "userId" to uid,
+                    "studentId" to uid,
                     "userDigit" to numericUid,
                     "name" to _userName.value,
+                    "displayName" to _userName.value,
                     "handle" to _userHandle.value,
                     "handleLower" to _userHandle.value.removePrefix("@").trim().lowercase(),
                     "phone" to _userPhone.value,
@@ -1991,18 +2043,38 @@ class AppRepository(private val context: Context) {
                     "lastActive" to Timestamp.now(),
                     "updatedAt" to nowMs
                 )
-                if (email.isNotBlank()) docData["email"] = email
-                if (authUid.isNotBlank()) docData["authUid"] = authUid
+                if (email.isNotBlank()) {
+                    docData["email"] = email
+                    docData["lowercaseEmail"] = email
+                    docData["gmail"] = email
+                }
+                if (authUid.isNotBlank()) {
+                    docData["authUid"] = authUid
+                }
 
                 db.collection("users").document(uid)
                     .set(docData, SetOptions.merge())
+                db.collection("students").document(uid)
+                    .set(docData, SetOptions.merge())
 
-                if (email.isNotBlank()) {
+                if (isValidRealEmail(email)) {
                     val cleanEmail = email.trim().lowercase(Locale.ROOT)
                     val uacData = hashMapOf<String, Any>(
                         "email" to cleanEmail,
                         "lowercaseEmail" to cleanEmail,
+                        "gmail" to cleanEmail,
                         "uid" to uid,
+                        "userId" to uid,
+                        "studentId" to uid,
+                        "userDigit" to numericUid,
+                        "authUid" to authUid,
+                        "name" to _userName.value,
+                        "displayName" to _userName.value,
+                        "handle" to _userHandle.value,
+                        "phone" to _userPhone.value,
+                        "diamonds" to _userDiamonds.value,
+                        "diamondsExact" to _userDiamondsExact.value,
+                        "diamondsUpdatedAt" to diamondsUpdatedAtMs,
                         "isLoggedIn" to !_isGuestMode.value,
                         "aceYourExamLoggedIn" to !_isGuestMode.value,
                         "loggedInApps" to com.google.firebase.firestore.FieldValue.arrayUnion("AceYourExam"),
@@ -2081,12 +2153,8 @@ class AppRepository(private val context: Context) {
             userAccessControlListenerReg?.remove()
             userEmailQueryListenerReg?.remove()
 
-            val currentEmail = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email
-                ?: com.example.util.GoogleAuthHelper.currentUser?.email
-                ?: prefs.getString("user_email", "")
-                ?: ""
-            val emailKey = currentEmail.trim().lowercase(java.util.Locale.ROOT)
-            if (emailKey.isNotBlank()) {
+            val emailKey = resolveCurrentEmailKey()
+            if (isValidRealEmail(emailKey)) {
                 userAccessControlListenerReg = db.collection("user_access_control").document(emailKey)
                     .addSnapshotListener { uacSnap, uacErr ->
                         if (uacErr == null && uacSnap != null && uacSnap.exists()) {
@@ -2176,33 +2244,47 @@ class AppRepository(private val context: Context) {
 
                     val remoteDiamondsUpdatedAt = snapshot.getLong("diamondsUpdatedAt") ?: 0L
                     val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
-                    val rawDiamonds = snapshot.get("diamonds")
                     val rawDiamondsExact = snapshot.get("diamondsExact")
-                    val parsedDiamondsExact: Double? = when (rawDiamonds) {
-                        is Number -> rawDiamonds.toDouble()
-                        is String -> rawDiamonds.toDoubleOrNull()
-                        else -> null
-                    } ?: when (rawDiamondsExact) {
+                    val rawDiamonds = snapshot.get("diamonds")
+                    val parsedDiamondsExact: Double? = when (rawDiamondsExact) {
                         is Number -> rawDiamondsExact.toDouble()
                         is String -> rawDiamondsExact.toDoubleOrNull()
                         else -> null
+                    } ?: when (rawDiamonds) {
+                        is Number -> rawDiamonds.toDouble()
+                        is String -> rawDiamonds.toDoubleOrNull()
+                        else -> null
                     }
 
-                    if (parsedDiamondsExact != null) {
-                        val cleanExact = parsedDiamondsExact.coerceAtLeast(0.0)
-                        val cleanInt = cleanExact.toInt()
-                        if (cleanInt != _userDiamonds.value ||
-                            Math.abs(cleanExact - _userDiamondsExact.value) >= 0.01 ||
-                            remoteDiamondsUpdatedAt > localDiamondsUpdatedAt
-                        ) {
-                            _userDiamondsExact.value = cleanExact
-                            _userDiamonds.value = cleanInt
-                            prefs.edit()
-                                .putFloat("user_diamonds_exact", cleanExact.toFloat())
-                                .putInt("user_diamonds", cleanInt)
-                                .putLong("diamonds_updated_at_ms", maxOf(remoteDiamondsUpdatedAt, System.currentTimeMillis()))
-                                .apply()
-                            com.example.widget.WidgetHelper.updateAllWidgets(context)
+                    if (parsedDiamondsExact != null && parsedDiamondsExact >= 0.0) {
+                        val nowSnapMs = System.currentTimeMillis()
+                        val inLocalMutationCooldown = (nowSnapMs - lastLocalDiamondMutationMs) < 5000L &&
+                            remoteDiamondsUpdatedAt < lastLocalDiamondMutationMs
+                        val adminExplicitReset = snapshot.getBoolean("adminResetDiamonds") == true
+                        if (!inLocalMutationCooldown) {
+                            val cleanExact = parsedDiamondsExact.coerceAtLeast(0.0)
+                            val cleanInt = cleanExact.toInt()
+                            // Never let a stale remote 0 overwrite a positive local balance unless remote timestamp is strictly newer or Admin explicitly reset it
+                            val isStaleZeroOverwrite = cleanInt == 0 &&
+                                _userDiamonds.value > 0 &&
+                                remoteDiamondsUpdatedAt <= localDiamondsUpdatedAt &&
+                                !adminExplicitReset
+                            val shouldAcceptRemote = !isStaleZeroOverwrite && (
+                                remoteDiamondsUpdatedAt > localDiamondsUpdatedAt ||
+                                    localDiamondsUpdatedAt == 0L ||
+                                    (_userDiamonds.value == 0 && cleanInt > 0)
+                                )
+                            if (shouldAcceptRemote && (cleanInt != _userDiamonds.value || Math.abs(cleanExact - _userDiamondsExact.value) >= 0.01)) {
+                                _userDiamondsExact.value = cleanExact
+                                _userDiamonds.value = cleanInt
+                                val effectiveTs = if (remoteDiamondsUpdatedAt > 0L) remoteDiamondsUpdatedAt else localDiamondsUpdatedAt
+                                prefs.edit()
+                                    .putFloat("user_diamonds_exact", cleanExact.toFloat())
+                                    .putInt("user_diamonds", cleanInt)
+                                    .putLong("diamonds_updated_at_ms", effectiveTs)
+                                    .apply()
+                                com.example.widget.WidgetHelper.updateAllWidgets(context)
+                            }
                         }
                     }
 
@@ -2454,11 +2536,19 @@ class AppRepository(private val context: Context) {
         displayName: String,
         onComplete: (() -> Unit)? = null
     ) {
+        val email = (user.email ?: "").trim().lowercase(Locale.ROOT)
         _isGuestMode.value = false
-        prefs.edit().putBoolean("is_guest_mode", false).apply()
+        val editor = prefs.edit()
+            .putBoolean("is_guest_mode", false)
+            .putString("authenticated_user_uid", user.uid)
+        if (isValidRealEmail(email)) {
+            editor.putString("google_signed_in_email", email)
+                .putString("user_email", email)
+                .putString("last_access_control_email", email)
+        }
+        editor.apply()
         _isPasskeyVerified.value = true
 
-        val email = user.email ?: ""
         val cleanCandidate = fallbackHandle.removePrefix("@").trim().replace("\\s+".toRegex(), "_").lowercase()
         val immediateHandle = if (cleanCandidate.isNotBlank()) "@$cleanCandidate" else "@student"
 
@@ -2511,18 +2601,21 @@ class AppRepository(private val context: Context) {
                         ensureHistoricalStreakDatesForHighest()
                     }
 
-                    if (doc.getBoolean("diamondsV3Reset") == true) {
-                        val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
-                        val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
-                        val existingExact = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
-                        if (existingExact != null && remoteDiamondsUpdatedAt > localDiamondsUpdatedAt) {
-                            val cleanExact = existingExact.coerceAtLeast(0.0)
+                    val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
+                    val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
+                    val existingExact = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
+                    if (existingExact != null && existingExact >= 0.0) {
+                        val cleanExact = existingExact.coerceAtLeast(0.0)
+                        val cleanInt = cleanExact.toInt()
+                        val shouldRestore = (cleanInt > 0 && _userDiamonds.value == 0) ||
+                            (remoteDiamondsUpdatedAt > localDiamondsUpdatedAt && (cleanInt > 0 || _userDiamonds.value == 0))
+                        if (shouldRestore) {
                             _userDiamondsExact.value = cleanExact
-                            _userDiamonds.value = cleanExact.toInt()
+                            _userDiamonds.value = cleanInt
                             prefs.edit()
                                 .putFloat("user_diamonds_exact", cleanExact.toFloat())
                                 .putInt("user_diamonds", _userDiamonds.value)
-                                .putLong("diamonds_updated_at_ms", remoteDiamondsUpdatedAt)
+                                .putLong("diamonds_updated_at_ms", maxOf(remoteDiamondsUpdatedAt, localDiamondsUpdatedAt))
                                 .apply()
                         }
                     }
@@ -2550,25 +2643,38 @@ class AppRepository(private val context: Context) {
                         _subjectMinutesMap.value = converted
                     }
 
-                    db.collection("users").document(uid).set(
-                        mapOf(
-                            "uid" to uid,
-                            "userDigit" to numericUid,
-                            "authUid" to user.uid,
-                            "email" to email,
-                            "isOnline" to true,
-                            "lastActive" to Timestamp.now(),
-                            "photoUrl" to (user.photoUrl?.toString() ?: "")
-                        ),
-                        SetOptions.merge()
+                    val mergeData = hashMapOf<String, Any>(
+                        "uid" to uid,
+                        "userId" to uid,
+                        "studentId" to uid,
+                        "userDigit" to numericUid,
+                        "authUid" to user.uid,
+                        "email" to email,
+                        "lowercaseEmail" to email,
+                        "gmail" to email,
+                        "name" to existingName,
+                        "displayName" to existingName,
+                        "handle" to existingHandle,
+                        "isOnline" to true,
+                        "isLoggedIn" to true,
+                        "aceYourExamLoggedIn" to true,
+                        "lastActive" to Timestamp.now(),
+                        "photoUrl" to (user.photoUrl?.toString() ?: "")
                     )
+                    db.collection("users").document(uid).set(mergeData, SetOptions.merge())
+                    db.collection("students").document(uid).set(mergeData, SetOptions.merge())
                 } else {
                     val userDoc = hashMapOf<String, Any>(
                         "uid" to uid,
+                        "userId" to uid,
+                        "studentId" to uid,
                         "userDigit" to numericUid,
                         "authUid" to user.uid,
                         "name" to displayName,
+                        "displayName" to displayName,
                         "email" to email,
+                        "lowercaseEmail" to email,
+                        "gmail" to email,
                         "photoUrl" to (user.photoUrl?.toString() ?: ""),
                         "handle" to immediateHandle,
                         "passkey" to _passkey.value,
@@ -2577,15 +2683,19 @@ class AppRepository(private val context: Context) {
                         "diamonds" to _userDiamonds.value,
                         "diamondsExact" to _userDiamondsExact.value,
                         "diamondsV3Reset" to true,
+                        "diamondsUpdatedAt" to prefs.getLong("diamonds_updated_at_ms", System.currentTimeMillis()),
                         "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
                         "todayStudyMinutes" to _todayStudyMinutes.value,
                         "subjectMinutes" to _subjectMinutesMap.value,
                         "isOnline" to true,
+                        "isLoggedIn" to true,
+                        "aceYourExamLoggedIn" to true,
                         "lastActive" to Timestamp.now(),
                         "createdAt" to Timestamp.now(),
                         "updatedAt" to System.currentTimeMillis()
                     )
                     db.collection("users").document(uid).set(userDoc, SetOptions.merge())
+                    db.collection("students").document(uid).set(userDoc, SetOptions.merge())
                 }
 
                 startListeningToUserData()
@@ -2614,8 +2724,15 @@ class AppRepository(private val context: Context) {
         preferredUid: String? = null,
         onComplete: (() -> Unit)? = null
     ) {
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
         _isGuestMode.value = false
-        prefs.edit().putBoolean("is_guest_mode", false).apply()
+        val editor = prefs.edit().putBoolean("is_guest_mode", false)
+        if (isValidRealEmail(cleanEmail)) {
+            editor.putString("google_signed_in_email", cleanEmail)
+                .putString("user_email", cleanEmail)
+                .putString("last_access_control_email", cleanEmail)
+        }
+        editor.apply()
         _isPasskeyVerified.value = true
 
         val cleanCandidate = fallbackHandle.removePrefix("@").trim().replace("\\s+".toRegex(), "_").lowercase(Locale.ROOT)
@@ -2629,7 +2746,7 @@ class AppRepository(private val context: Context) {
         repoScope.launch(Dispatchers.IO) {
             try {
                 val uid = resolveAndMigrateSequentialUid(
-                    email = email,
+                    email = cleanEmail,
                     handle = immediateHandle,
                     preferredUid = preferredUid
                 )
@@ -2670,38 +2787,54 @@ class AppRepository(private val context: Context) {
                         ensureHistoricalStreakDatesForHighest()
                     }
 
-                    if (doc.getBoolean("diamondsV3Reset") == true) {
-                        val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
-                        val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
-                        val existingExact = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
-                        if (existingExact != null && remoteDiamondsUpdatedAt > localDiamondsUpdatedAt) {
-                            val cleanExact = existingExact.coerceAtLeast(0.0)
+                    val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
+                    val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
+                    val existingExact = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
+                    if (existingExact != null && existingExact >= 0.0) {
+                        val cleanExact = existingExact.coerceAtLeast(0.0)
+                        val cleanInt = cleanExact.toInt()
+                        val shouldRestore = (cleanInt > 0 && _userDiamonds.value == 0) ||
+                            (remoteDiamondsUpdatedAt > localDiamondsUpdatedAt && (cleanInt > 0 || _userDiamonds.value == 0))
+                        if (shouldRestore) {
                             _userDiamondsExact.value = cleanExact
-                            _userDiamonds.value = cleanExact.toInt()
+                            _userDiamonds.value = cleanInt
                             prefs.edit()
                                 .putFloat("user_diamonds_exact", cleanExact.toFloat())
                                 .putInt("user_diamonds", _userDiamonds.value)
-                                .putLong("diamonds_updated_at_ms", remoteDiamondsUpdatedAt)
+                                .putLong("diamonds_updated_at_ms", maxOf(remoteDiamondsUpdatedAt, localDiamondsUpdatedAt))
                                 .apply()
                         }
                     }
 
-                    db.collection("users").document(uid).set(
-                        mapOf(
-                            "uid" to uid,
-                            "userDigit" to numericUid,
-                            "email" to email,
-                            "isOnline" to true,
-                            "lastActive" to Timestamp.now()
-                        ),
-                        SetOptions.merge()
+                    val mergeData = hashMapOf<String, Any>(
+                        "uid" to uid,
+                        "userId" to uid,
+                        "studentId" to uid,
+                        "userDigit" to numericUid,
+                        "email" to cleanEmail,
+                        "lowercaseEmail" to cleanEmail,
+                        "gmail" to cleanEmail,
+                        "name" to existingName,
+                        "displayName" to existingName,
+                        "handle" to existingHandle,
+                        "isOnline" to true,
+                        "isLoggedIn" to true,
+                        "aceYourExamLoggedIn" to true,
+                        "lastActive" to Timestamp.now()
                     )
+                    db.collection("users").document(uid).set(mergeData, SetOptions.merge())
+                    db.collection("students").document(uid).set(mergeData, SetOptions.merge())
                 } else {
                     val userDoc = hashMapOf<String, Any>(
                         "uid" to uid,
+                        "userId" to uid,
+                        "studentId" to uid,
                         "userDigit" to numericUid,
                         "name" to displayName,
-                        "email" to email,
+                        "displayName" to displayName,
+                        "email" to cleanEmail,
+                        "lowercaseEmail" to cleanEmail,
+                        "gmail" to cleanEmail,
                         "photoUrl" to "",
                         "handle" to immediateHandle,
                         "passkey" to _passkey.value,
@@ -2710,15 +2843,19 @@ class AppRepository(private val context: Context) {
                         "diamonds" to _userDiamonds.value,
                         "diamondsExact" to _userDiamondsExact.value,
                         "diamondsV3Reset" to true,
+                        "diamondsUpdatedAt" to prefs.getLong("diamonds_updated_at_ms", System.currentTimeMillis()),
                         "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
                         "todayStudyMinutes" to _todayStudyMinutes.value,
                         "subjectMinutes" to _subjectMinutesMap.value,
                         "isOnline" to true,
+                        "isLoggedIn" to true,
+                        "aceYourExamLoggedIn" to true,
                         "lastActive" to Timestamp.now(),
                         "createdAt" to Timestamp.now(),
                         "updatedAt" to System.currentTimeMillis()
                     )
                     db.collection("users").document(uid).set(userDoc, SetOptions.merge())
+                    db.collection("students").document(uid).set(userDoc, SetOptions.merge())
                 }
 
                 startListeningToUserData()
@@ -2726,7 +2863,7 @@ class AppRepository(private val context: Context) {
                 startListeningToFirestoreUsers()
                 syncUserAccessControlOnLogin(
                     uid = uid,
-                    email = email,
+                    email = cleanEmail,
                     displayName = displayName,
                     photoUrl = null
                 )
@@ -2818,7 +2955,7 @@ class AppRepository(private val context: Context) {
                             val remotePasskey = doc.getString("passkey")
                             if (remotePasskey == passkeyInput) {
                                 val docHandle = (doc.getString("handle") ?: "@user_${doc.id}").removePrefix("@")
-                                val docEmail = doc.getString("email") ?: "$docHandle@gmail.com"
+                                val docEmail = (doc.getString("email") ?: "").takeIf { isValidRealEmail(it) } ?: ""
                                 repoScope.launch(Dispatchers.Main) {
                                     val gateState = checkUserAccessGateFromServer(
                                         rawEmail = docEmail,
@@ -2853,7 +2990,7 @@ class AppRepository(private val context: Context) {
                             val remotePasskey = doc.getString("passkey")
                             if (remotePasskey == passkeyInput) {
                                 val docHandle = (doc.getString("handle") ?: "@user_$clean").removePrefix("@")
-                                val docEmail = doc.getString("email") ?: "$docHandle@gmail.com"
+                                val docEmail = (doc.getString("email") ?: "").takeIf { isValidRealEmail(it) } ?: ""
                                 repoScope.launch(Dispatchers.Main) {
                                     val gateState = checkUserAccessGateFromServer(
                                         rawEmail = docEmail,
@@ -2892,7 +3029,7 @@ class AppRepository(private val context: Context) {
                     if (matchedDoc != null) {
                         val remotePasskey = matchedDoc.getString("passkey")
                         if (remotePasskey == passkeyInput) {
-                            val docEmail = matchedDoc.getString("email") ?: "$clean@gmail.com"
+                            val docEmail = (matchedDoc.getString("email") ?: "").takeIf { isValidRealEmail(it) } ?: ""
                             repoScope.launch(Dispatchers.Main) {
                                 val gateState = checkUserAccessGateFromServer(
                                     rawEmail = docEmail,
@@ -2991,18 +3128,21 @@ class AppRepository(private val context: Context) {
             ensureHistoricalStreakDatesForHighest()
         }
 
-        if (doc.getBoolean("diamondsV3Reset") == true) {
-            val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
-            val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
-            val diamondsExactVal = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
-            if (diamondsExactVal != null && remoteDiamondsUpdatedAt > localDiamondsUpdatedAt) {
-                val cleanExact = diamondsExactVal.coerceAtLeast(0.0)
+        val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
+        val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
+        val diamondsExactVal = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
+        if (diamondsExactVal != null && diamondsExactVal >= 0.0) {
+            val cleanExact = diamondsExactVal.coerceAtLeast(0.0)
+            val cleanInt = cleanExact.toInt()
+            val shouldRestore = (cleanInt > 0 && _userDiamonds.value == 0) ||
+                (remoteDiamondsUpdatedAt > localDiamondsUpdatedAt && (cleanInt > 0 || _userDiamonds.value == 0))
+            if (shouldRestore) {
                 _userDiamondsExact.value = cleanExact
-                _userDiamonds.value = cleanExact.toInt()
+                _userDiamonds.value = cleanInt
                 prefs.edit()
                     .putFloat("user_diamonds_exact", cleanExact.toFloat())
                     .putInt("user_diamonds", _userDiamonds.value)
-                    .putLong("diamonds_updated_at_ms", remoteDiamondsUpdatedAt)
+                    .putLong("diamonds_updated_at_ms", maxOf(remoteDiamondsUpdatedAt, localDiamondsUpdatedAt))
                     .apply()
             }
         }
@@ -3038,7 +3178,7 @@ class AppRepository(private val context: Context) {
         fetchTestAttemptsFromFirestore()
         startListeningToFirestoreUsers()
 
-        val docEmail = doc.getString("email") ?: if (clean.contains("@")) clean else "$clean@gmail.com"
+        val docEmail = (doc.getString("email") ?: "").takeIf { isValidRealEmail(it) } ?: ""
         syncUserAccessControlOnLogin(
             uid = numericId.toString(),
             email = docEmail,
@@ -3492,7 +3632,6 @@ class AppRepository(private val context: Context) {
         if (node.title.isBlank()) return false
         if (FolderStructureSyncService.isSectionContainerSegment(node.title)) return false
         if (FolderStructureSyncService.isFormatBoxSlug(node.title)) return false
-        if (node.depth != 2) return false
         val meaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
         if (meaningful.size > 1) return false
         return true
@@ -3516,7 +3655,9 @@ class AppRepository(private val context: Context) {
             docIdLower == "competitive" ||
             docIdLower == "govt_exams" ||
             docIdLower == "subject_study" ||
-            docIdLower == "subject_wise"
+            docIdLower == "subject_wise" ||
+            docIdLower == "mock_tests" ||
+            docIdLower == "mock_test"
         ) return null
         if (FolderStructureSyncService.isFolderDocDeleted(doc)) return null
 
@@ -3768,45 +3909,53 @@ class AppRepository(private val context: Context) {
     }
 
     private fun extractSafePrice(doc: com.google.firebase.firestore.DocumentSnapshot): Int {
-        for (key in listOf("price", "priceInRupees", "bundlePrice", "folderPrice", "cost", "amount")) {
+        for (key in listOf("price", "bundlePrice", "rupeePrice", "priceInRupees", "folderPrice", "cost", "fee", "amount")) {
             val raw = doc.get(key) ?: continue
-            when (raw) {
-                is Number -> if (raw.toInt() >= 0) return raw.toInt()
-                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()?.let { if (it >= 0) return it }
-            }
+            val parsed = when (raw) {
+                is Number -> raw.toDouble().toInt()
+                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()
+                else -> null
+            } ?: continue
+            if (parsed > 0) return parsed
         }
         return 0
     }
 
     private fun extractSafeBundlePrice(doc: com.google.firebase.firestore.DocumentSnapshot, fallbackPrice: Int): Int {
-        for (key in listOf("bundlePrice", "price", "priceInRupees", "folderPrice", "cost", "amount")) {
+        for (key in listOf("bundlePrice", "price", "rupeePrice", "priceInRupees", "folderPrice", "cost", "fee", "amount")) {
             val raw = doc.get(key) ?: continue
-            when (raw) {
-                is Number -> if (raw.toInt() > 0) return raw.toInt()
-                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()?.let { if (it > 0) return it }
-            }
+            val parsed = when (raw) {
+                is Number -> raw.toDouble().toInt()
+                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()
+                else -> null
+            } ?: continue
+            if (parsed > 0) return parsed
         }
         return fallbackPrice
     }
 
     private fun extractSafeDiamondPrice(doc: com.google.firebase.firestore.DocumentSnapshot): Int {
-        for (key in listOf("diamondPrice", "bundleDiamondPrice", "diamondsRequired", "diamondCost", "diamonds")) {
+        for (key in listOf("diamondPrice", "bundleDiamondPrice", "diamondRate", "diamondsRequired", "diamondCost", "diamonds")) {
             val raw = doc.get(key) ?: continue
-            when (raw) {
-                is Number -> if (raw.toInt() >= 0) return raw.toInt()
-                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()?.let { if (it >= 0) return it }
-            }
+            val parsed = when (raw) {
+                is Number -> raw.toDouble().toInt()
+                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()
+                else -> null
+            } ?: continue
+            if (parsed > 0) return parsed
         }
         return 0
     }
 
     private fun extractSafeBundleDiamondPrice(doc: com.google.firebase.firestore.DocumentSnapshot, fallbackDiamondPrice: Int): Int {
-        for (key in listOf("bundleDiamondPrice", "diamondPrice", "diamondsRequired", "diamondCost", "diamonds")) {
+        for (key in listOf("bundleDiamondPrice", "diamondPrice", "diamondRate", "diamondsRequired", "diamondCost", "diamonds")) {
             val raw = doc.get(key) ?: continue
-            when (raw) {
-                is Number -> if (raw.toInt() > 0) return raw.toInt()
-                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()?.let { if (it > 0) return it }
-            }
+            val parsed = when (raw) {
+                is Number -> raw.toDouble().toInt()
+                is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()
+                else -> null
+            } ?: continue
+            if (parsed > 0) return parsed
         }
         return fallbackDiamondPrice
     }
@@ -4625,20 +4774,13 @@ class AppRepository(private val context: Context) {
 
         for (doc in docs) {
             val docIdClean = doc.id.trim()
-            val tPrimaryId = (doc.getString("testId") ?: docIdClean).trim().ifBlank { docIdClean }
+            val tPrimaryId = (doc.getString("id") ?: doc.getString("testId") ?: docIdClean).trim().ifBlank { docIdClean }
             if (docIdClean.lowercase(java.util.Locale.ROOT) in deletedRegSet ||
                 tPrimaryId.lowercase(java.util.Locale.ROOT) in deletedRegSet) continue
 
-            if (doc.getBoolean("isDeleted") == true) continue
-            val docStatus = (doc.getString("status") ?: "").trim().uppercase(java.util.Locale.ROOT)
-            val docApproval = (doc.getString("approvalStatus") ?: "").trim().uppercase(java.util.Locale.ROOT)
-            val hardRejected = setOf("DELETED", "ARCHIVED", "TRASH", "REMOVED", "REJECTED", "PENDING", "DRAFT", "UNDER_REVIEW")
-            if (docStatus in hardRejected || docApproval in hardRejected) continue
+            if (!FolderStructureSyncService.isDocApproved(doc)) continue
 
-            val isExplicitApproved = docStatus == "APPROVED" || docApproval == "APPROVED" || doc.getBoolean("isApproved") == true || docStatus == "PUBLISHED" || docStatus == "ACTIVE" || docStatus == "LIVE"
-            if (!isExplicitApproved && (docStatus.isNotBlank() || docApproval.isNotBlank())) continue
-
-            val extracted = FolderStructureSyncService.extractDisplayFolderSegmentsFromTestDoc(doc) ?: continue
+            val extracted = FolderStructureSyncService.extractDisplayFolderSegmentsFromTestDoc(doc)
             val (secType, meaningfulSegs) = extracted
             if (meaningfulSegs.isEmpty()) continue
 
@@ -4668,19 +4810,26 @@ class AppRepository(private val context: Context) {
             val isIdInDemo = tPrimaryId.lowercase(java.util.Locale.ROOT) in tDemoIds.map { it.lowercase(java.util.Locale.ROOT) }
 
             // Dedicated Real-Time Pricing Lookup from test_pricing_control
-            val pricingDoc = pricingControlMap[tPrimaryId.lowercase(java.util.Locale.ROOT)]
+            val pricingDoc = pricingControlMap[tPrimaryId]
+                ?: pricingControlMap[tPrimaryId.lowercase(java.util.Locale.ROOT)]
+                ?: pricingControlMap[docIdClean]
                 ?: pricingControlMap[docIdClean.lowercase(java.util.Locale.ROOT)]
+                ?: (if (rawFolderId.isNotBlank()) pricingControlMap[rawFolderId] else null)
                 ?: (if (rawFolderId.isNotBlank()) pricingControlMap[rawFolderId.lowercase(java.util.Locale.ROOT)] else null)
                 ?: (if (rawFolderId.isNotBlank()) pricingControlMap["folder_${rawFolderId.lowercase(java.util.Locale.ROOT)}"] else null)
 
-            val pIsLocked = (pricingDoc?.getBoolean("isLocked") ?: doc.getBoolean("isLocked") ?: false)
-            val pPaymentMode = (pricingDoc?.getString("paymentMode") ?: doc.getString("paymentMode") ?: if (pIsLocked) "BOTH" else "FREE").uppercase(java.util.Locale.ROOT)
-            val pRawPrice = (pricingDoc?.getDouble("price") ?: (doc.get("price") as? Number)?.toDouble() ?: 0.0)
-            val pRawDiamonds = (pricingDoc?.getLong("diamondPrice")?.toInt() ?: (doc.get("diamondPrice") as? Number)?.toInt() ?: 0)
-            val finalPrice = if (!pIsLocked || pPaymentMode == "DIAMOND_ONLY") 0.0 else pRawPrice
-            val finalDiamonds = if (!pIsLocked || pPaymentMode == "CASH_ONLY") 0 else pRawDiamonds
-            val isPaidForStudent = pIsLocked && (finalPrice > 0.0 || finalDiamonds > 0)
-            val isFreeDemo = !isPaidForStudent || (pricingDoc?.getBoolean("isDemo") == true || doc.getBoolean("isDemo") == true || isIdInDemo)
+            val pRawPrice = (pricingDoc?.let { extractSafePrice(it) }?.takeIf { it > 0 } ?: extractSafePrice(doc)).toDouble()
+            val pRawDiamonds = pricingDoc?.let { extractSafeDiamondPrice(it) }?.takeIf { it > 0 } ?: extractSafeDiamondPrice(doc)
+            val explicitIsLocked = pricingDoc?.let { extractSafeBoolean(it, "isLocked", "locked", "isPaid", "paid") }
+                ?: extractSafeBoolean(doc, "isLocked", "locked", "isPaid", "paid")
+            val pIsLocked = explicitIsLocked ?: (pRawPrice > 0.0 || pRawDiamonds > 0)
+            val pPaymentMode = (pricingDoc?.getString("paymentMode") ?: doc.getString("paymentMode") ?: if (pIsLocked) "BOTH" else "FREE").trim().uppercase(java.util.Locale.ROOT).ifBlank { if (pIsLocked) "BOTH" else "FREE" }
+            val finalPrice = if (!pIsLocked || pPaymentMode == "DIAMOND_ONLY" || pPaymentMode == "FREE") 0.0 else pRawPrice
+            val finalDiamonds = if (!pIsLocked || pPaymentMode == "CASH_ONLY" || pPaymentMode == "FREE") 0 else pRawDiamonds
+            val isPaidForStudent = pIsLocked && pPaymentMode != "FREE" && (finalPrice > 0.0 || finalDiamonds > 0)
+            val explicitIsDemo = pricingDoc?.let { extractSafeBoolean(it, "isDemo", "isFreeDemo", "freeDemo", "demo") }
+                ?: extractSafeBoolean(doc, "isDemo", "isFreeDemo", "freeDemo", "demo")
+            val isFreeDemo = !isPaidForStudent || explicitIsDemo == true || isIdInDemo
 
             val allowCash = pPaymentMode != "DIAMOND_ONLY" && finalPrice > 0.0
             val allowDiamonds = pPaymentMode != "CASH_ONLY" && finalDiamonds > 0
@@ -4774,9 +4923,15 @@ class AppRepository(private val context: Context) {
 
     private fun buildCompleteAppDirectoryNodes(
         rawNodes: List<FileSystemNode>,
-        approvedTests: List<ApprovedTestSummary>
+        approvedTests: List<ApprovedTestSummary>,
+        testReconstructedNodes: List<FileSystemNode> = emptyList()
     ): List<FileSystemNode> {
-        if (rawNodes.isEmpty()) return emptyList()
+        val allInputNodes = rawNodes + testReconstructedNodes
+        if (allInputNodes.isEmpty()) return emptyList()
+
+        val testReconstructedCanonPaths = testReconstructedNodes.mapNotNull { tn ->
+            FolderStructureSyncService.canonicalizeFolderPath(tn.fullPath).takeIf { it.isNotBlank() }
+        }.toSet()
 
         val activeCanonPaths = rawNodes.mapNotNull { n ->
             FolderStructureSyncService.canonicalizeFolderPath(n.fullPath).takeIf { it.isNotBlank() && it != "root" }
@@ -4805,11 +4960,31 @@ class AppRepository(private val context: Context) {
         val knownSubjectWiseRootSlugs = HashSet<String>()
         val knownExplicitCompetitiveRootSlugs = HashSet<String>(FolderStructureSyncService.KNOWN_COMPETITIVE_EXAM_SLUGS)
 
-        for (n in rawNodes) {
+        // Also map known non-format Sub-Exams (e.g. "master_cadre") to their parent Root Exam (e.g. "TEACHING")
+        val subExamToParentRootName = HashMap<String, String>()
+
+        for (n in allInputNodes) {
             if (FolderStructureSyncService.isSectionContainerSegment(n.title)) continue
-            val rootSeg = FolderStructureSyncService.extractMeaningfulSegments(n.fullPath).firstOrNull() ?: n.title
+            val meaningfulSegs = FolderStructureSyncService.extractMeaningfulSegments(n.fullPath)
+            val rootSeg = meaningfulSegs.firstOrNull() ?: n.title
             val rootSlug = cleanSlug(rootSeg)
             val idSlug = cleanSlug(n.id)
+
+            if (meaningfulSegs.size >= 2) {
+                val parentExamName = meaningfulSegs[0]
+                val subExamName = meaningfulSegs[1]
+                val subSlug = cleanSlug(subExamName)
+                if (subSlug.isNotBlank() &&
+                    !FolderStructureSyncService.isSectionContainerSegment(subExamName) &&
+                    !FolderStructureSyncService.isFormatBoxSlug(subExamName) &&
+                    !FolderStructureSyncService.isSectionContainerSegment(parentExamName) &&
+                    !FolderStructureSyncService.isFormatBoxSlug(parentExamName) &&
+                    cleanSlug(parentExamName) != subSlug
+                ) {
+                    subExamToParentRootName.putIfAbsent(subSlug, parentExamName)
+                }
+            }
+
             if (FolderStructureSyncService.isKnownCompetitiveExamSlug(rootSlug) ||
                 FolderStructureSyncService.isKnownCompetitiveExamSlug(n.title) ||
                 n.firestorePath.contains("categories/govt_exams", ignoreCase = true) ||
@@ -4842,27 +5017,30 @@ class AppRepository(private val context: Context) {
         // Index potential parent nodes by id and by title slug (ONLY non-format folders; never index "mock_test" / "pyq" by bare slug)
         val parentLookupById = HashMap<String, FileSystemNode>()
         val parentLookupBySlug = HashMap<String, FileSystemNode>()
-        for (n in rawNodes) {
+        for (n in allInputNodes) {
             if (FolderStructureSyncService.isSectionContainerSegment(n.title)) continue
             if (FolderStructureSyncService.isFormatBoxSlug(n.title)) continue
             val idKey = n.id.trim().lowercase(java.util.Locale.ROOT)
             val slugKey = cleanSlug(n.title)
+            val nMeaningfulSize = FolderStructureSyncService.extractMeaningfulSegments(n.fullPath).size
             if (idKey.isNotBlank() && !FolderStructureSyncService.isFormatBoxSlug(idKey)) {
                 val existingById = parentLookupById[idKey]
-                if (existingById == null || (n.depth == 2 && existingById.depth > 2)) {
+                val existingMeaningfulSize = existingById?.let { FolderStructureSyncService.extractMeaningfulSegments(it.fullPath).size } ?: 0
+                if (existingById == null || nMeaningfulSize > existingMeaningfulSize) {
                     parentLookupById[idKey] = n
                 }
             }
-            if (slugKey.isNotBlank() && n.depth <= 2) {
+            if (slugKey.isNotBlank() && n.depth <= 3) {
                 val existingBySlug = parentLookupBySlug[slugKey]
-                if (existingBySlug == null) {
+                val existingMeaningfulSize = existingBySlug?.let { FolderStructureSyncService.extractMeaningfulSegments(it.fullPath).size } ?: 0
+                if (existingBySlug == null || nMeaningfulSize > existingMeaningfulSize) {
                     parentLookupBySlug[slugKey] = n
                 }
             }
         }
 
         // Normalize each node's parent linkage, fullPath, depth, and sectionType before deduplication
-        val normalizedRawNodes = rawNodes.mapNotNull { rawNode ->
+        val normalizedRawNodes = allInputNodes.mapNotNull { rawNode ->
             if (FolderStructureSyncService.isSectionContainerSegment(rawNode.title)) return@mapNotNull null
 
             var node = rawNode
@@ -4877,12 +5055,19 @@ class AppRepository(private val context: Context) {
                 val byPathSeg = FolderStructureSyncService.extractMeaningfulSegments(node.parentPath).lastOrNull()?.let {
                     parentLookupBySlug[cleanSlug(it)]
                 }
-                (byId ?: byName ?: byPathSeg)?.takeIf { it.id != node.id && !it.title.equals(node.title, ignoreCase = true) }
+                (byId ?: byName ?: byPathSeg)?.takeIf {
+                    it.id != node.id &&
+                        !it.title.equals(node.title, ignoreCase = true) &&
+                        FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(it.title)) != FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(node.title))
+                }
             } else {
                 val meaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
                 if (meaningful.size >= 2) {
                     val parentSeg = meaningful[meaningful.size - 2]
-                    parentLookupBySlug[cleanSlug(parentSeg)]?.takeIf { !it.title.equals(node.title, ignoreCase = true) }
+                    parentLookupBySlug[cleanSlug(parentSeg)]?.takeIf {
+                        !it.title.equals(node.title, ignoreCase = true) &&
+                            FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(it.title)) != FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(node.title))
+                    }
                 } else null
             }
 
@@ -4895,10 +5080,18 @@ class AppRepository(private val context: Context) {
                     normalizeFolderPath("$rootPrefix / ${matchedParent.title}")
                 }
                 val nodeMeaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
-                val updatedFullPath = if (nodeMeaningful.size <= 1) {
-                    normalizeFolderPath("$parentFull / ${node.title}")
-                } else {
-                    node.fullPath
+                val nodeNormSlug = FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(node.title))
+                val parentContainsNode = parentMeaningful.any {
+                    FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(it)) == nodeNormSlug
+                }
+                val updatedFullPath = when {
+                    parentContainsNode -> parentFull
+                    nodeMeaningful.size <= 1 -> normalizeFolderPath("$parentFull / ${node.title}")
+                    parentMeaningful.size >= 2 && cleanSlug(nodeMeaningful.first()) == cleanSlug(parentMeaningful.last()) -> {
+                        val tail = nodeMeaningful.drop(1).joinToString(" / ")
+                        if (tail.isNotBlank()) normalizeFolderPath("$parentFull / $tail") else parentFull
+                    }
+                    else -> node.fullPath
                 }
                 val updatedSegs = updatedFullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
                 val updatedDepth = computeFolderDepth(
@@ -4936,7 +5129,16 @@ class AppRepository(private val context: Context) {
             }
 
             // Re-verify sectionType against knownExplicitCompetitiveRootSlugs and knownSubjectWiseRootSlugs
-            val meaningfulSegs = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+            val rawMeaningfulSegs = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath).toMutableList()
+            // If this node starts with a known Sub-Exam (e.g. "Master Cadre") that belongs to a Root Exam (e.g. "TEACHING"),
+            // prepend the Root Exam so orphan ["Master Cadre"] or ["Master Cadre", "Mock Test"] nodes merge cleanly into ["TEACHING", "Master Cadre", ...]
+            val firstSegSlug = rawMeaningfulSegs.firstOrNull()?.let { cleanSlug(it) }.orEmpty()
+            val mappedRootExam = if (firstSegSlug.isNotBlank()) subExamToParentRootName[firstSegSlug] else null
+            if (!mappedRootExam.isNullOrBlank() && rawMeaningfulSegs.none { cleanSlug(it) == cleanSlug(mappedRootExam) }) {
+                rawMeaningfulSegs.add(0, mappedRootExam)
+            }
+            val meaningfulSegs = rawMeaningfulSegs.toList()
+
             val rootSlug = meaningfulSegs.firstOrNull()?.let { cleanSlug(it) }.orEmpty()
             val titleSlug = cleanSlug(node.title)
             val parentSlug = cleanSlug(node.parentName.ifBlank { node.parentId })
@@ -4961,26 +5163,38 @@ class AppRepository(private val context: Context) {
                 listOf(node.title).filter { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
             }
             if (finalMeaningful.isEmpty()) return@mapNotNull null
+            if (finalMeaningful.size == 1 && FolderStructureSyncService.isFormatBoxSlug(finalMeaningful.first())) return@mapNotNull null
 
-            val stdFullPath = "$stdRootCat / ${finalMeaningful.joinToString(" / ")}"
-            val stdParentPath = if (finalMeaningful.size > 1) {
-                "$stdRootCat / ${finalMeaningful.dropLast(1).joinToString(" / ")}"
+            // Canonicalize format box display titles so "mock_test" / "Mock Tests" / "Mock Test" always share a clean title
+            val leafNormSlug = FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(finalMeaningful.last()))
+            val stdTitle = when (leafNormSlug) {
+                "mock_tests" -> "Mock Test"
+                "practice_tests" -> "Short Practice Set"
+                "pyq" -> "PYQ"
+                "study_notes" -> "Study Notes"
+                else -> finalMeaningful.last()
+            }
+            val cleanFinalMeaningful = finalMeaningful.dropLast(1) + stdTitle
+
+            val stdFullPath = "$stdRootCat / ${cleanFinalMeaningful.joinToString(" / ")}"
+            val stdParentPath = if (cleanFinalMeaningful.size > 1) {
+                "$stdRootCat / ${cleanFinalMeaningful.dropLast(1).joinToString(" / ")}"
             } else {
                 stdRootCat
             }
-            val stdParentName = if (finalMeaningful.size > 1) {
-                finalMeaningful[finalMeaningful.size - 2]
+            val stdParentName = if (cleanFinalMeaningful.size > 1) {
+                cleanFinalMeaningful[cleanFinalMeaningful.size - 2]
             } else {
                 stdRootCat
             }
-            val stdSegments = listOf(stdRootCat) + finalMeaningful
-            val stdDepth = if (finalMeaningful.size >= 2) {
-                finalMeaningful.size + 1
+            val stdSegments = listOf(stdRootCat) + cleanFinalMeaningful
+            val stdDepth = if (cleanFinalMeaningful.size >= 2) {
+                cleanFinalMeaningful.size + 1
             } else {
                 computeFolderDepth(
                     segments = stdSegments,
                     explicitDepth = node.depth,
-                    folderName = node.title,
+                    folderName = stdTitle,
                     parentId = node.parentId,
                     parentName = stdParentName,
                     parentPath = stdParentPath,
@@ -4988,23 +5202,24 @@ class AppRepository(private val context: Context) {
                 )
             }
 
-            val stdParentId = if (finalMeaningful.size <= 1) {
+            val stdParentId = if (cleanFinalMeaningful.size <= 1) {
                 if (resolvedSecType == "SUBJECT_WISE") "subject_study" else "govt_exams"
             } else {
                 node.parentId.takeIf { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
-                    ?: cleanSlug(finalMeaningful[finalMeaningful.size - 2])
+                    ?: cleanSlug(cleanFinalMeaningful[cleanFinalMeaningful.size - 2])
             }
 
             // Ensure format subfolders (e.g. "Mock Test", "PYQ") ALWAYS have a path-scoped ID (e.g. "police_mock_test")
             // rather than a bare "mock_test" ID that collides across exams!
-            val scopedNodeId = if (finalMeaningful.size >= 2 && (FolderStructureSyncService.isFormatBoxSlug(node.id) || node.id.isBlank())) {
-                cleanSlug(finalMeaningful.joinToString("_"))
+            val scopedNodeId = if (cleanFinalMeaningful.size >= 2 && (FolderStructureSyncService.isFormatBoxSlug(node.id) || node.id.isBlank())) {
+                cleanSlug(cleanFinalMeaningful.joinToString("_"))
             } else {
                 node.id
             }
 
             node.copy(
                 id = scopedNodeId,
+                title = stdTitle,
                 parentId = stdParentId,
                 sectionType = resolvedSecType,
                 sectionTitle = stdSecTitle,
@@ -5017,11 +5232,44 @@ class AppRepository(private val context: Context) {
                 pathSegments = stdSegments,
                 depth = stdDepth,
                 level = stdDepth,
-                examName = finalMeaningful.firstOrNull() ?: node.title,
-                examId = cleanSlug(finalMeaningful.firstOrNull() ?: node.title),
-                iconType = inferIconForFolder(node.title, resolvedSecType, node.iconType),
-                iconName = inferIconForFolder(node.title, resolvedSecType, node.iconType)
+                examName = cleanFinalMeaningful.firstOrNull() ?: stdTitle,
+                examId = cleanSlug(cleanFinalMeaningful.firstOrNull() ?: stdTitle),
+                iconType = inferIconForFolder(stdTitle, resolvedSecType, node.iconType),
+                iconName = inferIconForFolder(stdTitle, resolvedSecType, node.iconType)
             )
+        }
+
+        // Discover root exams (e.g. "teaching") that have explicit non-format Sub-Exam children (e.g. "Master Cadre")
+        val rootExamToSubExamsMap = HashMap<String, MutableList<String>>()
+        for (node in normalizedRawNodes) {
+            val segs = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+            if (segs.size >= 2) {
+                val rSlug = cleanSlug(segs[0])
+                val secondSeg = segs[1]
+                if (rSlug.isNotBlank() &&
+                    !FolderStructureSyncService.isSectionContainerSegment(secondSeg) &&
+                    !FolderStructureSyncService.isFormatBoxSlug(secondSeg)
+                ) {
+                    val list = rootExamToSubExamsMap.getOrPut(rSlug) { mutableListOf() }
+                    if (list.none { cleanSlug(it) == cleanSlug(secondSeg) }) {
+                        list.add(secondSeg)
+                    }
+                }
+            }
+        }
+
+        // If a root exam (like "TEACHING") has explicit non-format Sub-Exam folders (like "Master Cadre"),
+        // drop any empty template 2-segment format box (e.g. ["TEACHING", "PYQ"]) that has no approved tests at that path.
+        val hierarchyCleanNodes = normalizedRawNodes.filterNot { node ->
+            val segs = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
+            if (segs.size == 2 && FolderStructureSyncService.isFormatBoxSlug(segs[1])) {
+                val rSlug = cleanSlug(segs[0])
+                val subExamsForRoot = rootExamToSubExamsMap[rSlug]
+                val nodeCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
+                !subExamsForRoot.isNullOrEmpty() && nodeCanon !in testReconstructedCanonPaths
+            } else {
+                false
+            }
         }
 
         val byPath = LinkedHashMap<String, FileSystemNode>()
@@ -5037,7 +5285,7 @@ class AppRepository(private val context: Context) {
         }
 
         // 1. Add all direct non-deleted nodes
-        for (node in normalizedRawNodes) {
+        for (node in hierarchyCleanNodes) {
             val nodeCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
             if (isCanonPathOrAncestorDeleted(nodeCanon, node.id, allDeletedCanonPaths, allDeletedIds)) continue
 
@@ -5147,51 +5395,61 @@ class AppRepository(private val context: Context) {
                         )
                     }
                 }
-            }
 
-            // Ensure direct subfolderNames exist as child nodes ONLY if the parent does not have live subfolder docs
-            // that superseded them AND the child path is not marked deleted
-            val parentCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
-            val parentHasLiveSubcollection = parentCanon in parentsWithLiveSubfolderDocs
-            if (!parentHasLiveSubcollection && node.fullPath.isNotBlank() && node.subfolderNames.isNotEmpty() && node.depth >= 2) {
-                for (subName in node.subfolderNames) {
-                    val cleanSub = subName.trim()
-                    if (cleanSub.isBlank() || FolderStructureSyncService.isSectionContainerSegment(cleanSub)) continue
-                    val childFullPath = normalizeFolderPath("${node.fullPath} / $cleanSub")
-                    val childCanon = FolderStructureSyncService.canonicalizeFolderPath(childFullPath)
-                    if (isCanonPathOrAncestorDeleted(childCanon, cleanSlug(cleanSub), allDeletedCanonPaths, allDeletedIds)) continue
+                // Expand subfolderNames from Firebase folder documents (e.g. Mock Test, PYQ, Short Practice Set, Study Notes)
+                val parentCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
+                if (parentCanon !in parentsWithLiveSubfolderDocs && !FolderStructureSyncService.isFormatBoxSlug(node.title)) {
+                    val rootHasSubExams = meaningful.size == 1 && !rootExamToSubExamsMap[mainSlug].isNullOrEmpty()
+                    for (subName in node.subfolderNames) {
+                        val rawSub = subName.trim()
+                        if (rawSub.isBlank() || FolderStructureSyncService.isSectionContainerSegment(rawSub)) continue
+                        if (rootHasSubExams && FolderStructureSyncService.isFormatBoxSlug(rawSub)) continue
+                        val subNormSlug = FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(rawSub))
+                        val cleanSub = when (subNormSlug) {
+                            "mock_tests" -> "Mock Test"
+                            "practice_tests" -> "Short Practice Set"
+                            "pyq" -> "PYQ"
+                            "study_notes" -> "Study Notes"
+                            else -> rawSub
+                        }
+                        if (meaningful.any { FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(it)) == subNormSlug }) continue
 
-                    val childKey = keyForNode(node.sectionType, childFullPath, cleanSub)
-                    if (!byPath.containsKey(childKey)) {
-                        val childSegs = childFullPath.split("/").map { it.trim() }.filter { it.isNotEmpty() }
-                        val childDepth = (node.depth + 1).coerceAtLeast(3)
-                        val iconType = inferIconForFolder(cleanSub, node.sectionType, "")
-                        val childFsPath = FolderStructureSyncService.buildCandidateFirestorePaths(childFullPath, node.sectionType).firstOrNull().orEmpty()
-                        val childMeaningful = FolderStructureSyncService.extractMeaningfulSegments(childFullPath)
-                        byPath[childKey] = FileSystemNode(
-                            id = cleanSlug(childMeaningful.joinToString("_")).ifBlank { cleanSlug("${node.title}_$cleanSub") },
-                            category = node.category,
-                            title = cleanSub,
-                            examName = node.examName.ifBlank { node.title },
-                            level = childDepth,
-                            parentId = node.id.ifBlank { node.title },
-                            iconType = iconType,
-                            iconName = iconType,
-                            folderPath = childFullPath,
-                            firestorePath = childFsPath,
-                            examId = node.examId.ifBlank { cleanSlug(node.title) },
-                            subExamId = cleanSlug(cleanSub),
-                            fullPath = childFullPath,
-                            parentPath = normalizeFolderPath(node.fullPath),
-                            parentName = node.title,
-                            sectionType = node.sectionType,
-                            sectionTitle = node.sectionTitle,
-                            rootCategory = node.rootCategory,
-                            depth = childDepth,
-                            pathSegments = childSegs,
-                            hasChildren = false,
-                            status = "ACTIVE"
-                        )
+                        val childMeaningful = meaningful + cleanSub
+                        val childPath = "$defaultRootCat / ${childMeaningful.joinToString(" / ")}"
+                        val childCanon = FolderStructureSyncService.canonicalizeFolderPath(childPath)
+                        val childId = cleanSlug(childMeaningful.joinToString("_"))
+                        if (isCanonPathOrAncestorDeleted(childCanon, childId, allDeletedCanonPaths, allDeletedIds)) continue
+
+                        val childKey = keyForNode(secType, childPath, childId)
+                        if (!byPath.containsKey(childKey)) {
+                            val childDepth = childMeaningful.size + 1
+                            val childIcon = inferIconForFolder(cleanSub, secType, "")
+                            val childFsPath = FolderStructureSyncService.buildCandidateFirestorePaths(childPath, secType).firstOrNull().orEmpty()
+                            byPath[childKey] = FileSystemNode(
+                                id = childId,
+                                category = defaultRootCat,
+                                title = cleanSub,
+                                examName = mainExamOrSubj,
+                                level = childDepth,
+                                parentId = node.id.ifBlank { node.title },
+                                iconType = childIcon,
+                                iconName = childIcon,
+                                folderPath = childPath,
+                                firestorePath = childFsPath,
+                                examId = mainSlug,
+                                subExamId = cleanSlug(cleanSub),
+                                fullPath = childPath,
+                                parentPath = node.fullPath,
+                                parentName = node.title,
+                                sectionType = secType,
+                                sectionTitle = secTitle,
+                                rootCategory = defaultRootCat,
+                                depth = childDepth,
+                                pathSegments = listOf(defaultRootCat) + childMeaningful,
+                                hasChildren = false,
+                                status = "ACTIVE"
+                            )
+                        }
                     }
                 }
             }
@@ -5236,12 +5494,18 @@ class AppRepository(private val context: Context) {
                             val b = nodeSlugs[idx]
                             a == b || FolderStructureSyncService.normalizeFormatSlug(a) == FolderStructureSyncService.normalizeFormatSlug(b)
                         }
+                    val subExamFallbackMatch = t.meaningfulSlugs.size == 2 &&
+                        t.meaningfulSlugs.first() == nodeSlugs.first() &&
+                        FolderStructureSyncService.isFormatBoxSlug(t.meaningfulSlugs.last()) && (
+                            (nodeSlugs.size == 2 && !FolderStructureSyncService.isFormatBoxSlug(nodeSlugs.last())) ||
+                            (nodeSlugs.size == 3 && FolderStructureSyncService.normalizeFormatSlug(t.meaningfulSlugs.last()) == FolderStructureSyncService.normalizeFormatSlug(nodeSlugs.last()))
+                        )
                     val idMatch = nodeIdClean.isNotBlank() &&
                         !FolderStructureSyncService.isFormatBoxSlug(nodeIdClean) &&
                         t.folderId.isNotBlank() &&
                         t.folderId.trim().lowercase(java.util.Locale.ROOT) == nodeIdClean &&
                         (t.meaningfulSlugs.isEmpty() || t.meaningfulSlugs.first() == nodeSlugs.first())
-                    pathPrefixMatch || idMatch
+                    pathPrefixMatch || subExamFallbackMatch || idMatch
                 }
             }
 
@@ -5256,22 +5520,22 @@ class AppRepository(private val context: Context) {
                 ?: _testPricingControlMap.value["folder_$nodeIdClean"]
                 ?: _testPricingControlMap.value[folderCanon]
 
-            val explicitFolderIsLocked = folderPricingDoc?.getBoolean("isLocked")
+            val explicitFolderIsLocked = folderPricingDoc?.let { extractSafeBoolean(it, "isLocked", "locked", "isPaid", "paid") }
             val explicitFolderPaymentMode = folderPricingDoc?.getString("paymentMode")?.trim()?.uppercase()
-            val explicitFolderPrice = folderPricingDoc?.getDouble("price") ?: folderPricingDoc?.getDouble("bundlePrice")
-            val explicitFolderDiamonds = folderPricingDoc?.getLong("diamondPrice") ?: folderPricingDoc?.getLong("bundleDiamondPrice")
-            val explicitFolderIsDemo = folderPricingDoc?.getBoolean("isDemo")
+            val explicitFolderPrice = folderPricingDoc?.let { extractSafePrice(it) }?.takeIf { it > 0 }
+            val explicitFolderDiamonds = folderPricingDoc?.let { extractSafeDiamondPrice(it) }?.takeIf { it > 0 }
+            val explicitFolderIsDemo = folderPricingDoc?.let { extractSafeBoolean(it, "isDemo", "isFreeDemo", "freeDemo", "demo") }
 
             val rawDiscoveredBundlePrice = when {
                 explicitFolderIsLocked == false -> 0
-                explicitFolderPrice != null -> explicitFolderPrice.toInt()
+                explicitFolderPrice != null && explicitFolderPrice > 0 -> explicitFolderPrice
                 n.bundlePrice > 0 -> n.bundlePrice
                 n.price > 0 -> n.price
                 else -> (matchingTests.firstOrNull { it.bundlePrice > 0 }?.bundlePrice ?: 0)
             }
             val rawDiscoveredBundleDiamondPrice = when {
                 explicitFolderIsLocked == false -> 0
-                explicitFolderDiamonds != null -> explicitFolderDiamonds.toInt()
+                explicitFolderDiamonds != null && explicitFolderDiamonds > 0 -> explicitFolderDiamonds
                 n.bundleDiamondPrice > 0 -> n.bundleDiamondPrice
                 n.diamondPrice > 0 -> n.diamondPrice
                 else -> (matchingTests.firstOrNull { it.bundleDiamondPrice > 0 }?.bundleDiamondPrice ?: 0)
@@ -5288,37 +5552,38 @@ class AppRepository(private val context: Context) {
             )
             val dAllowCash = discoveredMode != "DIAMOND_ONLY"
             val dAllowDiamonds = discoveredMode != "CASH_ONLY"
-            val discoveredBundlePrice = if (!dAllowCash) 0 else rawDiscoveredBundlePrice
-            val discoveredBundleDiamondPrice = if (!dAllowDiamonds) 0 else rawDiscoveredBundleDiamondPrice
+            val isExplicitlyFree = explicitFolderIsLocked == false || explicitFolderPaymentMode == "FREE"
+            val discoveredBundlePrice = if (isExplicitlyFree || !dAllowCash) 0 else rawDiscoveredBundlePrice
+            val discoveredBundleDiamondPrice = if (isExplicitlyFree || !dAllowDiamonds) 0 else rawDiscoveredBundleDiamondPrice
             val discoveredIsLocked = when {
-                explicitFolderIsLocked == false -> false
+                isExplicitlyFree -> false
                 explicitFolderIsLocked == true -> true
-                else -> n.isLocked || discoveredBundlePrice > 0 || discoveredBundleDiamondPrice > 0
+                else -> (n.isLocked && n.paymentMode != "FREE") || discoveredBundlePrice > 0 || discoveredBundleDiamondPrice > 0
             }
             val discoveredBundleIds = if (discoveredIsLocked) {
                 (n.bundleTestIds + matchingTests.filter { it.id.lowercase(java.util.Locale.ROOT) !in discoveredDemoIdsLower }.map { it.id } + matchingTests.flatMap { it.bundleTestIds }).distinct()
             } else {
                 (n.bundleTestIds + matchingTests.filter { it.isLocked && !it.isDemoOrFree }.map { it.id } + matchingTests.flatMap { it.bundleTestIds }).distinct()
             }
-            val discoveredIsBatch = (explicitFolderIsLocked != false) && (n.isBatchBundle || (discoveredIsLocked && (discoveredHasDemo || discoveredBundleIds.size > 1 || matchingTestCount > 0)))
+            val discoveredIsBatch = !isExplicitlyFree && (explicitFolderIsLocked != false) && (n.isBatchBundle || (discoveredIsLocked && (discoveredHasDemo || discoveredBundleIds.size > 1 || matchingTestCount > 0)))
 
             n.copy(
                 hasChildren = reallyHasChildren,
                 testCount = matchingTestCount,
                 isLocked = discoveredIsLocked,
-                isPaid = n.isPaid || discoveredBundlePrice > 0 || discoveredBundleDiamondPrice > 0,
-                price = if (!dAllowCash) 0 else if (n.price > 0) n.price else discoveredBundlePrice,
-                diamondPrice = if (!dAllowDiamonds) 0 else if (n.diamondPrice > 0) n.diamondPrice else discoveredBundleDiamondPrice,
+                isPaid = if (isExplicitlyFree) false else (n.isPaid || discoveredBundlePrice > 0 || discoveredBundleDiamondPrice > 0),
+                price = if (isExplicitlyFree || !dAllowCash) 0 else if (n.price > 0) n.price else discoveredBundlePrice,
+                diamondPrice = if (isExplicitlyFree || !dAllowDiamonds) 0 else if (n.diamondPrice > 0) n.diamondPrice else discoveredBundleDiamondPrice,
                 isBatchBundle = discoveredIsBatch,
                 hasDemoTests = discoveredHasDemo,
                 allowFreeDemo = discoveredHasDemo,
                 demoTestIds = discoveredDemoIds,
                 bundleTestIds = discoveredBundleIds,
-                bundlePrice = discoveredBundlePrice,
-                bundleDiamondPrice = discoveredBundleDiamondPrice,
-                paymentMode = discoveredMode,
-                allowCash = dAllowCash,
-                allowDiamonds = dAllowDiamonds
+                bundlePrice = if (isExplicitlyFree) 0 else discoveredBundlePrice,
+                bundleDiamondPrice = if (isExplicitlyFree) 0 else discoveredBundleDiamondPrice,
+                paymentMode = if (isExplicitlyFree) "FREE" else discoveredMode,
+                allowCash = if (isExplicitlyFree) true else dAllowCash,
+                allowDiamonds = if (isExplicitlyFree) true else dAllowDiamonds
             )
         }
 
@@ -5328,6 +5593,22 @@ class AppRepository(private val context: Context) {
         }
 
         return enrichedNodes.map { node ->
+            val nodePricingDoc = _testPricingControlMap.value[node.id]
+                ?: _testPricingControlMap.value["folder_${node.id}"]
+                ?: _testPricingControlMap.value[FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)]
+            if (nodePricingDoc?.getBoolean("isLocked") == false ||
+                nodePricingDoc?.getString("paymentMode")?.equals("FREE", ignoreCase = true) == true
+            ) {
+                return@map node.copy(
+                    isLocked = false,
+                    isPaid = false,
+                    price = 0,
+                    diamondPrice = 0,
+                    bundlePrice = 0,
+                    bundleDiamondPrice = 0,
+                    paymentMode = "FREE"
+                )
+            }
             if (node.isLocked && (node.effectiveBundlePrice > 0 || node.effectiveBundleDiamondPrice > 0)) {
                 return@map node
             }
@@ -5369,11 +5650,36 @@ class AppRepository(private val context: Context) {
     }
 
     private var combineFileSystemJob: kotlinx.coroutines.Job? = null
+    private var saveEncryptedCacheJob: kotlinx.coroutines.Job? = null
+    @Volatile private var hasInitialAppDirSnapshot = false
+    @Volatile private var hasInitialSubmissionsSnapshot = false
+    @Volatile private var hasInitialTestsSnapshot = false
+    @Volatile private var hasInitialCategoriesSnapshot = false
+    @Volatile private var hasInitialFoldersSnapshot = false
+    @Volatile private var initialStartupSyncGateOpen = false
+
+    private val _isHomeCatalogReady = MutableStateFlow(false)
+    val isHomeCatalogReady: StateFlow<Boolean> = _isHomeCatalogReady.asStateFlow()
+
+    private fun checkAndOpenStartupSyncGate(): Boolean {
+        if (!initialStartupSyncGateOpen &&
+            hasInitialAppDirSnapshot &&
+            hasInitialSubmissionsSnapshot &&
+            hasInitialTestsSnapshot &&
+            hasInitialCategoriesSnapshot &&
+            hasInitialFoldersSnapshot
+        ) {
+            initialStartupSyncGateOpen = true
+        }
+        return initialStartupSyncGateOpen
+    }
 
     private fun combineAndEmitFileSystem() {
+        if (!checkAndOpenStartupSyncGate()) return
         combineFileSystemJob?.cancel()
         combineFileSystemJob = repoScope.launch(Dispatchers.Default) {
-            kotlinx.coroutines.delay(45L)
+            // Coalesce rapid listener bursts so all folders & tests settle before updating the UI once
+            kotlinx.coroutines.delay(85L)
             val categoriesAll = liveCategoriesRootList + liveCategoryExamsMap.values.flatten() + liveExamSubExamsMap.values.flatten()
             val liveSources = buildList {
                 addAll(categoriesAll)
@@ -5382,11 +5688,62 @@ class AppRepository(private val context: Context) {
                 addAll(makerxRegistrySettingsNodes)
                 addAll(foldersCollectionDocsList)
             }
+            val testReconstructed = testReconstructedNodesFromTests + testReconstructedNodesFromSubmissions
             val allApprovedTestSummaries = approvedTestsFromTestsCol + approvedTestsFromSubmissionsCol
-            val finalNodes = buildCompleteAppDirectoryNodes(liveSources, allApprovedTestSummaries)
-            _fileSystemNodes.value = finalNodes
-            updateActiveExamCategories(finalNodes, _selectedGoalCategory.value)
-            updateActiveSubjectCategories(finalNodes)
+            val finalNodes = buildCompleteAppDirectoryNodes(
+                rawNodes = liveSources,
+                approvedTests = allApprovedTestSummaries,
+                testReconstructedNodes = testReconstructed
+            )
+            // Never overwrite a populated catalog with an empty intermediate state
+            if (finalNodes.isNotEmpty() || _fileSystemNodes.value.isEmpty()) {
+                _fileSystemNodes.value = finalNodes
+                updateActiveExamCategories(finalNodes, _selectedGoalCategory.value)
+                updateActiveSubjectCategories(finalNodes)
+            }
+            if (finalNodes.isNotEmpty() || initialStartupSyncGateOpen) {
+                _isHomeCatalogReady.value = true
+            }
+
+            // Debounce disk encryption I/O on Dispatchers.IO so UI & Default workers stay at 60 FPS
+            saveEncryptedCacheJob?.cancel()
+            saveEncryptedCacheJob = repoScope.launch(Dispatchers.IO) {
+                kotlinx.coroutines.delay(600L)
+                try {
+                    val pricingMap = HashMap<String, LocalEncryptedCacheManager.CachedPricing>()
+                    _testPricingControlMap.value.forEach { (k, doc) ->
+                        val price = extractSafePrice(doc).toDouble()
+                        val diamondPrice = extractSafeDiamondPrice(doc).toLong()
+                        val isLocked = extractSafeBoolean(doc, "isLocked", "locked", "isPaid", "paid") ?: (price > 0.0 || diamondPrice > 0L)
+                        val pMode = (doc.getString("paymentMode") ?: if (isLocked) "BOTH" else "FREE").uppercase()
+                        val isDemo = extractSafeBoolean(doc, "isDemo", "isFreeDemo", "freeDemo", "demo") ?: false
+                        val bundlePrice = extractSafeBundlePrice(doc, price.toInt()).toDouble()
+                        val bundleDiamondPrice = extractSafeBundleDiamondPrice(doc, diamondPrice.toInt()).toLong()
+                        pricingMap[k] = LocalEncryptedCacheManager.CachedPricing(
+                            id = k,
+                            isLocked = isLocked,
+                            paymentMode = pMode,
+                            price = price,
+                            diamondPrice = diamondPrice,
+                            isDemo = isDemo,
+                            bundlePrice = bundlePrice,
+                            bundleDiamondPrice = bundleDiamondPrice
+                        )
+                    }
+                    val bundle = LocalEncryptedCacheManager.AppCacheBundle(
+                        lastSyncTimestamp = LocalEncryptedCacheManager.getLastSyncTimestamp(),
+                        lastSyncLocalMillis = System.currentTimeMillis(),
+                        fileSystemNodes = finalNodes,
+                        approvedTests = FolderStructureSyncService.cachedApprovedTestItems.value,
+                        deletedItems = _deletedItemsRegistrySet.value,
+                        pricingMap = pricingMap,
+                        examFoldersLockMap = _examFoldersGlobalLockMap.value
+                    )
+                    LocalEncryptedCacheManager.saveCacheBundle(bundle)
+                } catch (e: Throwable) {
+                    android.util.Log.w("AppRepository", "Failed saving encrypted cache: ${e.message}")
+                }
+            }
         }
     }
 
@@ -5768,456 +6125,650 @@ class AppRepository(private val context: Context) {
         categoryExamsListeners[catDocId] = listener
     }
 
+    private var isSyncInProgress = false
+    private var hasStartedListeningToFileSystem = false
+
+    private fun processCategoriesSnapshotInternal(snapshot: com.google.firebase.firestore.QuerySnapshot) {
+        val protectedCatIds = setOf("govt_exams", "subject_study", "subject_wise")
+        val rootNodes = mutableListOf<FileSystemNode>()
+        val deletedCatCanons = mutableSetOf<String>()
+
+        for (catDoc in snapshot.documents) {
+            val catName = (catDoc.getString("name") ?: catDoc.getString("title") ?: catDoc.id).trim()
+            val rawFullPath = (catDoc.getString("fullPath") ?: catDoc.getString("displayPath") ?: catDoc.getString("folderPath") ?: "").trim()
+            val rawParentPath = (catDoc.getString("parentPath") ?: catDoc.getString("parentDisplayPath") ?: "").trim()
+
+            if (FolderStructureSyncService.isFolderDocDeleted(catDoc)) {
+                val canon = FolderStructureSyncService.canonicalizeFolderPath(rawFullPath.ifBlank { catName })
+                if (canon.isNotBlank()) deletedCatCanons.add(canon)
+                continue
+            }
+
+            if (catDoc.id !in protectedCatIds &&
+                (rawFullPath.isNotBlank() || rawParentPath.isNotBlank() || !FolderStructureSyncService.isSectionContainerSegment(catName))
+            ) {
+                parseAppDirectoryDoc(catDoc)?.let { rootNodes.add(it) }
+            }
+
+            val isSubject = catName.contains("Subject", ignoreCase = true) || catDoc.id.contains("subject", ignoreCase = true)
+            val secType = if (isSubject) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
+            val secTitle = if (isSubject) "Subject Wise Study Matrix" else "Government & Competitive Exams"
+            val hindiTitle = (catDoc.getString("hindiTitle") ?: catDoc.getString("subtitle") ?: "").trim()
+            val sortOrder = catDoc.getLong("order")?.toInt() ?: catDoc.getLong("sortOrder")?.toInt() ?: 0
+
+            val subfolderNames = try {
+                (catDoc.get("subfolderNames") as? List<*>)
+                    ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?: emptyList()
+            } catch (_: Exception) { emptyList() }
+
+            if (FolderStructureSyncService.isSectionContainerSegment(catName) || catDoc.id in protectedCatIds) {
+                rootNodes.add(
+                    FileSystemNode(
+                        id = catDoc.id,
+                        category = if (isSubject) "Subject Wise Study" else "Competitive",
+                        title = catName,
+                        subtitle = hindiTitle,
+                        examName = catName,
+                        level = 1,
+                        parentId = "",
+                        subExamsList = subfolderNames,
+                        iconType = inferIconForFolder(catName, secType, (catDoc.getString("iconUrl") ?: "").trim()),
+                        iconName = inferIconForFolder(catName, secType, ""),
+                        folderPath = catName,
+                        firestorePath = "categories/${catDoc.id}",
+                        examId = catDoc.id,
+                        fullPath = catName,
+                        parentPath = "",
+                        parentName = "",
+                        sectionType = secType,
+                        sectionTitle = secTitle,
+                        rootCategory = if (isSubject) "Subject Wise Study" else "Competitive",
+                        depth = 1,
+                        pathSegments = listOf(catName),
+                        hasChildren = true,
+                        status = "ACTIVE",
+                        sortOrder = sortOrder
+                    )
+                )
+            }
+        }
+        deletedFolderCanonPathsBySource["categories_root"] = deletedCatCanons
+        liveCategoriesRootList = rootNodes
+    }
+
+    private fun processAppDirectorySnapshotInternal(snapshot: com.google.firebase.firestore.QuerySnapshot) {
+        val localDeletedCanons = mutableSetOf<String>()
+        val localDeletedIds = mutableSetOf<String>()
+        val parsedNodes = mutableListOf<FileSystemNode>()
+        var parsedRegistryNodes = emptyList<FileSystemNode>()
+
+        for (doc in snapshot.documents) {
+            val docIdLower = doc.id.trim().lowercase(java.util.Locale.ROOT)
+            if (docIdLower == "deleted_folders" || docIdLower == "folder_structure") {
+                continue
+            }
+            if (docIdLower == "makerx_folder_registry") {
+                val (regNodes, regDelCanons) = parseMakerXFolderRegistryDoc(doc)
+                parsedRegistryNodes = regNodes
+                localDeletedCanons.addAll(regDelCanons)
+                continue
+            }
+            if (docIdLower == "master_tree" || docIdLower == "manifest") {
+                parsedNodes.addAll(parseMasterTreeDoc(doc))
+                continue
+            }
+            if (FolderStructureSyncService.isFolderDocDeleted(doc)) {
+                val rawPath = (
+                    doc.getString("fullPath")
+                        ?: doc.getString("displayPath")
+                        ?: doc.getString("folderPath")
+                        ?: doc.getString("name")
+                        ?: ""
+                    ).trim()
+                val c = FolderStructureSyncService.canonicalizeFolderPath(rawPath)
+                if (c.isNotBlank()) localDeletedCanons.add(c)
+                localDeletedIds.add(docIdLower)
+                continue
+            }
+            parseAppDirectoryDoc(doc)?.let { node ->
+                parsedNodes.add(node)
+            }
+        }
+
+        for (activeNode in parsedNodes) {
+            val activeCanon = FolderStructureSyncService.canonicalizeFolderPath(activeNode.fullPath)
+            if (activeCanon.isNotBlank()) localDeletedCanons.remove(activeCanon)
+            localDeletedIds.remove(activeNode.id.lowercase(java.util.Locale.ROOT))
+        }
+
+        explicitDeletedFolderCanonPaths = localDeletedCanons
+        explicitDeletedFolderIds = localDeletedIds
+        appDirDocsList = parsedNodes
+        if (parsedRegistryNodes.isNotEmpty() || snapshot.documents.any { it.id == "makerx_folder_registry" }) {
+            makerxRegistryAppDirNodes = parsedRegistryNodes
+        }
+    }
+
+    private fun processSettingsRegistryDocInternal(doc: com.google.firebase.firestore.DocumentSnapshot) {
+        val (regNodes, regDelCanons) = parseMakerXFolderRegistryDoc(doc)
+        deletedFolderCanonPathsBySource["settings_makerx_registry"] = regDelCanons
+        makerxRegistrySettingsNodes = regNodes
+    }
+
+    private fun processFoldersSnapshotInternal(snapshot: com.google.firebase.firestore.QuerySnapshot) {
+        val localDeletedCanons = mutableSetOf<String>()
+        val parsedFolders = mutableListOf<FileSystemNode>()
+
+        for (doc in snapshot.documents) {
+            if (FolderStructureSyncService.isFolderDocDeleted(doc)) {
+                val rawPath = (
+                    doc.getString("fullPath")
+                        ?: doc.getString("displayPath")
+                        ?: doc.getString("folderPath")
+                        ?: doc.getString("path")
+                        ?: doc.getString("name")
+                        ?: ""
+                    ).trim()
+                val c = FolderStructureSyncService.canonicalizeFolderPath(rawPath)
+                if (c.isNotBlank()) localDeletedCanons.add(c)
+                continue
+            }
+            val node = parseAppDirectoryDoc(doc) ?: parseFolderStructureDoc(doc)
+            if (node != null) parsedFolders.add(node)
+        }
+
+        deletedFolderCanonPathsBySource["folders_mirror"] = localDeletedCanons
+        foldersCollectionDocsList = parsedFolders
+    }
+
+    private var liveTestsCollectionDocs: List<com.google.firebase.firestore.DocumentSnapshot> = emptyList()
+    private var liveSubmissionsCollectionDocs: List<com.google.firebase.firestore.DocumentSnapshot> = emptyList()
+    private var rebuildTestsJob: kotlinx.coroutines.Job? = null
+
+    private fun processTestsForFoldersInternal(snapshot: com.google.firebase.firestore.QuerySnapshot, isSubmissionsCol: Boolean) {
+        if (isSubmissionsCol) {
+            liveSubmissionsCollectionDocs = snapshot.documents
+        } else {
+            liveTestsCollectionDocs = snapshot.documents
+        }
+        val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(snapshot.documents)
+        if (isSubmissionsCol) {
+            testReconstructedNodesFromSubmissions = nodes
+            approvedTestsFromSubmissionsCol = summaries
+        } else {
+            testReconstructedNodesFromTests = nodes
+            approvedTestsFromTestsCol = summaries
+        }
+    }
+
+    private fun rebuildInMemoryTestsAndEmit() {
+        rebuildTestsJob?.cancel()
+        rebuildTestsJob = repoScope.launch(Dispatchers.Default) {
+            try {
+                val testsDocs = liveTestsCollectionDocs
+                val subsDocs = liveSubmissionsCollectionDocs
+                if (testsDocs.isNotEmpty()) {
+                    val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(testsDocs)
+                    testReconstructedNodesFromTests = nodes
+                    approvedTestsFromTestsCol = summaries
+                } else {
+                    testReconstructedNodesFromTests = emptyList()
+                    approvedTestsFromTestsCol = emptyList()
+                }
+                if (subsDocs.isNotEmpty()) {
+                    val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(subsDocs)
+                    testReconstructedNodesFromSubmissions = nodes
+                    approvedTestsFromSubmissionsCol = summaries
+                } else {
+                    testReconstructedNodesFromSubmissions = emptyList()
+                    approvedTestsFromSubmissionsCol = emptyList()
+                }
+
+                // Merge and deduplicate by test.id = doc.getString("id") ?: doc.id
+                // (preferring `tests` collection and approved documents)
+                val mergedById = LinkedHashMap<String, com.google.firebase.firestore.DocumentSnapshot>()
+                for (doc in (testsDocs + subsDocs)) {
+                    val key = (doc.getString("id") ?: doc.getString("testId") ?: doc.id).trim().lowercase(java.util.Locale.ROOT)
+                    if (key.isBlank()) continue
+                    val existing = mergedById[key]
+                    if (existing == null || (!FolderStructureSyncService.isDocApproved(existing) && FolderStructureSyncService.isDocApproved(doc))) {
+                        mergedById[key] = doc
+                    }
+                }
+                val combinedDocs = mergedById.values.toList()
+                if (combinedDocs.isNotEmpty()) {
+                    FolderStructureSyncService.inMemoryTestDocs = combinedDocs
+                    val parsedItems = ArrayList<com.example.ui.screens.TestItem>(combinedDocs.size)
+                    for (doc in combinedDocs) {
+                        if (FolderStructureSyncService.isDocApproved(doc)) {
+                            FolderStructureSyncService.parseFirestoreTestItem(doc, "", "")?.let {
+                                parsedItems.add(it)
+                            }
+                        }
+                    }
+                    FolderStructureSyncService.updateCachedTests(FolderStructureSyncService.deduplicateTests(parsedItems))
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error rebuilding in-memory tests: ${e.message}")
+            }
+            combineAndEmitFileSystem()
+        }
+    }
+
+    private fun processExamFoldersSnapshotInternal(snap: com.google.firebase.firestore.QuerySnapshot) {
+        val folderLockMap = HashMap(_examFoldersGlobalLockMap.value)
+        for (doc in snap.documents) {
+            val price = (doc.get("price") as? Number)?.toDouble() ?: 0.0
+            val diamondPrice = (doc.get("diamondPrice") as? Number)?.toInt() ?: 0
+            val bundlePrice = (doc.get("bundlePrice") as? Number)?.toDouble() ?: 0.0
+            val isLockedDoc = doc.getBoolean("isLocked")
+            val isFreeDoc = doc.getBoolean("isFree") == true || doc.getBoolean("free") == true
+            val isUnlocked = (isLockedDoc == false) || isFreeDoc || (price <= 0.0 && diamondPrice <= 0 && bundlePrice <= 0.0)
+            val isLocked = !isUnlocked
+
+            val docId = doc.id.trim()
+            if (docId.isNotBlank()) folderLockMap[docId.lowercase(java.util.Locale.ROOT)] = isLocked
+            val fullPath = (doc.getString("fullPath") ?: doc.getString("folderPath") ?: "").trim()
+            if (fullPath.isNotBlank()) folderLockMap[fullPath.lowercase(java.util.Locale.ROOT)] = isLocked
+            val name = (doc.getString("name") ?: doc.getString("title") ?: "").trim()
+            if (name.isNotBlank()) folderLockMap[name.lowercase(java.util.Locale.ROOT)] = isLocked
+        }
+        _examFoldersGlobalLockMap.value = folderLockMap
+    }
+
+    private fun processTestPricingControlSnapshotInternal(snap: com.google.firebase.firestore.QuerySnapshot) {
+        val pricingMap = HashMap<String, com.google.firebase.firestore.DocumentSnapshot>()
+        for (doc in snap.documents) {
+            val dId = doc.id.trim()
+            if (dId.isNotBlank()) {
+                pricingMap[dId.lowercase(java.util.Locale.ROOT)] = doc
+                pricingMap[dId] = doc
+            }
+            doc.getString("id")?.trim()?.let {
+                if (it.isNotBlank()) {
+                    pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                    pricingMap[it] = doc
+                }
+            }
+            doc.getString("itemId")?.trim()?.let {
+                if (it.isNotBlank()) {
+                    pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                    pricingMap[it] = doc
+                }
+            }
+            doc.getString("testId")?.trim()?.let {
+                if (it.isNotBlank()) {
+                    pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                    pricingMap[it] = doc
+                }
+            }
+            doc.getString("folderId")?.trim()?.let {
+                if (it.isNotBlank()) {
+                    pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                    pricingMap[it] = doc
+                    pricingMap["folder_${it.lowercase(java.util.Locale.ROOT)}"] = doc
+                }
+            }
+            doc.getString("fullPath")?.trim()?.let {
+                if (it.isNotBlank()) {
+                    pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
+                    val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
+                    if (canon.isNotBlank()) pricingMap[canon] = doc
+                }
+            }
+        }
+        _testPricingControlMap.value = pricingMap
+        FolderStructureSyncService.livePricingControlMap = pricingMap
+    }
+
+    private fun processDeletedItemsSnapshotInternal(snap: com.google.firebase.firestore.QuerySnapshot) {
+        val deletedSet = HashSet<String>()
+        for (doc in snap.documents) {
+            val isDeleted = doc.getBoolean("isDeleted") ?: true
+            val status = doc.getString("status")?.trim()?.uppercase(java.util.Locale.ROOT) ?: "DELETED"
+            if (isDeleted || status == "DELETED" || status == "REJECTED") {
+                val dId = doc.id.trim()
+                if (dId.isNotBlank()) {
+                    deletedSet.add(dId)
+                    deletedSet.add(dId.lowercase(java.util.Locale.ROOT))
+                }
+                doc.getString("id")?.trim()?.let {
+                    if (it.isNotBlank()) {
+                        deletedSet.add(it)
+                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                    }
+                }
+                doc.getString("itemId")?.trim()?.let {
+                    if (it.isNotBlank()) {
+                        deletedSet.add(it)
+                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                    }
+                }
+                doc.getString("testId")?.trim()?.let {
+                    if (it.isNotBlank()) {
+                        deletedSet.add(it)
+                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                    }
+                }
+                doc.getString("folderId")?.trim()?.let {
+                    if (it.isNotBlank()) {
+                        deletedSet.add(it)
+                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                    }
+                }
+                doc.getString("fullPath")?.trim()?.let {
+                    if (it.isNotBlank()) {
+                        deletedSet.add(it)
+                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                        val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
+                        if (canon.isNotBlank()) deletedSet.add(canon)
+                    }
+                }
+            }
+        }
+        _deletedItemsRegistrySet.value = deletedSet
+        FolderStructureSyncService.liveDeletedRegistryIds = deletedSet
+    }
+
+    fun executeOneTimeServerSync(targetTs: Long, reason: String, onComplete: (() -> Unit)? = null) {
+        if (isSyncInProgress) {
+            android.util.Log.d("AppRepository", "Server sync already in progress, skipping duplicate ($reason)")
+            return
+        }
+        isSyncInProgress = true
+        android.util.Log.d("AppRepository", "Executing ONE-TIME SERVER SYNC (reason=$reason, ts=$targetTs)")
+
+        repoScope.launch(Dispatchers.IO) {
+            try {
+                // 1. Fetch app_directory
+                try {
+                    val appDirSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("app_directory").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (appDirSnap != null) processAppDirectorySnapshotInternal(appDirSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching app_directory: ${e.message}")
+                }
+
+                // 2. Fetch settings/makerx_folder_registry
+                try {
+                    val settingsSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("settings").document("makerx_folder_registry").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (settingsSnap != null && settingsSnap.exists()) processSettingsRegistryDocInternal(settingsSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching settings registry: ${e.message}")
+                }
+
+                // 3. Fetch folders mirror collection
+                try {
+                    val foldersSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("folders").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (foldersSnap != null) processFoldersSnapshotInternal(foldersSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching folders: ${e.message}")
+                }
+
+                // 4. Fetch tests & admin_submissions
+                val allTestDocs = mutableListOf<com.google.firebase.firestore.DocumentSnapshot>()
+                try {
+                    val testsSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("tests").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (testsSnap != null) {
+                        allTestDocs.addAll(testsSnap.documents)
+                        processTestsForFoldersInternal(testsSnap, isSubmissionsCol = false)
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching tests: ${e.message}")
+                }
+
+                try {
+                    val subsSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("admin_submissions").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (subsSnap != null) {
+                        allTestDocs.addAll(subsSnap.documents)
+                        processTestsForFoldersInternal(subsSnap, isSubmissionsCol = true)
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching admin_submissions: ${e.message}")
+                }
+
+                FolderStructureSyncService.inMemoryTestDocs = allTestDocs
+                val parsedItems = mutableListOf<com.example.ui.screens.TestItem>()
+                for (doc in allTestDocs) {
+                    if (FolderStructureSyncService.isDocApproved(doc)) {
+                        FolderStructureSyncService.parseFirestoreTestItem(doc, "", "")?.let {
+                            parsedItems.add(it)
+                        }
+                    }
+                }
+                FolderStructureSyncService.updateCachedTests(FolderStructureSyncService.deduplicateTests(parsedItems))
+
+                // 5. Fetch exam_folders, test_series, batches
+                try {
+                    val examFoldersSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("exam_folders").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (examFoldersSnap != null) processExamFoldersSnapshotInternal(examFoldersSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching exam_folders: ${e.message}")
+                }
+
+                try {
+                    val testSeriesSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("test_series").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (testSeriesSnap != null) processExamFoldersSnapshotInternal(testSeriesSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching test_series: ${e.message}")
+                }
+
+                try {
+                    val batchesSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("batches").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (batchesSnap != null) processExamFoldersSnapshotInternal(batchesSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching batches: ${e.message}")
+                }
+
+                // 6. Dedicated Pricing Control: test_pricing_control
+                try {
+                    val pricingSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("test_pricing_control").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (pricingSnap != null) processTestPricingControlSnapshotInternal(pricingSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching test_pricing_control: ${e.message}")
+                }
+
+                // 7. Deleted Items Registry: deleted_items_registry
+                try {
+                    val deletedSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("deleted_items_registry").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (deletedSnap != null) processDeletedItemsSnapshotInternal(deletedSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching deleted_items_registry: ${e.message}")
+                }
+
+                // 8. Categories collection
+                try {
+                    val catSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("categories").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (catSnap != null) processCategoriesSnapshotInternal(catSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching categories: ${e.message}")
+                }
+
+                // Finalize and save timestamp in encrypted storage
+                combineAndEmitFileSystem()
+                LocalEncryptedCacheManager.saveLastSyncTimestamp(targetTs)
+                android.util.Log.d("AppRepository", "One-time server sync COMPLETED successfully. Encrypted vault updated with timestamp=$targetTs")
+            } catch (e: Exception) {
+                android.util.Log.e("AppRepository", "Error in executeOneTimeServerSync: ${e.message}", e)
+            } finally {
+                isSyncInProgress = false
+                try {
+                    repoScope.launch(Dispatchers.Main) {
+                        onComplete?.invoke()
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun forceServerSync(onComplete: (() -> Unit)? = null) {
+        isSyncInProgress = false
+        val now = System.currentTimeMillis()
+        executeOneTimeServerSync(now, "manual_user_force_sync", onComplete)
+    }
+
     fun startListeningToFileSystem() {
+        if (hasStartedListeningToFileSystem) return
+        hasStartedListeningToFileSystem = true
+
+        // Safety fallback timer: open the startup sync gate after 1500ms even if one collection is empty/offline
+        repoScope.launch(Dispatchers.Default) {
+            kotlinx.coroutines.delay(1500L)
+            if (!initialStartupSyncGateOpen) {
+                initialStartupSyncGateOpen = true
+                rebuildInMemoryTestsAndEmit()
+            }
+            kotlinx.coroutines.delay(350L)
+            _isHomeCatalogReady.value = true
+        }
+
         try {
-            // 1. Source C: Always attach direct real-time listeners to primary category roots:
-            //    - Competitive Exams: categories/govt_exams/exams
-            //    - Subject Wise Study Matrix: categories/subject_study/exams (and subject_wise)
-            listOf("govt_exams", "subject_study", "subject_wise").forEach { primaryCatId ->
-                attachCategoryExamsCollectionListener(primaryCatId)
-            }
-
-            // 2. Source C: Live listener on 'categories' collection and any top-level category docs with fullPath/parentPath
-            fun processCategoriesSnapshot(snapshot: com.google.firebase.firestore.QuerySnapshot) {
-                repoScope.launch(Dispatchers.Default) {
-                    val protectedCatIds = setOf("govt_exams", "subject_study", "subject_wise")
-                    val currentCatIds = snapshot.documents.map { it.id }.toSet() + protectedCatIds
-
-                    val removedCatIds = categoryExamsListeners.keys.filter { it !in currentCatIds }
-                    for (removedId in removedCatIds) {
-                        categoryExamsListeners.remove(removedId)?.remove()
-                        liveCategoryExamsMap.remove(removedId)
-                        purgeDescendantListenersAndNodes(removedId)
-                    }
-
-                    val rootNodes = mutableListOf<FileSystemNode>()
-                    val deletedCatCanons = mutableSetOf<String>()
-
-                    for (catDoc in snapshot.documents) {
-                        val catName = (catDoc.getString("name") ?: catDoc.getString("title") ?: catDoc.id).trim()
-                        val rawFullPath = (catDoc.getString("fullPath") ?: catDoc.getString("displayPath") ?: catDoc.getString("folderPath") ?: "").trim()
-                        val rawParentPath = (catDoc.getString("parentPath") ?: catDoc.getString("parentDisplayPath") ?: "").trim()
-
-                        if (FolderStructureSyncService.isFolderDocDeleted(catDoc)) {
-                            val canon = FolderStructureSyncService.canonicalizeFolderPath(rawFullPath.ifBlank { catName })
-                            if (canon.isNotBlank()) deletedCatCanons.add(canon)
-                            categoryExamsListeners.remove(catDoc.id)?.remove()
-                            liveCategoryExamsMap.remove(catDoc.id)
-                            purgeDescendantListenersAndNodes(catDoc.id)
-                            continue
-                        }
-
-                        // If a top-level categories doc is itself a folder document (with fullPath or parentPath), parse it directly too
-                        if (catDoc.id !in protectedCatIds &&
-                            (rawFullPath.isNotBlank() || rawParentPath.isNotBlank() || !FolderStructureSyncService.isSectionContainerSegment(catName))
-                        ) {
-                            parseAppDirectoryDoc(catDoc)?.let { rootNodes.add(it) }
-                        }
-
-                        val isSubject = catName.contains("Subject", ignoreCase = true) || catDoc.id.contains("subject", ignoreCase = true)
-                        val secType = if (isSubject) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
-                        val secTitle = if (isSubject) "Subject Wise Study Matrix" else "Government & Competitive Exams"
-                        val hindiTitle = (catDoc.getString("hindiTitle") ?: catDoc.getString("subtitle") ?: "").trim()
-                        val sortOrder = catDoc.getLong("order")?.toInt() ?: catDoc.getLong("sortOrder")?.toInt() ?: 0
-
-                        val subfolderNames = try {
-                            (catDoc.get("subfolderNames") as? List<*>)
-                                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
-                                ?: emptyList()
-                        } catch (_: Exception) { emptyList() }
-
-                        if (FolderStructureSyncService.isSectionContainerSegment(catName) || catDoc.id in protectedCatIds) {
-                            rootNodes.add(
-                                FileSystemNode(
-                                    id = catDoc.id,
-                                    category = if (isSubject) "Subject Wise Study" else "Competitive",
-                                    title = catName,
-                                    subtitle = hindiTitle,
-                                    examName = catName,
-                                    level = 1,
-                                    parentId = "",
-                                    subExamsList = subfolderNames,
-                                    iconType = inferIconForFolder(catName, secType, (catDoc.getString("iconUrl") ?: "").trim()),
-                                    iconName = inferIconForFolder(catName, secType, ""),
-                                    folderPath = catName,
-                                    firestorePath = "categories/${catDoc.id}",
-                                    examId = catDoc.id,
-                                    fullPath = catName,
-                                    parentPath = "",
-                                    parentName = "",
-                                    sectionType = secType,
-                                    sectionTitle = secTitle,
-                                    rootCategory = if (isSubject) "Subject Wise Study" else "Competitive",
-                                    depth = 1,
-                                    pathSegments = listOf(catName),
-                                    hasChildren = true,
-                                    status = "ACTIVE",
-                                    sortOrder = sortOrder
-                                )
-                            )
-                        }
-
-                        attachCategoryExamsCollectionListener(catDoc.id)
-                    }
-                    deletedFolderCanonPathsBySource["categories_root"] = deletedCatCanons
-                    liveCategoriesRootList = rootNodes
-                    combineAndEmitFileSystem()
-                }
-            }
-
-            db.collection("categories").get(com.google.firebase.firestore.Source.SERVER)
-                .addOnSuccessListener { snap -> if (snap != null) processCategoriesSnapshot(snap) }
-                .addOnFailureListener {
-                    db.collection("categories").get().addOnSuccessListener { snap -> if (snap != null) processCategoriesSnapshot(snap) }
-                }
-
-            db.collection("categories")
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null || snapshot == null) {
-                        android.util.Log.w("AppRepository", "categories listener warning: ${error?.message}")
-                        return@addSnapshotListener
-                    }
-                    processCategoriesSnapshot(snapshot)
-                }
-
-            // 3. Source A & Source B (1/2): Live listener + SERVER fetch on 'app_directory'
-            //    (including flat folder docs, 'makerx_folder_registry', 'master_tree', 'manifest', and 'deleted_folders')
-            fun processAppDirectorySnapshot(snapshot: com.google.firebase.firestore.QuerySnapshot) {
-                repoScope.launch(Dispatchers.Default) {
-                    val localDeletedCanons = mutableSetOf<String>()
-                    val localDeletedIds = mutableSetOf<String>()
-                    val parsedNodes = mutableListOf<FileSystemNode>()
-                    var parsedRegistryNodes = emptyList<FileSystemNode>()
-
-                    for (doc in snapshot.documents) {
-                        val docIdLower = doc.id.trim().lowercase(java.util.Locale.ROOT)
-                        if (docIdLower == "deleted_folders" || docIdLower == "folder_structure") {
-                            continue
-                        }
-                        if (docIdLower == "makerx_folder_registry") {
-                            val (regNodes, regDelCanons) = parseMakerXFolderRegistryDoc(doc)
-                            parsedRegistryNodes = regNodes
-                            localDeletedCanons.addAll(regDelCanons)
-                            continue
-                        }
-                        if (docIdLower == "master_tree" || docIdLower == "manifest") {
-                            parsedNodes.addAll(parseMasterTreeDoc(doc))
-                            continue
-                        }
-                        if (FolderStructureSyncService.isFolderDocDeleted(doc)) {
-                            val rawPath = (
-                                doc.getString("fullPath")
-                                    ?: doc.getString("displayPath")
-                                    ?: doc.getString("folderPath")
-                                    ?: doc.getString("name")
-                                    ?: ""
-                                ).trim()
-                            val c = FolderStructureSyncService.canonicalizeFolderPath(rawPath)
-                            if (c.isNotBlank()) localDeletedCanons.add(c)
-                            localDeletedIds.add(docIdLower)
-                            continue
-                        }
-                        parseAppDirectoryDoc(doc)?.let { node ->
-                            parsedNodes.add(node)
-                            // Attach subcollection listener only for depth == 2 main exam/subject folders using the shared keyPrefix
-                            // so we never create duplicate listeners alongside attachCategoryExamsCollectionListener.
-                            val catDocId = if (node.sectionType == "SUBJECT_WISE") "subject_study" else "govt_exams"
-                            val rootCat = if (node.sectionType == "SUBJECT_WISE") "Subject Wise Study" else "Competitive"
-                            val secTitle = if (node.sectionType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
-                            val examDocId = node.examId.ifBlank { cleanSlug(node.title) }
-                            if (node.depth == 2 && examDocId.isNotBlank()) {
-                                val catExamPath = "categories/$catDocId/exams/$examDocId"
-                                attachRecursiveSubfolderListeners(
-                                    keyPrefix = "$catDocId::$examDocId",
-                                    parentDocRef = db.document(catExamPath),
-                                    parentFirestorePath = catExamPath,
-                                    examId = examDocId,
-                                    examName = node.title,
-                                    parentName = node.title,
-                                    parentFullPath = node.fullPath,
-                                    parentSegments = node.pathSegments.ifEmpty { listOf(rootCat, node.title) },
-                                    currentDepth = 3,
-                                    secType = node.sectionType,
-                                    secTitle = secTitle,
-                                    rootCat = rootCat
-                                )
-                            }
-                        }
-                    }
-
-                    // Ensure any active folder in app_directory overrides stale deleted markers
-                    for (activeNode in parsedNodes) {
-                        val activeCanon = FolderStructureSyncService.canonicalizeFolderPath(activeNode.fullPath)
-                        if (activeCanon.isNotBlank()) localDeletedCanons.remove(activeCanon)
-                        localDeletedIds.remove(activeNode.id.lowercase(java.util.Locale.ROOT))
-                    }
-
-                    explicitDeletedFolderCanonPaths = localDeletedCanons
-                    explicitDeletedFolderIds = localDeletedIds
-                    appDirDocsList = parsedNodes
-                    if (parsedRegistryNodes.isNotEmpty() || snapshot.documents.any { it.id == "makerx_folder_registry" }) {
-                        makerxRegistryAppDirNodes = parsedRegistryNodes
-                    }
-                    combineAndEmitFileSystem()
-                }
-            }
-
-            db.collection("app_directory").get(com.google.firebase.firestore.Source.SERVER)
-                .addOnSuccessListener { snap -> if (snap != null) processAppDirectorySnapshot(snap) }
-                .addOnFailureListener {
-                    db.collection("app_directory").get().addOnSuccessListener { snap -> if (snap != null) processAppDirectorySnapshot(snap) }
-                }
-
-            db.collection("app_directory")
-                .addSnapshotListener { snapshot, error ->
-                    if (error == null && snapshot != null) {
-                        processAppDirectorySnapshot(snapshot)
+            // 1. Live listener to `tests` collection so every approved test & price/diamond update shows immediately
+            try {
+                db.collection("tests").addSnapshotListener { snap, err ->
+                    hasInitialTestsSnapshot = true
+                    if (err == null && snap != null) {
+                        liveTestsCollectionDocs = snap.documents
+                        rebuildInMemoryTestsAndEmit()
                     }
                 }
-
-            // 4. Source B (2/2): Live listener + SERVER fetch on 'settings/makerx_folder_registry'
-            val settingsRegistryRef = db.collection("settings").document("makerx_folder_registry")
-            fun processSettingsRegistryDoc(doc: com.google.firebase.firestore.DocumentSnapshot) {
-                repoScope.launch(Dispatchers.Default) {
-                    val (regNodes, regDelCanons) = parseMakerXFolderRegistryDoc(doc)
-                    deletedFolderCanonPathsBySource["settings_makerx_registry"] = regDelCanons
-                    makerxRegistrySettingsNodes = regNodes
-                    combineAndEmitFileSystem()
-                }
-            }
-            settingsRegistryRef.get(com.google.firebase.firestore.Source.SERVER)
-                .addOnSuccessListener { doc -> if (doc != null && doc.exists()) processSettingsRegistryDoc(doc) }
-                .addOnFailureListener {
-                    settingsRegistryRef.get().addOnSuccessListener { doc -> if (doc != null && doc.exists()) processSettingsRegistryDoc(doc) }
-                }
-            settingsRegistryRef.addSnapshotListener { doc, err ->
-                if (err == null && doc != null && doc.exists()) {
-                    processSettingsRegistryDoc(doc)
-                }
+            } catch (e: Exception) {
+                hasInitialTestsSnapshot = true
+                android.util.Log.w("AppRepository", "Error listening to tests: ${e.message}")
             }
 
-            // 5. Live listener on 'folders' mirror collection
-            db.collection("folders")
-                .addSnapshotListener { snapshot, error ->
-                    if (error == null && snapshot != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            val localDeletedCanons = mutableSetOf<String>()
-                            val parsedFolders = mutableListOf<FileSystemNode>()
-
-                            for (doc in snapshot.documents) {
-                                if (FolderStructureSyncService.isFolderDocDeleted(doc)) {
-                                    val rawPath = (
-                                        doc.getString("fullPath")
-                                            ?: doc.getString("displayPath")
-                                            ?: doc.getString("folderPath")
-                                            ?: doc.getString("path")
-                                            ?: doc.getString("name")
-                                            ?: ""
-                                        ).trim()
-                                    val c = FolderStructureSyncService.canonicalizeFolderPath(rawPath)
-                                    if (c.isNotBlank()) localDeletedCanons.add(c)
-                                    continue
-                                }
-                                val node = parseAppDirectoryDoc(doc) ?: parseFolderStructureDoc(doc)
-                                if (node != null) parsedFolders.add(node)
-                            }
-
-                            deletedFolderCanonPathsBySource["folders_mirror"] = localDeletedCanons
-                            foldersCollectionDocsList = parsedFolders
-                            combineAndEmitFileSystem()
-                        }
+            // 2. Live listener to `admin_submissions` collection (merged & deduplicated with `tests`)
+            try {
+                db.collection("admin_submissions").addSnapshotListener { snap, err ->
+                    hasInitialSubmissionsSnapshot = true
+                    if (err == null && snap != null) {
+                        liveSubmissionsCollectionDocs = snap.documents
+                        rebuildInMemoryTestsAndEmit()
                     }
                 }
-
-            // 6. Source D: Live listeners + SERVER fetch on 'tests' and 'admin_submissions'
-            //    to reconstruct any missing intermediate/leaf folders and compute live test counts per folder.
-            fun processTestsForFolders(snapshot: com.google.firebase.firestore.QuerySnapshot, isSubmissionsCol: Boolean) {
-                repoScope.launch(Dispatchers.Default) {
-                    val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(snapshot.documents)
-                    if (isSubmissionsCol) {
-                        testReconstructedNodesFromSubmissions = nodes
-                        approvedTestsFromSubmissionsCol = summaries
-                    } else {
-                        testReconstructedNodesFromTests = nodes
-                        approvedTestsFromTestsCol = summaries
-                    }
-                    combineAndEmitFileSystem()
-                }
+            } catch (e: Exception) {
+                hasInitialSubmissionsSnapshot = true
+                android.util.Log.w("AppRepository", "Error listening to admin_submissions: ${e.message}")
             }
 
-            db.collection("tests").get(com.google.firebase.firestore.Source.SERVER)
-                .addOnSuccessListener { snap -> if (snap != null) processTestsForFolders(snap, isSubmissionsCol = false) }
-                .addOnFailureListener {
-                    db.collection("tests").get().addOnSuccessListener { snap -> if (snap != null) processTestsForFolders(snap, isSubmissionsCol = false) }
-                }
-            db.collection("tests")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) processTestsForFolders(snap, isSubmissionsCol = false)
-                }
-
-            db.collection("admin_submissions").get(com.google.firebase.firestore.Source.SERVER)
-                .addOnSuccessListener { snap -> if (snap != null) processTestsForFolders(snap, isSubmissionsCol = true) }
-                .addOnFailureListener {
-                    db.collection("admin_submissions").get().addOnSuccessListener { snap -> if (snap != null) processTestsForFolders(snap, isSubmissionsCol = true) }
-                }
-            db.collection("admin_submissions")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) processTestsForFolders(snap, isSubmissionsCol = true)
-                }
-
-            // 7. Source E: Live listeners on 'exam_folders', 'test_series', and 'batches' to track parent folder lock status
-            fun processExamFoldersSnapshot(snap: com.google.firebase.firestore.QuerySnapshot) {
-                repoScope.launch(Dispatchers.Default) {
-                    val folderLockMap = HashMap(_examFoldersGlobalLockMap.value)
-                    for (doc in snap.documents) {
-                        val price = (doc.get("price") as? Number)?.toDouble() ?: 0.0
-                        val diamondPrice = (doc.get("diamondPrice") as? Number)?.toInt() ?: 0
-                        val bundlePrice = (doc.get("bundlePrice") as? Number)?.toDouble() ?: 0.0
-                        val isLockedDoc = doc.getBoolean("isLocked")
-                        val isFreeDoc = doc.getBoolean("isFree") == true || doc.getBoolean("free") == true
-                        val isUnlocked = (isLockedDoc == false) || isFreeDoc || (price <= 0.0 && diamondPrice <= 0 && bundlePrice <= 0.0)
-                        val isLocked = !isUnlocked
-
-                        val docId = doc.id.trim()
-                        if (docId.isNotBlank()) folderLockMap[docId.lowercase(java.util.Locale.ROOT)] = isLocked
-                        val fullPath = (doc.getString("fullPath") ?: doc.getString("folderPath") ?: "").trim()
-                        if (fullPath.isNotBlank()) folderLockMap[fullPath.lowercase(java.util.Locale.ROOT)] = isLocked
-                        val name = (doc.getString("name") ?: doc.getString("title") ?: "").trim()
-                        if (name.isNotBlank()) folderLockMap[name.lowercase(java.util.Locale.ROOT)] = isLocked
-                    }
-                    _examFoldersGlobalLockMap.value = folderLockMap
-                    combineAndEmitFileSystem()
-                }
-            }
-
-            db.collection("exam_folders").addSnapshotListener { snap, err ->
-                if (err == null && snap != null) processExamFoldersSnapshot(snap)
-            }
-            db.collection("test_series").addSnapshotListener { snap, err ->
-                if (err == null && snap != null) processExamFoldersSnapshot(snap)
-            }
-            db.collection("batches").addSnapshotListener { snap, err ->
-                if (err == null && snap != null) processExamFoldersSnapshot(snap)
-            }
-
-            // 8. Real-Time Dedicated Pricing Control: test_pricing_control
-            fun processTestPricingControlSnapshot(snap: com.google.firebase.firestore.QuerySnapshot) {
-                repoScope.launch(Dispatchers.Default) {
-                    val pricingMap = HashMap<String, com.google.firebase.firestore.DocumentSnapshot>()
-                    for (doc in snap.documents) {
-                        val dId = doc.id.trim()
-                        if (dId.isNotBlank()) {
-                            pricingMap[dId.lowercase(java.util.Locale.ROOT)] = doc
-                            pricingMap[dId] = doc
-                        }
-                        doc.getString("id")?.trim()?.let {
-                            if (it.isNotBlank()) {
-                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
-                                pricingMap[it] = doc
-                            }
-                        }
-                        doc.getString("itemId")?.trim()?.let {
-                            if (it.isNotBlank()) {
-                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
-                                pricingMap[it] = doc
-                            }
-                        }
-                        doc.getString("testId")?.trim()?.let {
-                            if (it.isNotBlank()) {
-                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
-                                pricingMap[it] = doc
-                            }
-                        }
-                        doc.getString("folderId")?.trim()?.let {
-                            if (it.isNotBlank()) {
-                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
-                                pricingMap[it] = doc
-                                pricingMap["folder_${it.lowercase(java.util.Locale.ROOT)}"] = doc
-                            }
-                        }
-                        doc.getString("fullPath")?.trim()?.let {
-                            if (it.isNotBlank()) {
-                                pricingMap[it.lowercase(java.util.Locale.ROOT)] = doc
-                                val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
-                                if (canon.isNotBlank()) pricingMap[canon] = doc
-                            }
-                        }
-                    }
-                    _testPricingControlMap.value = pricingMap
-                    FolderStructureSyncService.livePricingControlMap = pricingMap
-                    combineAndEmitFileSystem()
-                }
-            }
-
-            db.collection("test_pricing_control").addSnapshotListener { snap, err ->
-                if (err == null && snap != null) processTestPricingControlSnapshot(snap)
-            }
-
-            // 9. Real-Time Deleted & Rejected Items Registry: deleted_items_registry
-            fun processDeletedItemsSnapshot(snap: com.google.firebase.firestore.QuerySnapshot) {
-                repoScope.launch(Dispatchers.Default) {
-                    val deletedSet = HashSet<String>()
-                    for (doc in snap.documents) {
-                        val isDeleted = doc.getBoolean("isDeleted") ?: true
-                        val status = doc.getString("status")?.trim()?.uppercase(java.util.Locale.ROOT) ?: "DELETED"
-                        if (isDeleted || status == "DELETED" || status == "REJECTED") {
-                            val dId = doc.id.trim()
-                            if (dId.isNotBlank()) {
-                                deletedSet.add(dId)
-                                deletedSet.add(dId.lowercase(java.util.Locale.ROOT))
-                            }
-                            doc.getString("id")?.trim()?.let {
-                                if (it.isNotBlank()) {
-                                    deletedSet.add(it)
-                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
-                                }
-                            }
-                            doc.getString("itemId")?.trim()?.let {
-                                if (it.isNotBlank()) {
-                                    deletedSet.add(it)
-                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
-                                }
-                            }
-                            doc.getString("testId")?.trim()?.let {
-                                if (it.isNotBlank()) {
-                                    deletedSet.add(it)
-                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
-                                }
-                            }
-                            doc.getString("folderId")?.trim()?.let {
-                                if (it.isNotBlank()) {
-                                    deletedSet.add(it)
-                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
-                                }
-                            }
-                            doc.getString("fullPath")?.trim()?.let {
-                                if (it.isNotBlank()) {
-                                    deletedSet.add(it)
-                                    deletedSet.add(it.lowercase(java.util.Locale.ROOT))
-                                    val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
-                                    if (canon.isNotBlank()) deletedSet.add(canon)
-                                }
-                            }
-                        }
-                    }
-                    _deletedItemsRegistrySet.value = deletedSet
-                    FolderStructureSyncService.liveDeletedRegistryIds = deletedSet
-                    combineAndEmitFileSystem()
-                }
-            }
-
-            db.collection("deleted_items_registry").addSnapshotListener { snap, err ->
-                if (err == null && snap != null) processDeletedItemsSnapshot(snap)
-            }
-
-            // 10. Live Admin Sync Broadcast Signal: admin_sync_registry/live_sync_signal
-            db.collection("admin_sync_registry").document("live_sync_signal")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null && snap.exists()) {
-                        android.util.Log.d("AppRepository", "Received live admin sync signal: ${snap.getString("lastAction")}")
+            // 3. Live listener to `app_directory` for instant folder structure & folder price updates
+            try {
+                db.collection("app_directory").addSnapshotListener { snap, err ->
+                    hasInitialAppDirSnapshot = true
+                    if (err == null && snap != null) {
+                        processAppDirectorySnapshotInternal(snap)
                         combineAndEmitFileSystem()
                     }
                 }
+            } catch (e: Exception) {
+                hasInitialAppDirSnapshot = true
+                android.util.Log.w("AppRepository", "Error listening to app_directory: ${e.message}")
+            }
+
+            // 4. Live listener to `folders` mirror collection
+            try {
+                db.collection("folders").addSnapshotListener { snap, err ->
+                    hasInitialFoldersSnapshot = true
+                    if (err == null && snap != null) {
+                        processFoldersSnapshotInternal(snap)
+                        combineAndEmitFileSystem()
+                    }
+                }
+            } catch (e: Exception) {
+                hasInitialFoldersSnapshot = true
+                android.util.Log.w("AppRepository", "Error listening to folders: ${e.message}")
+            }
+
+            // 5. Live listener to `settings/makerx_folder_registry`
+            try {
+                db.collection("settings").document("makerx_folder_registry").addSnapshotListener { snap, err ->
+                    if (err == null && snap != null && snap.exists()) {
+                        processSettingsRegistryDocInternal(snap)
+                        combineAndEmitFileSystem()
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error listening to makerx_folder_registry: ${e.message}")
+            }
+
+            // 5b. Live listener to `categories` collection and its exam/subfolder hierarchy
+            try {
+                db.collection("categories").addSnapshotListener { snap, err ->
+                    hasInitialCategoriesSnapshot = true
+                    if (err == null && snap != null) {
+                        processCategoriesSnapshotInternal(snap)
+                        for (catDoc in snap.documents) {
+                            attachCategoryExamsCollectionListener(catDoc.id)
+                        }
+                        combineAndEmitFileSystem()
+                    }
+                }
+            } catch (e: Exception) {
+                hasInitialCategoriesSnapshot = true
+                android.util.Log.w("AppRepository", "Error listening to categories: ${e.message}")
+            }
+
+            // 6. Attach real-time listener to `test_pricing_control` for instant Paid/Free & Diamond/Rupee price overrides
+            try {
+                db.collection("test_pricing_control").addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) {
+                        processTestPricingControlSnapshotInternal(snap)
+                        rebuildInMemoryTestsAndEmit()
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error listening to test_pricing_control: ${e.message}")
+            }
+
+            // 7. Attach real-time listener to `deleted_items_registry` for instant hiding of deleted tests/folders
+            try {
+                db.collection("deleted_items_registry").addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) {
+                        processDeletedItemsSnapshotInternal(snap)
+                        rebuildInMemoryTestsAndEmit()
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error listening to deleted_items_registry: ${e.message}")
+            }
+
+            // 8. Also listen to `admin_sync_registry/live_sync_signal` for broadcast sync triggers
+            try {
+                val syncSignalDocRef = db.collection("admin_sync_registry").document("live_sync_signal")
+                syncSignalDocRef.addSnapshotListener { signalSnap, err ->
+                    if (err == null && signalSnap != null && signalSnap.exists()) {
+                        val updatedTs = signalSnap.getLong("timestamp") ?: 0L
+                        val action = signalSnap.getString("lastAction") ?: "admin_broadcast"
+                        if (updatedTs > LocalEncryptedCacheManager.getLastSyncTimestamp()) {
+                            executeOneTimeServerSync(updatedTs, action)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error listening to live_sync_signal: ${e.message}")
+            }
         } catch (e: Exception) {
             android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
         }
@@ -6865,7 +7416,9 @@ class AppRepository(private val context: Context) {
         if (totalRewardForCompletedCycles > alreadyAwardedToday) {
             val deltaDiamonds = totalRewardForCompletedCycles - alreadyAwardedToday
             val nowMs = System.currentTimeMillis()
-            val newExact = (_userDiamondsExact.value + deltaDiamonds.toDouble()).coerceAtLeast(0.0)
+            lastLocalDiamondMutationMs = nowMs
+            val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+            val newExact = (baseExact + deltaDiamonds.toDouble()).coerceAtLeast(0.0)
             val newInt = newExact.toInt().coerceAtLeast(0)
 
             _userDiamondsExact.value = newExact
@@ -7351,19 +7904,30 @@ class AppRepository(private val context: Context) {
                 ?: doc.getString("merchant")
                 ?: "AceYourExam"
             ).trim().ifBlank { "AceYourExam" }
-        val baseDiamonds = (doc.getLong("baseDiamonds") ?: 100L).toInt().coerceAtLeast(1)
-        val baseRupees = (doc.getLong("baseRupees") ?: 49L).toInt().coerceAtLeast(1)
 
-        val rawPackages = (doc.get("diamondPackages") ?: doc.get("plans")) as? List<*>
+        fun extractPositiveInt(vararg keys: String): Int? {
+            for (k in keys) {
+                val raw = doc.get(k) ?: continue
+                val v = when (raw) {
+                    is Number -> raw.toDouble().toInt()
+                    is String -> raw.replace(Regex("[^0-9.]"), "").trim().toDoubleOrNull()?.toInt()
+                    else -> null
+                } ?: continue
+                if (v > 0) return v
+            }
+            return null
+        }
+
+        val rawPackages = (doc.get("diamondPackages") ?: doc.get("plans") ?: doc.get("packages")) as? List<*>
         val parsedPackages = rawPackages?.mapIndexedNotNull { idx, item ->
             val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
             val id = (map["id"] ?: "pack_${idx + 1}").toString().trim().ifBlank { "pack_${idx + 1}" }
-            val diamonds = when (val d = map["diamonds"] ?: map["diamondCount"] ?: map["amount"]) {
+            val diamonds = when (val d = map["diamonds"] ?: map["diamondCount"] ?: map["amount"] ?: map["baseDiamonds"]) {
                 is Number -> d.toInt()
                 is String -> d.replace(Regex("[^0-9]"), "").toIntOrNull() ?: 0
                 else -> 0
             }
-            val priceInr = when (val p = map["priceInr"] ?: map["price"] ?: map["rupees"] ?: map["cost"]) {
+            val priceInr = when (val p = map["priceInr"] ?: map["price"] ?: map["rupees"] ?: map["cost"] ?: map["baseRupees"]) {
                 is Number -> p.toInt()
                 is String -> p.replace(Regex("[^0-9.]"), "").toDoubleOrNull()?.toInt() ?: 0
                 else -> 0
@@ -7378,6 +7942,18 @@ class AppRepository(private val context: Context) {
                 )
             } else null
         }.orEmpty()
+
+        val firstPack = parsedPackages.firstOrNull()
+        val baseDiamonds = (
+            extractPositiveInt("baseDiamonds", "diamondRate", "diamondsPerPack", "diamonds", "defaultDiamonds")
+                ?: firstPack?.diamonds
+                ?: 100
+            ).coerceAtLeast(1)
+        val baseRupees = (
+            extractPositiveInt("baseRupees", "rupeeRate", "basePrice", "priceInRupees", "rupees", "price")
+                ?: firstPack?.priceInr
+                ?: 49
+            ).coerceAtLeast(1)
 
         val effectivePackages = if (parsedPackages.isNotEmpty()) {
             parsedPackages
@@ -7400,48 +7976,52 @@ class AppRepository(private val context: Context) {
     }
 
     fun startListeningToPaymentConfig() {
-        var primarySnap: com.google.firebase.firestore.DocumentSnapshot? = null
-        var fallbackSnap: com.google.firebase.firestore.DocumentSnapshot? = null
+        val configSnaps = java.util.concurrent.ConcurrentHashMap<String, com.google.firebase.firestore.DocumentSnapshot>()
 
         fun recomputePaymentConfig() {
-            val pCfg = primarySnap?.let { parsePaymentConfigDoc(it) }
-            val fCfg = fallbackSnap?.let { parsePaymentConfigDoc(it) }
-            val merged = when {
-                pCfg != null && fCfg != null -> PaymentConfig(
-                    adminUpiId = pCfg.adminUpiId.ifBlank { fCfg.adminUpiId },
-                    merchantName = if (pCfg.merchantName != "AceYourExam" || fCfg.merchantName.isBlank()) pCfg.merchantName else fCfg.merchantName,
-                    baseDiamonds = pCfg.baseDiamonds,
-                    baseRupees = pCfg.baseRupees,
-                    diamondPackages = if (pCfg.diamondPackages.isNotEmpty()) pCfg.diamondPackages else fCfg.diamondPackages
-                )
-                pCfg != null -> pCfg
-                fCfg != null -> fCfg
-                else -> null
-            }
-            if (merged != null) {
-                _paymentConfig.value = merged
-            }
+            val priorityKeys = listOf(
+                "app_settings/payment_config",
+                "payment_config/diamond_settings",
+                "app_directory/payment_config",
+                "settings/payment_config",
+                "settings/diamond_settings"
+            )
+            val configs = priorityKeys.mapNotNull { key -> configSnaps[key]?.let { parsePaymentConfigDoc(it) } }
+            if (configs.isEmpty()) return
+
+            val adminUpiId = configs.firstOrNull { it.adminUpiId.isNotBlank() }?.adminUpiId.orEmpty()
+            val merchantName = configs.firstOrNull { it.merchantName.isNotBlank() && it.merchantName != "AceYourExam" }?.merchantName
+                ?: configs.first().merchantName
+            val customRateCfg = configs.firstOrNull { it.baseDiamonds != 100 || it.baseRupees != 49 } ?: configs.first()
+            val customPackCfg = configs.firstOrNull { it.diamondPackages.isNotEmpty() } ?: customRateCfg
+
+            _paymentConfig.value = PaymentConfig(
+                adminUpiId = adminUpiId,
+                merchantName = merchantName,
+                baseDiamonds = customRateCfg.baseDiamonds,
+                baseRupees = customRateCfg.baseRupees,
+                diamondPackages = customPackCfg.diamondPackages
+            )
         }
 
-        try {
-            db.collection("app_settings").document("payment_config")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null && snap.exists()) {
-                        primarySnap = snap
-                        recomputePaymentConfig()
+        val docPaths = listOf(
+            "app_settings" to "payment_config",
+            "payment_config" to "diamond_settings",
+            "app_directory" to "payment_config",
+            "settings" to "payment_config",
+            "settings" to "diamond_settings"
+        )
+        for ((col, docId) in docPaths) {
+            try {
+                db.collection(col).document(docId)
+                    .addSnapshotListener { snap, err ->
+                        if (err == null && snap != null && snap.exists()) {
+                            configSnaps["$col/$docId"] = snap
+                            recomputePaymentConfig()
+                        }
                     }
-                }
-        } catch (_: Exception) {}
-
-        try {
-            db.collection("app_directory").document("payment_config")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null && snap.exists()) {
-                        fallbackSnap = snap
-                        recomputePaymentConfig()
-                    }
-                }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
     }
 
     private fun loadAccessExpiryFromPrefs(): Map<String, Long> {
@@ -7725,21 +8305,25 @@ class AppRepository(private val context: Context) {
             }
 
             val userUpdateMap = HashMap<String, Any>(entitlementMap)
+            val nowMs = System.currentTimeMillis()
             if (diamondPriceSpent > 0) {
-                userUpdateMap["diamonds"] = com.google.firebase.firestore.FieldValue.increment(-diamondPriceSpent.toLong())
+                // spendDiamonds(diamondPriceSpent) has already deducted the exact amount from _userDiamonds & _userDiamondsExact!
+                // Write the exact post-deduction balance instead of FieldValue.increment to prevent double-deduction or negative clamp to 0!
+                userUpdateMap["diamonds"] = _userDiamonds.value
                 userUpdateMap["diamondsExact"] = _userDiamondsExact.value
-                userUpdateMap["diamondsUpdatedAt"] = System.currentTimeMillis()
+                userUpdateMap["diamondsV3Reset"] = true
+                userUpdateMap["diamondsUpdatedAt"] = nowMs
+                entitlementMap["diamonds"] = _userDiamonds.value
+                entitlementMap["diamondsExact"] = _userDiamondsExact.value
+                entitlementMap["diamondsUpdatedAt"] = nowMs
             }
 
             if (uid.isNotBlank()) {
                 db.collection("users").document(uid).set(userUpdateMap, SetOptions.merge())
                 db.collection("students").document(uid).set(entitlementMap, SetOptions.merge())
             }
-            if (emailKey.isNotBlank()) {
+            if (isValidRealEmail(emailKey)) {
                 db.collection("user_access_control").document(emailKey).set(entitlementMap, SetOptions.merge())
-            }
-            if (uid.isNotBlank() && uid != emailKey) {
-                db.collection("user_access_control").document(uid).set(entitlementMap, SetOptions.merge())
             }
         } catch (_: Exception) {}
     }
@@ -7920,7 +8504,9 @@ class AppRepository(private val context: Context) {
     fun creditPurchasedDiamonds(diamondsToAdd: Int, packageId: String = "", priceInr: Int = 0) {
         if (diamondsToAdd <= 0) return
         val nowMs = System.currentTimeMillis()
-        val newExact = (_userDiamondsExact.value + diamondsToAdd.toDouble()).coerceAtLeast(0.0)
+        lastLocalDiamondMutationMs = nowMs
+        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+        val newExact = (baseExact + diamondsToAdd.toDouble()).coerceAtLeast(0.0)
         val newInt = newExact.toInt().coerceAtLeast(0)
         _userDiamondsExact.value = newExact
         _userDiamonds.value = newInt
@@ -7933,16 +8519,22 @@ class AppRepository(private val context: Context) {
 
         try {
             val uid = getEffectiveUserId()
-            db.collection("users").document(uid).set(
-                hashMapOf<String, Any>(
-                    "diamonds" to com.google.firebase.firestore.FieldValue.increment(diamondsToAdd.toLong()),
-                    "diamondsExact" to newExact,
-                    "diamondsUpdatedAt" to nowMs,
-                    "lastDiamondPurchaseAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
-                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-                ),
-                SetOptions.merge()
+            val emailKey = resolveCurrentEmailKey()
+            val diamondUpdate = hashMapOf<String, Any>(
+                "diamonds" to newInt,
+                "diamondsExact" to newExact,
+                "diamondsV3Reset" to true,
+                "diamondsUpdatedAt" to nowMs,
+                "lastDiamondPurchaseAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                "updatedAt" to nowMs
             )
+            if (uid.isNotBlank()) {
+                db.collection("users").document(uid).set(diamondUpdate, SetOptions.merge())
+                db.collection("students").document(uid).set(diamondUpdate, SetOptions.merge())
+            }
+            if (isValidRealEmail(emailKey)) {
+                db.collection("user_access_control").document(emailKey).set(diamondUpdate, SetOptions.merge())
+            }
         } catch (_: Exception) {}
     }
 
@@ -8028,7 +8620,30 @@ class AppRepository(private val context: Context) {
     }
 
     init {
-        // Priority 1: Immediately start listening to the folder/exam file system & payment config so the Home Screen populates right away
+        // Priority 0: Load local encrypted vault asynchronously on Dispatchers.IO so startup never blocks the 60 FPS Main UI thread!
+        repoScope.launch(Dispatchers.IO) {
+            try {
+                LocalEncryptedCacheManager.init(context)
+                val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
+                if (cachedBundle != null && cachedBundle.fileSystemNodes.isNotEmpty() && _fileSystemNodes.value.isEmpty()) {
+                    _fileSystemNodes.value = cachedBundle.fileSystemNodes
+                    _deletedItemsRegistrySet.value = cachedBundle.deletedItems
+                    _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
+                    if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty()) {
+                        FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
+                    }
+                    FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
+                    updateActiveExamCategories(cachedBundle.fileSystemNodes, _selectedGoalCategory.value)
+                    updateActiveSubjectCategories(cachedBundle.fileSystemNodes)
+                    _isHomeCatalogReady.value = true
+                    android.util.Log.d("AppRepository", "App initialized with ${cachedBundle.fileSystemNodes.size} folders and ${cachedBundle.approvedTests.size} tests from local encrypted vault!")
+                }
+            } catch (e: Throwable) {
+                android.util.Log.w("AppRepository", "Error loading encrypted cache: ${e.message}")
+            }
+        }
+
+        // Priority 1: Live Firestore listeners
         try {
             startListeningToFileSystem()
             startListeningToPaymentConfig()
@@ -8094,10 +8709,9 @@ class AppRepository(private val context: Context) {
             // Stagger non-critical background listeners so initial UI & folder rendering is 100% lag-free
             kotlinx.coroutines.delay(400L)
 
-            if (!prefs.getBoolean("has_assigned_sequential_uid", false)) {
+            if (!_isGuestMode.value || com.example.util.GoogleAuthHelper.isLoggedIn) {
                 try {
-                    val email = com.example.util.GoogleAuthHelper.signedInEmailState.value
-                        ?: com.example.util.GoogleAuthHelper.currentUser?.email
+                    val email = resolveCurrentEmailKey()
                     val authUid = com.example.util.GoogleAuthHelper.currentUser?.uid
                     resolveAndMigrateSequentialUid(
                         email = email,
@@ -8410,48 +9024,62 @@ class AppRepository(private val context: Context) {
                         }
                     }
                 }
-                db.collection("tests").addSnapshotListener { s, _ -> processAutoTestNotices("tests", s) }
-                db.collection("admin_submissions").addSnapshotListener { s, _ -> processAutoTestNotices("admin_submissions", s) }
+                // In-Memory Real-Time Notice Generator from local encrypted/cached tests & folders (0 Firestore reads!)
+                repoScope.launch(Dispatchers.Default) {
+                    FolderStructureSyncService.cachedApprovedTestItems.collect { testItems ->
+                        for (test in testItems) {
+                            val key = "auto_test_${test.id}"
+                            val examName = test.folderName.ifBlank { test.subject }.ifBlank { "Competitive Exam" }
+                            val totalQ = test.questions
+                            val durationMin = test.durationMinutes
+                            val timeMillis = System.currentTimeMillis() - 3600_000L
+                            val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(timeMillis))
+                            val detailsParts = mutableListOf<String>()
+                            if (examName.isNotBlank()) detailsParts.add("Folder: $examName")
+                            if (totalQ > 0) detailsParts.add("$totalQ Questions")
+                            if (durationMin > 0) detailsParts.add("$durationMin Mins")
+                            val desc = "New Test Uploaded: \"${test.title}\" (${detailsParts.joinToString(" • ")}). Open the exam folder to attempt now!"
 
-                val processAutoFolderNotices: (com.google.firebase.firestore.QuerySnapshot?) -> Unit = { snapshot ->
-                    if (snapshot != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            for (doc in snapshot.documents) {
-                                val isActive = doc.getBoolean("isActive") ?: doc.getBoolean("active") ?: true
-                                val isDeleted = doc.getBoolean("isDeleted") ?: doc.getBoolean("deleted") ?: false
-                                if (!isActive || isDeleted) continue
-                                val folderName = (doc.getString("name") ?: doc.getString("title") ?: doc.getString("folderName") ?: "").trim()
-                                if (folderName.isBlank()) continue
-                                val sectionName = (doc.getString("section") ?: doc.getString("category") ?: doc.getString("parentName") ?: "Exam Folder").trim()
-                                val timeMillis = try {
-                                    doc.getTimestamp("updatedAt")?.toDate()?.time
-                                        ?: doc.getTimestamp("createdAt")?.toDate()?.time
-                                        ?: (doc.get("updatedAt") as? Number)?.toLong()
-                                        ?: (doc.get("createdAt") as? Number)?.toLong()
-                                        ?: 0L
-                                } catch (_: Exception) { 0L }
-                                val effectiveTime = if (timeMillis > 0L) timeMillis else System.currentTimeMillis() - 7200_000L
-                                val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(effectiveTime))
-                                val key = "auto_folder_${doc.id}"
-                                val desc = "Exam Folder \"$folderName\" is available under $sectionName with updated test series, PYQs, and study materials."
-
-                                autoContentNoticesMap[key] = NoticeItem(
-                                    id = key,
-                                    title = "Folder Updated: $folderName",
-                                    date = dateStr,
-                                    category = "Folder",
-                                    description = desc,
-                                    isUrgent = false,
-                                    link = null,
-                                    timestampMillis = effectiveTime
-                                )
-                            }
-                            publishMergedNotices()
+                            autoContentNoticesMap[key] = NoticeItem(
+                                id = key,
+                                title = "New Test Live: ${test.title}",
+                                date = dateStr,
+                                category = "Test",
+                                description = desc,
+                                isUrgent = false,
+                                link = null,
+                                timestampMillis = timeMillis
+                            )
                         }
+                        publishMergedNotices()
                     }
                 }
-                db.collection("exam_folders").addSnapshotListener { s, _ -> processAutoFolderNotices(s) }
-                db.collection("folders").addSnapshotListener { s, _ -> processAutoFolderNotices(s) }
+
+                repoScope.launch(Dispatchers.Default) {
+                    _fileSystemNodes.collect { nodes ->
+                        for (node in nodes) {
+                            if (node.level > 3) continue
+                            val key = "auto_folder_${node.id}"
+                            val folderName = node.title
+                            val sectionName = node.sectionTitle.ifBlank { "Exam Folder" }
+                            val timeMillis = System.currentTimeMillis() - 7200_000L
+                            val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(timeMillis))
+                            val desc = "Exam Folder \"$folderName\" is available under $sectionName with updated test series, PYQs, and study materials."
+
+                            autoContentNoticesMap[key] = NoticeItem(
+                                id = key,
+                                title = "Folder Updated: $folderName",
+                                date = dateStr,
+                                category = "Folder",
+                                description = desc,
+                                isUrgent = false,
+                                link = null,
+                                timestampMillis = timeMillis
+                            )
+                        }
+                        publishMergedNotices()
+                    }
+                }
 
                 // Real-time Video Sessions listener
                 val processVideos: (com.google.firebase.firestore.QuerySnapshot?) -> Unit = { snapshot ->
@@ -8750,7 +9378,9 @@ class AppRepository(private val context: Context) {
         val unattemptedQuestionsCount = (enrichedRecord.totalQuestions - attemptedQuestionsCount).coerceAtLeast(0)
 
         val nowMs = System.currentTimeMillis()
-        val newExactDiamonds = (_userDiamondsExact.value + exactEarnedDiamonds).coerceAtLeast(0.0)
+        lastLocalDiamondMutationMs = nowMs
+        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+        val newExactDiamonds = (baseExact + exactEarnedDiamonds).coerceAtLeast(0.0)
         _userDiamondsExact.value = newExactDiamonds
         _userDiamonds.value = newExactDiamonds.toInt().coerceAtLeast(0)
         prefs.edit()

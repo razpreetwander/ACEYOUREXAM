@@ -167,13 +167,17 @@ object GoogleAuthHelper {
 
                         val user = authResult.user
                         if (user != null) {
+                            val cleanEmail = (user.email ?: fallbackEmail).trim().lowercase(Locale.ROOT)
                             val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: fallbackDisplayName
-                            val email = user.email ?: fallbackEmail
-                            val cleanHandle = if (email.isNotBlank()) "@" + email.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT) else "@user"
+                            val cleanHandle = if (cleanEmail.isNotBlank()) {
+                                "@" + cleanEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT)
+                            } else {
+                                "@user"
+                            }
 
                             // Pre-Login Access Control Gate (Rule 4)
                             val gateState = repository?.checkUserAccessGateFromServer(
-                                rawEmail = email,
+                                rawEmail = cleanEmail,
                                 rawUid = user.uid,
                                 rawHandle = cleanHandle
                             )
@@ -184,8 +188,8 @@ object GoogleAuthHelper {
                             }
 
                             _currentUserState.value = user
-                            saveGoogleSessionPrefs(context, email, displayName)
-                            _signedInEmailState.value = email
+                            saveGoogleSessionPrefs(context, cleanEmail, displayName, user.uid)
+                            _signedInEmailState.value = cleanEmail
 
                             Toast.makeText(context, "Welcome, $displayName!", Toast.LENGTH_SHORT).show()
                             repository?.onGoogleUserLoggedIn(user, cleanHandle, displayName)
@@ -194,11 +198,14 @@ object GoogleAuthHelper {
                         }
                     } catch (firebaseErr: Exception) {
                         Log.w(TAG, "Firebase token exchange failed, completing with Google ID token profile: ${firebaseErr.message}")
-                        val cleanHandle = "@" + fallbackEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT)
+                        val cleanEmail = fallbackEmail.trim().lowercase(Locale.ROOT)
+                        val cleanHandle = "@" + cleanEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT)
+                        val deterministicUid = "google_" + cleanEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9]"), "") + "_" + Math.abs(cleanEmail.hashCode()).toString().take(6)
 
                         // Pre-Login Access Control Gate (Rule 4)
                         val gateState = repository?.checkUserAccessGateFromServer(
-                            rawEmail = fallbackEmail,
+                            rawEmail = cleanEmail,
+                            rawUid = deterministicUid,
                             rawHandle = cleanHandle
                         )
                         if (gateState != null && gateState.isBlockedFromApp()) {
@@ -207,13 +214,14 @@ object GoogleAuthHelper {
                             return@launch
                         }
 
-                        saveGoogleSessionPrefs(context, fallbackEmail, fallbackDisplayName)
-                        _signedInEmailState.value = fallbackEmail
+                        saveGoogleSessionPrefs(context, cleanEmail, fallbackDisplayName, deterministicUid)
+                        _signedInEmailState.value = cleanEmail
                         Toast.makeText(context, "Welcome, $fallbackDisplayName!", Toast.LENGTH_SHORT).show()
                         repository?.onGoogleAccountFallbackLoggedIn(
-                            email = fallbackEmail,
+                            email = cleanEmail,
                             fallbackHandle = cleanHandle,
-                            displayName = fallbackDisplayName
+                            displayName = fallbackDisplayName,
+                            preferredUid = deterministicUid
                         )
                         onSuccess()
                         return@launch
@@ -245,13 +253,20 @@ object GoogleAuthHelper {
         }
     }
 
-    private fun saveGoogleSessionPrefs(context: Context, email: String, name: String) {
+    private fun saveGoogleSessionPrefs(context: Context, email: String, name: String, uid: String = "") {
         try {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val cleanEmail = email.trim().lowercase(Locale.ROOT)
+            val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_GOOGLE_EMAIL, email)
-                .putString(KEY_GOOGLE_NAME, name)
-                .apply()
+                .putString(KEY_GOOGLE_EMAIL, cleanEmail)
+                .putString("user_email", cleanEmail)
+                .putString("last_access_control_email", cleanEmail)
+                .putString(KEY_GOOGLE_NAME, name.trim())
+            if (uid.isNotBlank()) {
+                editor.putString("authenticated_user_uid", uid.trim())
+                editor.putString("local_user_uid", uid.trim())
+            }
+            editor.apply()
         } catch (_: Exception) {}
     }
 
@@ -311,7 +326,7 @@ object GoogleAuthHelper {
             .setTitle("Sign in with Google")
             .setView(layout)
             .setPositiveButton("Continue") { dialog, _ ->
-                val enteredEmail = input.text.toString().trim()
+                val enteredEmail = input.text.toString().trim().lowercase(Locale.ROOT)
                 if (enteredEmail.isBlank() || !enteredEmail.contains("@")) {
                     Toast.makeText(activity, "Please enter a valid Google email address.", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
@@ -371,18 +386,11 @@ object GoogleAuthHelper {
             try {
                 val user = currentUser
                 val uid = repository?.getEffectiveUserId() ?: user?.uid ?: ""
-                val email = _signedInEmailState.value ?: user?.email ?: ""
+                val email = (_signedInEmailState.value ?: user?.email ?: "").trim().lowercase(Locale.ROOT)
 
                 if (repository != null && (uid.isNotBlank() || email.isNotBlank())) {
                     try {
                         withContext(Dispatchers.IO) {
-                            val cleanEmail = email.trim()
-                            val lowercaseEmail = if (cleanEmail.isNotBlank() && cleanEmail.contains("@")) {
-                                cleanEmail.lowercase(Locale.ROOT)
-                            } else {
-                                "${uid.trim().lowercase(Locale.ROOT)}@gmail.com"
-                            }
-
                             val logoutData = hashMapOf<String, Any>(
                                 "aceYourExamLoggedIn" to false,
                                 "isLoggedIn" to false,
@@ -390,12 +398,16 @@ object GoogleAuthHelper {
                                 "lastLogoutAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                             )
 
-                            repository.db.collection("user_access_control").document(lowercaseEmail)
-                                .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
-                            repository.db.collection("students").document(uid)
-                                .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
-                            repository.db.collection("users").document(uid)
-                                .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
+                            if (email.isNotBlank() && email.contains("@")) {
+                                repository.db.collection("user_access_control").document(email)
+                                    .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
+                            }
+                            if (uid.isNotBlank()) {
+                                repository.db.collection("students").document(uid)
+                                    .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
+                                repository.db.collection("users").document(uid)
+                                    .set(logoutData, com.google.firebase.firestore.SetOptions.merge())
+                            }
                         }
                     } catch (syncErr: Exception) {
                         Log.w(TAG, "Logout sync notice: ${syncErr.message}")
@@ -409,6 +421,8 @@ object GoogleAuthHelper {
                         .edit()
                         .remove(KEY_GOOGLE_EMAIL)
                         .remove(KEY_GOOGLE_NAME)
+                        .remove("user_email")
+                        .remove("authenticated_user_uid")
                         .apply()
                 } catch (_: Exception) {}
                 try {
@@ -444,6 +458,8 @@ object GoogleAuthHelper {
                 .edit()
                 .remove(KEY_GOOGLE_EMAIL)
                 .remove(KEY_GOOGLE_NAME)
+                .remove("user_email")
+                .remove("authenticated_user_uid")
                 .apply()
         } catch (_: Exception) {}
         _currentUserState.value = null

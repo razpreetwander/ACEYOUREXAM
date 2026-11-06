@@ -55,7 +55,10 @@ data class MockTestQuestion(
     val textByLang: Map<String, String> = emptyMap(),
     val optionsByLang: Map<String, List<String>> = emptyMap(),
     val correctOptionIndex: Int = 0,
-    val explanationByLang: Map<String, String> = emptyMap()
+    val explanationByLang: Map<String, String> = emptyMap(),
+    val imageUrl: String = "",
+    val optionImages: List<String> = emptyList(),
+    val questionNumber: Int = 0
 ) {
     /**
      * Strictly retrieves the question text for target language.
@@ -125,6 +128,29 @@ data class MockTestQuestion(
         // If it's a general question without language tags, keep it available
         return true
     }
+
+    /**
+     * Strictly checks whether this question genuinely contains question text in [lang]
+     * without falling back to another language's text or misinterpreting option units/numbers.
+     */
+    fun hasExplicitLanguage(lang: String): Boolean {
+        val target = LanguageUtils.normalizeLanguage(lang)
+        val matchingText = textByLang.entries
+            .firstOrNull { LanguageUtils.matchesLanguage(it.key, target) }
+            ?.value
+            ?.trim()
+            .orEmpty()
+        if (matchingText.isNotEmpty() && !matchingText.matches(Regex("^Question \\d+$", RegexOption.IGNORE_CASE))) {
+            if (LanguageUtils.doesTextHaveScriptForLanguage(matchingText, target)) {
+                return true
+            }
+            // Allow purely numerical/symbolic math question only if no script of any language exists
+            if (!LanguageUtils.hasLatin(matchingText) && !LanguageUtils.hasIndicScript(matchingText)) {
+                return true
+            }
+        }
+        return false
+    }
 }
 
 enum class QuestionStatus {
@@ -171,8 +197,10 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             (currentConfig.testId == cleanRawKey || currentConfig.testId == cleanKey || currentConfig.testId == "firestore_$cleanKey") &&
             !_testState.value.isCompleted
         ) {
-            if (initialLanguage != null) {
+            if (initialLanguage != null && currentConfig.languages.any { LanguageUtils.matchesLanguage(it, initialLanguage) }) {
                 setLanguage(initialLanguage)
+            } else if (currentConfig.languages.isNotEmpty() && currentConfig.languages.none { LanguageUtils.matchesLanguage(it, _testState.value.currentLanguage) }) {
+                setLanguage(currentConfig.languages.first())
             }
             return
         }
@@ -237,7 +265,52 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             }
         }
 
-        // 1. Primary: Fetch strictly from 'admin_submissions' collection by document ID first
+        // 0a. Check in-memory test documents loaded during startup sync FIRST (0 Firestore reads + full metadata & exact languages!)
+        val inMemDoc = FolderStructureSyncService.inMemoryTestDocs.firstOrNull { d ->
+            (d.id.equals(cleanKey, ignoreCase = true) ||
+             d.id.equals(cleanRawKey, ignoreCase = true) ||
+             d.getString("id").equals(cleanKey, ignoreCase = true) ||
+             d.getString("testId").equals(cleanKey, ignoreCase = true) ||
+             d.getString("documentId").equals(cleanKey, ignoreCase = true) ||
+             d.getString("title").equals(cleanRawKey, ignoreCase = true)) &&
+            FolderStructureSyncService.isDocApproved(d)
+        }
+        if (inMemDoc != null) {
+            android.util.Log.d("MockTestEngine", "Found test $cleanKey in inMemoryTestDocs (0 Firestore reads!)")
+            processDoc(inMemDoc)
+            return
+        }
+
+        // 0b. Instant Encrypted Cache Check: 0 Firestore reads!
+        val cachedQs = LocalEncryptedCacheManager.getCachedMockQuestions(cleanKey)
+            ?: LocalEncryptedCacheManager.getCachedMockQuestions(cleanRawKey)
+        if (cachedQs != null && cachedQs.isNotEmpty()) {
+            android.util.Log.d("MockTestEngine", "Loaded ${cachedQs.size} questions directly from LocalEncryptedCache for test: $cleanKey (0 Firestore reads!)")
+            val cachedMeta = FolderStructureSyncService.cachedApprovedTestItems.value.firstOrNull {
+                it.id.equals(cleanKey, ignoreCase = true) ||
+                    it.id.equals(cleanRawKey, ignoreCase = true) ||
+                    it.alternateIds.any { alt -> alt.equals(cleanKey, ignoreCase = true) }
+            }
+            val detectedLangs = resolveSupportedLanguages(cachedQs, null)
+            val posMarks = cachedMeta?.positiveMarks?.takeIf { it > 0.0 } ?: 2.0
+            val negMarks = cachedMeta?.negativeMarks ?: 0.5
+            val durationSecs = (cachedMeta?.timeLimitMinutes?.takeIf { it > 0 } ?: 60) * 60
+            val cachedConfig = MockTestConfig(
+                testId = cleanKey,
+                title = cachedMeta?.title?.ifBlank { null } ?: cleanRawKey.ifBlank { cleanKey },
+                durationSeconds = durationSecs,
+                languages = detectedLangs,
+                marksPerCorrect = posMarks,
+                totalMarks = cachedMeta?.totalMarks?.takeIf { it > 0.0 } ?: (cachedQs.size * posMarks),
+                negativeMarks = negMarks,
+                hasNegativeMarking = cachedMeta?.hasNegativeMarking ?: (negMarks > 0.0),
+                questions = cachedQs
+            )
+            resumeOrStart(cachedConfig, initialLanguage)
+            return
+        }
+
+        // 1. Primary: Fetch strictly from 'admin_submissions' collection by document ID first (1 targeted read)
         db.collection("admin_submissions").document(cleanKey).get()
             .addOnSuccessListener { doc ->
                 if (doc.exists() && FolderStructureSyncService.isDocApproved(doc)) {
@@ -260,32 +333,31 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         val candidateFields = listOf("id", "documentId", "submissionId", "testId", "title", "testTitle", "paperName")
         fun tryNextField(index: Int) {
             if (index >= candidateFields.size) {
-                // Final scan of admin_submissions for matching ID/title among approved docs
-                db.collection("admin_submissions").get()
-                    .addOnSuccessListener { snap ->
-                        val matched = snap.documents.firstOrNull { d ->
-                            FolderStructureSyncService.isDocApproved(d) && (
-                                d.id.equals(cleanKey, ignoreCase = true) ||
-                                d.id.equals(rawKey, ignoreCase = true) ||
-                                d.getString("id").equals(cleanKey, ignoreCase = true) ||
-                                d.getString("documentId").equals(cleanKey, ignoreCase = true) ||
-                                d.getString("title").equals(rawKey, ignoreCase = true) ||
-                                d.getString("testTitle").equals(rawKey, ignoreCase = true) ||
-                                d.getString("paperName").equals(rawKey, ignoreCase = true)
-                            )
-                        }
-                        if (matched != null) {
-                            onFoundDoc(matched)
+                // Try targeted 1-doc read from 'tests' collection before fallback
+                db.collection("tests").document(cleanKey).get()
+                    .addOnSuccessListener { tDoc ->
+                        if (tDoc != null && tDoc.exists() && FolderStructureSyncService.isDocApproved(tDoc)) {
+                            onFoundDoc(tDoc)
                         } else {
-                            val fallbackQs = generateSampleQuestions(rawKey, "General")
-                            val emptyConfig = MockTestConfig(
-                                testId = rawKey,
-                                title = rawKey,
-                                durationSeconds = 60 * 60,
-                                languages = listOf("English", "Hindi"),
-                                questions = fallbackQs
-                            )
-                            resumeOrStart(emptyConfig, null)
+                            val inMem = FolderStructureSyncService.inMemoryTestDocs.firstOrNull { d ->
+                                FolderStructureSyncService.isDocApproved(d) && (
+                                    d.id.equals(cleanKey, ignoreCase = true) ||
+                                    d.id.equals(rawKey, ignoreCase = true)
+                                )
+                            }
+                            if (inMem != null) {
+                                onFoundDoc(inMem)
+                            } else {
+                                val fallbackQs = generateSampleQuestions(rawKey, "General")
+                                val emptyConfig = MockTestConfig(
+                                    testId = rawKey,
+                                    title = rawKey,
+                                    durationSeconds = 60 * 60,
+                                    languages = listOf("English", "Hindi"),
+                                    questions = fallbackQs
+                                )
+                                resumeOrStart(emptyConfig, null)
+                            }
                         }
                     }
                     .addOnFailureListener {
@@ -354,6 +426,8 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
 
         if (config != null) {
             if (config.questions.isNotEmpty()) {
+                LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, config.questions)
+                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, config.questions)
                 resumeOrStart(config, initialLanguage)
             } else {
                 // Check if questions are inside subcollection "questions"
@@ -363,7 +437,10 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                             val subQuestions = subSnap.documents.mapIndexed { idx, qDoc ->
                                 parseSingleQuestionMap(qDoc.data ?: emptyMap<String, Any>(), idx)
                             }
-                            val updatedConfig = config.copy(questions = subQuestions)
+                            val subLanguages = resolveSupportedLanguages(subQuestions, doc)
+                            LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, subQuestions)
+                            LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, subQuestions)
+                            val updatedConfig = config.copy(questions = subQuestions, languages = subLanguages)
                             resumeOrStart(updatedConfig, initialLanguage)
                         } else {
                             val fallbackQs = generateSampleQuestions(config.title, config.subject)
@@ -536,7 +613,12 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                         } catch (_: Exception) {}
                     }
 
-                    val savedLang = json.optString("language", chosenLang)
+                    val rawSavedLang = json.optString("language", chosenLang)
+                    val validSavedLang = if (config.languages.any { LanguageUtils.matchesLanguage(it, rawSavedLang) }) {
+                        config.languages.first { LanguageUtils.matchesLanguage(it, rawSavedLang) }
+                    } else {
+                        chosenLang
+                    }
                     resumedState = TestState(
                         testId = config.testId,
                         timeLeftSeconds = json.optInt("timeLeftSeconds", config.durationSeconds),
@@ -545,7 +627,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                         questionStatuses = statusesMap,
                         isPaused = false,
                         isCompleted = false,
-                        currentLanguage = savedLang
+                        currentLanguage = validSavedLang
                     )
                 }
             } catch (e: Exception) {
@@ -599,16 +681,51 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             val parsedQuestions = mutableListOf<MockTestQuestion>()
             val discoveredLanguages = mutableSetOf<String>()
 
-            // 1. Check for language-specific question arrays at root: e.g. questions_en, questions_hi, questions_pa
+            // 1. Check for language-specific question arrays at root across all 14+ supported languages
             val rootKeys = listOf(
-                "questions_en" to "English",
-                "questions_english" to "English",
-                "questionsEn" to "English",
-                "questions_hi" to "Hindi",
-                "questions_hindi" to "Hindi",
-                "questionsHi" to "Hindi",
-                "questions_pa" to "Punjabi",
-                "questions_punjabi" to "Punjabi"
+                "questions_en" to LanguageUtils.ENGLISH,
+                "questions_english" to LanguageUtils.ENGLISH,
+                "questionsEn" to LanguageUtils.ENGLISH,
+                "questions_hi" to LanguageUtils.HINDI,
+                "questions_hindi" to LanguageUtils.HINDI,
+                "questionsHi" to LanguageUtils.HINDI,
+                "questions_pa" to LanguageUtils.PUNJABI,
+                "questions_punjabi" to LanguageUtils.PUNJABI,
+                "questionsPa" to LanguageUtils.PUNJABI,
+                "questions_mr" to LanguageUtils.MARATHI,
+                "questions_marathi" to LanguageUtils.MARATHI,
+                "questionsMr" to LanguageUtils.MARATHI,
+                "questions_bn" to LanguageUtils.BENGALI,
+                "questions_bengali" to LanguageUtils.BENGALI,
+                "questionsBn" to LanguageUtils.BENGALI,
+                "questions_gu" to LanguageUtils.GUJARATI,
+                "questions_gujarati" to LanguageUtils.GUJARATI,
+                "questionsGu" to LanguageUtils.GUJARATI,
+                "questions_ta" to LanguageUtils.TAMIL,
+                "questions_tamil" to LanguageUtils.TAMIL,
+                "questionsTa" to LanguageUtils.TAMIL,
+                "questions_te" to LanguageUtils.TELUGU,
+                "questions_telugu" to LanguageUtils.TELUGU,
+                "questionsTe" to LanguageUtils.TELUGU,
+                "questions_kn" to LanguageUtils.KANNADA,
+                "questions_kannada" to LanguageUtils.KANNADA,
+                "questionsKn" to LanguageUtils.KANNADA,
+                "questions_ml" to LanguageUtils.MALAYALAM,
+                "questions_malayalam" to LanguageUtils.MALAYALAM,
+                "questionsMl" to LanguageUtils.MALAYALAM,
+                "questions_or" to LanguageUtils.ODIA,
+                "questions_od" to LanguageUtils.ODIA,
+                "questions_odia" to LanguageUtils.ODIA,
+                "questionsOr" to LanguageUtils.ODIA,
+                "questions_ur" to LanguageUtils.URDU,
+                "questions_urdu" to LanguageUtils.URDU,
+                "questionsUr" to LanguageUtils.URDU,
+                "questions_as" to LanguageUtils.ASSAMESE,
+                "questions_assamese" to LanguageUtils.ASSAMESE,
+                "questionsAs" to LanguageUtils.ASSAMESE,
+                "questions_sa" to LanguageUtils.SANSKRIT,
+                "questions_sanskrit" to LanguageUtils.SANSKRIT,
+                "questionsSa" to LanguageUtils.SANSKRIT
             )
 
             var foundRootLanguageArrays = false
@@ -616,11 +733,11 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 val list = doc.get(key) as? List<*>
                 if (!list.isNullOrEmpty()) {
                     foundRootLanguageArrays = true
-                    discoveredLanguages.add(langName)
                     list.forEachIndexed { idx, qObj ->
                         if (qObj is Map<*, *>) {
                             val parsed = parseSingleQuestionMap(qObj, idx, specificLang = langName)
                             parsedQuestions.add(parsed)
+                            discoveredLanguages.addAll(parsed.textByLang.keys)
                         }
                     }
                 }
@@ -658,9 +775,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                             if (qObj is Map<*, *>) {
                                 val parsed = parseSingleQuestionMap(qObj, idx, specificLang = null)
                                 parsedQuestions.add(parsed)
-                                parsed.specificLanguage?.let { discoveredLanguages.add(it) }
                                 discoveredLanguages.addAll(parsed.textByLang.keys)
-                                discoveredLanguages.addAll(parsed.optionsByLang.keys)
                             }
                         }
                         if (parsedQuestions.isNotEmpty()) break
@@ -674,9 +789,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                                 val map = (jsonValueToKotlin(obj) as? Map<String, Any?>) ?: continue
                                 val parsed = parseSingleQuestionMap(map, i, specificLang = null)
                                 parsedQuestions.add(parsed)
-                                parsed.specificLanguage?.let { discoveredLanguages.add(it) }
                                 discoveredLanguages.addAll(parsed.textByLang.keys)
-                                discoveredLanguages.addAll(parsed.optionsByLang.keys)
                             }
                             if (parsedQuestions.isNotEmpty()) break
                         } catch (_: Exception) {}
@@ -684,26 +797,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 }
             }
 
-            // Determine test languages list
-            val docLanguages = (doc.get("languages") as? List<*>)
-                ?.mapNotNull { LanguageUtils.normalizeLanguage(it?.toString()) }
-                ?: emptyList()
-
-            val combined = (docLanguages + discoveredLanguages)
-                .map { LanguageUtils.normalizeLanguage(it) }
-                .distinct()
-
-            val verifiedLanguages = combined.filter { lang ->
-                parsedQuestions.any { q -> q.getTextForLanguage(lang).isNotBlank() }
-            }
-
-            val finalLanguages = if (verifiedLanguages.isNotEmpty()) {
-                verifiedLanguages
-            } else if (parsedQuestions.any { LanguageUtils.hasDevanagari(it.getTextForLanguage("Hindi")) }) {
-                listOf(LanguageUtils.ENGLISH, LanguageUtils.HINDI)
-            } else {
-                listOf(LanguageUtils.ENGLISH)
-            }
+            val finalLanguages = resolveSupportedLanguages(parsedQuestions, doc, discoveredLanguages)
 
             val durationMinutesDoc = doc.getSafeLong("timeLimitMinutes", "durationMinutes", "duration", "timeLimit", "time")
             val durationSeconds = if (durationMinutesDoc != null && durationMinutesDoc > 0) {
@@ -784,6 +878,16 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 parsedQuestions
             }
 
+            // Strict sequential question order: NEVER shuffle questions.
+            // Sort by questionNumber ascending if present, otherwise preserve exact array index sequence.
+            val orderedQuestions = if (sanitizedQuestions.any { it.questionNumber > 0 }) {
+                sanitizedQuestions.sortedWith(
+                    compareBy<MockTestQuestion> { if (it.questionNumber > 0) it.questionNumber else Int.MAX_VALUE }
+                )
+            } else {
+                sanitizedQuestions
+            }
+
             val folderPath = (
                 doc.getString("fullFolderPath")
                     ?: doc.getString("shortFolderPath")
@@ -799,7 +903,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 title = resolvedTitle,
                 durationSeconds = durationSeconds,
                 languages = finalLanguages,
-                questions = sanitizedQuestions,
+                questions = orderedQuestions,
                 marksPerCorrect = marksPerCorrect,
                 negativeMarks = negativeMarks,
                 hasNegativeMarking = hasNegativeMarking,
@@ -817,13 +921,92 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         }
     }
 
+    /**
+     * Resolves the exact list of languages supported by a test strictly from the languages
+     * genuinely present in its question texts (supporting 1 to 14+ languages dynamically).
+     */
+    private fun resolveSupportedLanguages(
+        questions: List<MockTestQuestion>,
+        doc: DocumentSnapshot? = null,
+        discoveredLanguages: Set<String> = emptySet()
+    ): List<String> {
+        val standardOrder = LanguageUtils.ALL_SUPPORTED_LANGUAGES
+
+        val rawDocLanguages = buildList {
+            if (doc != null) {
+                (doc.get("languages") as? List<*>)?.forEach { item ->
+                    item?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        add(LanguageUtils.normalizeLanguage(it))
+                    }
+                }
+                listOf("language", "medium", "testLanguage", "defaultLanguage", "lang").forEach { key ->
+                    doc.getString(key)?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                        raw.split(",", "/", "|", "&").map { it.trim() }.filter { it.isNotEmpty() }.forEach { part ->
+                            add(LanguageUtils.normalizeLanguage(part))
+                        }
+                    }
+                }
+            }
+        }.distinct()
+
+        if (questions.isNotEmpty()) {
+            val allCandidateLangs = (
+                standardOrder +
+                questions.flatMap { it.textByLang.keys } +
+                discoveredLanguages +
+                rawDocLanguages
+            ).map { LanguageUtils.normalizeLanguage(it) }.distinct()
+
+            val verifiedFromQuestions = allCandidateLangs.filter { lang ->
+                questions.any { q -> q.hasExplicitLanguage(lang) }
+            }
+
+            if (verifiedFromQuestions.isNotEmpty()) {
+                return verifiedFromQuestions
+            }
+        }
+
+        if (rawDocLanguages.isNotEmpty()) {
+            return rawDocLanguages
+        }
+
+        return listOf(LanguageUtils.ENGLISH)
+    }
+
+    private fun extractFieldLanguageSuffix(fieldKey: String, prefixes: List<String>): String? {
+        val trimmed = fieldKey.trim()
+        val lower = trimmed.lowercase( java.util.Locale.ROOT )
+        for (prefix in prefixes) {
+            val pLower = prefix.lowercase(java.util.Locale.ROOT)
+            if (lower.startsWith("${pLower}_")) {
+                val token = lower.removePrefix("${pLower}_")
+                LanguageUtils.parseKnownLanguageToken(token)?.let { return it }
+            } else if (lower.startsWith(pLower) && lower.length > pLower.length) {
+                val remainder = trimmed.substring(prefix.length)
+                if (remainder.first().isUpperCase()) {
+                    LanguageUtils.parseKnownLanguageToken(remainder)?.let { return it }
+                }
+            } else if (lower.endsWith("_$pLower")) {
+                val token = lower.removeSuffix("_$pLower")
+                LanguageUtils.parseKnownLanguageToken(token)?.let { return it }
+            } else if (lower.endsWith(pLower) && lower.length > pLower.length) {
+                val token = lower.removeSuffix(pLower)
+                LanguageUtils.parseKnownLanguageToken(token)?.let { return it }
+            }
+        }
+        return null
+    }
+
     private fun parseSingleQuestionMap(
         qObj: Map<*, *>,
         index: Int,
         specificLang: String? = null
     ): MockTestQuestion {
         val rawId = (qObj["id"] ?: qObj["questionId"] ?: qObj["questionNumber"] ?: "q${index + 1}").toString()
-        val baseId = rawId.replace(Regex("(_en|_hi|_english|_hindi|_pa)$", RegexOption.IGNORE_CASE), "")
+        val baseId = rawId.replace(
+            Regex("(_en|_hi|_pa|_mr|_bn|_gu|_ta|_te|_kn|_ml|_or|_od|_ur|_as|_sa|_english|_hindi|_punjabi|_marathi|_bengali|_gujarati|_tamil|_telugu|_kannada|_malayalam|_odia|_urdu|_assamese|_sanskrit)$", RegexOption.IGNORE_CASE),
+            ""
+        )
         // Prioritize `section` / `sectionName` first so section tabs in active test screen reflect the exact question section
         val rawSubj = (
             qObj["section"]
@@ -837,52 +1020,127 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
 
         // Check if question explicitly defines its language
         val itemLang = specificLang
-            ?: qObj["language"]?.toString()
-            ?: qObj["lang"]?.toString()
-            ?: qObj["locale"]?.toString()
+            ?: qObj["language"]?.toString()?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            ?: qObj["lang"]?.toString()?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            ?: qObj["locale"]?.toString()?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
 
-        val itemSpecificLanguage = itemLang?.let { LanguageUtils.normalizeLanguage(it) }
+        val rawSpecificLanguage = itemLang?.let { LanguageUtils.normalizeLanguage(it) }
 
-        // Parse Question Text
-        val textMap = mutableMapOf<String, String>()
+        // Parse Question Text & Options & Explanations across 14+ languages dynamically
+        val textMap = LinkedHashMap<String, String>()
+        val optionsMap = LinkedHashMap<String, List<String>>()
+        val expMap = LinkedHashMap<String, String>()
+
+        fun addDetectedText(rawText: String, hintedLang: String? = null) {
+            val clean = rawText.trim()
+            if (clean.isEmpty() || clean.equals("null", ignoreCase = true) || clean.equals("undefined", ignoreCase = true)) return
+            val detected = LanguageUtils.detectScriptsInText(clean, hintedLang)
+            if (detected.isNotEmpty()) {
+                for (lang in detected) {
+                    val extracted = LanguageUtils.extractLanguageText(clean, lang).trim()
+                    if (extracted.isNotEmpty() && LanguageUtils.doesTextHaveScriptForLanguage(extracted, lang)) {
+                        textMap[lang] = extracted
+                    }
+                }
+            } else if (!LanguageUtils.hasLatin(clean) && !LanguageUtils.hasIndicScript(clean)) {
+                // Purely numerical/symbolic math expression with no letters of any script
+                if (textMap.isEmpty()) {
+                    val targetLang = hintedLang ?: rawSpecificLanguage ?: LanguageUtils.ENGLISH
+                    textMap[targetLang] = clean
+                }
+            }
+        }
+
         val textObj = qObj["text"] ?: qObj["question"] ?: qObj["questionText"] ?: qObj["question_text"] ?: qObj["title"]
-
         if (textObj is Map<*, *>) {
             textObj.forEach { (k, v) ->
                 val l = LanguageUtils.normalizeLanguage(k.toString())
-                textMap[l] = v.toString()
+                if (v is Map<*, *>) {
+                    val nestedQ = (v["question"] ?: v["text"] ?: v["questionText"])?.toString()?.trim().orEmpty()
+                    if (nestedQ.isNotEmpty()) addDetectedText(nestedQ, hintedLang = l)
+                } else {
+                    val str = v?.toString()?.trim().orEmpty()
+                    if (str.isNotEmpty() && !str.equals("null", ignoreCase = true)) {
+                        addDetectedText(str, hintedLang = l)
+                    }
+                }
             }
         } else if (textObj is String) {
-            val s = textObj.trim()
-            if (itemSpecificLanguage != null) {
-                textMap[itemSpecificLanguage] = s
-            } else {
-                textMap[LanguageUtils.ENGLISH] = LanguageUtils.extractLanguageText(s, LanguageUtils.ENGLISH)
-                if (LanguageUtils.hasDevanagari(s)) {
-                    textMap[LanguageUtils.HINDI] = LanguageUtils.extractLanguageText(s, LanguageUtils.HINDI)
-                }
-                if (LanguageUtils.hasGurmukhi(s)) {
-                    textMap[LanguageUtils.PUNJABI] = LanguageUtils.extractLanguageText(s, LanguageUtils.PUNJABI)
+            addDetectedText(textObj, hintedLang = rawSpecificLanguage)
+        }
+
+        // Also check nested translations / languages / multiLang map if present on qObj
+        listOf("translations", "languages", "multiLang", "languageData", "i18n").forEach { transKey ->
+            val transObj = qObj[transKey]
+            if (transObj is Map<*, *>) {
+                transObj.forEach { (langKey, langVal) ->
+                    val l = LanguageUtils.parseKnownLanguageToken(langKey?.toString())
+                        ?: LanguageUtils.normalizeLanguage(langKey?.toString())
+                    if (langVal is Map<*, *>) {
+                        val qStr = (langVal["question"] ?: langVal["questionText"] ?: langVal["text"])?.toString()?.trim().orEmpty()
+                        if (qStr.isNotEmpty()) addDetectedText(qStr, hintedLang = l)
+                    } else if (langVal is String && langVal.isNotBlank()) {
+                        addDetectedText(langVal, hintedLang = l)
+                    }
                 }
             }
         }
 
-        // Check separate fields like question_en, question_hi
-        qObj["question_en"]?.let { textMap[LanguageUtils.ENGLISH] = it.toString() }
-        qObj["question_english"]?.let { textMap[LanguageUtils.ENGLISH] = it.toString() }
-        qObj["questionEn"]?.let { textMap[LanguageUtils.ENGLISH] = it.toString() }
-        qObj["question_hi"]?.let { textMap[LanguageUtils.HINDI] = it.toString() }
-        qObj["question_hindi"]?.let { textMap[LanguageUtils.HINDI] = it.toString() }
-        qObj["questionHi"]?.let { textMap[LanguageUtils.HINDI] = it.toString() }
-        qObj["question_pa"]?.let { textMap[LanguageUtils.PUNJABI] = it.toString() }
+        // Scan all keys of qObj for language-specific question text fields (e.g. question_en, question_hi, question_pa, question_mr, question_bn, etc.)
+        val questionPrefixes = listOf("questionText", "question_text", "question", "text", "q")
+        for ((kObj, vObj) in qObj) {
+            val kStr = kObj?.toString()?.trim().orEmpty()
+            if (kStr.isEmpty() || vObj == null) continue
+            val matchedLang = extractFieldLanguageSuffix(kStr, questionPrefixes)
+            if (matchedLang != null && vObj is String) {
+                val s = vObj.trim()
+                if (s.isNotEmpty() && !s.equals("null", ignoreCase = true)) {
+                    addDetectedText(s, hintedLang = matchedLang)
+                }
+            }
+        }
+
+        // Determine effective specificLanguage: only set if single language
+        val itemSpecificLanguage = when {
+            textMap.size == 1 -> textMap.keys.first()
+            textMap.size > 1 -> null
+            else -> rawSpecificLanguage
+        }
 
         if (textMap.isEmpty()) {
-            textMap[LanguageUtils.ENGLISH] = "Question ${index + 1}"
+            val fallbackLang = itemSpecificLanguage ?: LanguageUtils.ENGLISH
+            textMap[fallbackLang] = "Question ${index + 1}"
         }
 
         // Parse Options
-        val optionsMap = mutableMapOf<String, List<String>>()
         val optsObj = qObj["options"] ?: qObj["choices"] ?: qObj["answers"] ?: qObj["optionsList"]
+
+        fun assignOptionListByDetectedScripts(rawList: List<String>, hintedLang: String? = null) {
+            val cleanList = rawList.map { it.trim() }
+            if (cleanList.all { it.isEmpty() || it.equals("null", ignoreCase = true) }) return
+            val joined = cleanList.joinToString("\n")
+            val detected = LanguageUtils.detectScriptsInText(joined, hintedLang)
+            if (detected.isNotEmpty()) {
+                for (lang in detected) {
+                    // Only add a language from options if the question text ALSO supports that language
+                    // (or if textMap is empty). This prevents English units/words in options like "15% Loss"
+                    // from adding English to a Punjabi/Hindi question!
+                    if (textMap.isNotEmpty() && !textMap.containsKey(lang)) {
+                        continue
+                    }
+                    optionsMap[lang] = cleanList.map { LanguageUtils.extractLanguageText(it, lang) }
+                }
+            }
+            if (hintedLang != null && textMap.containsKey(hintedLang) && !optionsMap.containsKey(hintedLang)) {
+                optionsMap[hintedLang] = cleanList.map { LanguageUtils.extractLanguageText(it, hintedLang) }
+            }
+            // Ensure every language in textMap gets options if options are script-neutral or shared (e.g. numbers, "15% Loss")
+            if (optionsMap.isEmpty() && textMap.isNotEmpty()) {
+                for (qLang in textMap.keys) {
+                    optionsMap[qLang] = cleanList
+                }
+            }
+        }
 
         if (optsObj is Map<*, *>) {
             val isOptionKeyMap = optsObj.keys.any { it.toString().uppercase() in listOf("A", "B", "C", "D", "1", "2", "3", "4", "OPTIONA", "OPTIONB") }
@@ -893,43 +1151,59 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                     if (v != null && optList.size < 4) optList.add(v.toString())
                 }
                 if (optList.isNotEmpty()) {
-                    if (itemSpecificLanguage != null) {
-                        optionsMap[itemSpecificLanguage] = optList
-                    } else {
-                        optionsMap[LanguageUtils.ENGLISH] = optList.map { LanguageUtils.extractLanguageText(it, LanguageUtils.ENGLISH) }
-                        if (optList.any { LanguageUtils.hasDevanagari(it) }) {
-                            optionsMap[LanguageUtils.HINDI] = optList.map { LanguageUtils.extractLanguageText(it, LanguageUtils.HINDI) }
-                        }
-                    }
+                    assignOptionListByDetectedScripts(optList, hintedLang = itemSpecificLanguage)
                 }
             } else {
                 optsObj.forEach { (k, v) ->
                     val l = LanguageUtils.normalizeLanguage(k.toString())
                     if (v is List<*>) {
-                        optionsMap[l] = v.map { it.toString() }
+                        val list = v.mapNotNull { it?.toString()?.trim() }.filter { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                        if (list.isNotEmpty()) {
+                            assignOptionListByDetectedScripts(list, hintedLang = l)
+                        }
                     }
                 }
             }
         } else if (optsObj is List<*>) {
             if (optsObj.firstOrNull() is Map<*, *>) {
-                val tempLangOpts = mutableMapOf<String, MutableList<String>>()
+                val tempLangOpts = LinkedHashMap<String, MutableList<String>>()
                 optsObj.forEach { optMap ->
                     if (optMap is Map<*, *>) {
                         optMap.forEach { (lang, text) ->
-                            val l = LanguageUtils.normalizeLanguage(lang.toString())
-                            tempLangOpts.getOrPut(l) { mutableListOf() }.add(text.toString())
+                            val str = text?.toString()?.trim().orEmpty()
+                            if (str.isNotEmpty() && !str.equals("null", ignoreCase = true)) {
+                                val l = LanguageUtils.normalizeLanguage(lang.toString())
+                                tempLangOpts.getOrPut(l) { mutableListOf() }.add(str)
+                            }
                         }
                     }
                 }
-                tempLangOpts.forEach { (k, v) -> optionsMap[k] = v }
+                tempLangOpts.forEach { (k, v) ->
+                    if (v.isNotEmpty()) assignOptionListByDetectedScripts(v, hintedLang = k)
+                }
             } else {
-                val strList = optsObj.map { it.toString() }
-                if (itemSpecificLanguage != null) {
-                    optionsMap[itemSpecificLanguage] = strList
-                } else {
-                    optionsMap[LanguageUtils.ENGLISH] = strList.map { LanguageUtils.extractLanguageText(it, LanguageUtils.ENGLISH) }
-                    if (strList.any { LanguageUtils.hasDevanagari(it) }) {
-                        optionsMap[LanguageUtils.HINDI] = strList.map { LanguageUtils.extractLanguageText(it, LanguageUtils.HINDI) }
+                val strList = optsObj.map { it?.toString()?.trim().orEmpty() }.filter { it.isNotEmpty() }
+                if (strList.isNotEmpty()) {
+                    assignOptionListByDetectedScripts(strList, hintedLang = itemSpecificLanguage)
+                }
+            }
+        }
+
+        // Check nested translations map for options & explanations
+        listOf("translations", "languages", "multiLang", "languageData", "i18n").forEach { transKey ->
+            val transObj = qObj[transKey]
+            if (transObj is Map<*, *>) {
+                transObj.forEach { (langKey, langVal) ->
+                    val l = LanguageUtils.parseKnownLanguageToken(langKey?.toString())
+                        ?: LanguageUtils.normalizeLanguage(langKey?.toString())
+                    if (langVal is Map<*, *>) {
+                        val oRaw = langVal["options"] ?: langVal["choices"]
+                        if (oRaw is List<*>) {
+                            val list = oRaw.mapNotNull { it?.toString()?.trim() }.filter { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                            if (list.isNotEmpty()) assignOptionListByDetectedScripts(list, hintedLang = l)
+                        }
+                        val eStr = (langVal["explanation"] ?: langVal["solution"])?.toString()?.trim().orEmpty()
+                        if (eStr.isNotEmpty() && !eStr.equals("null", ignoreCase = true)) expMap[l] = eStr
                     }
                 }
             }
@@ -943,25 +1217,59 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             val optD = qObj["optionD"] ?: qObj["option_d"] ?: qObj["option4"] ?: qObj["optD"] ?: qObj["opt4"] ?: qObj["d"] ?: qObj["D"]
             if (optA != null && optB != null) {
                 val list = listOfNotNull(optA.toString(), optB.toString(), optC?.toString(), optD?.toString())
-                if (itemSpecificLanguage != null) {
-                    optionsMap[itemSpecificLanguage] = list
-                } else {
-                    optionsMap[LanguageUtils.ENGLISH] = list
+                assignOptionListByDetectedScripts(list, hintedLang = itemSpecificLanguage)
+            }
+        }
+
+        // Dynamically scan all keys of qObj for language-specific option lists (e.g. options_en, options_hi, options_pa, options_mr, etc.)
+        val optionPrefixes = listOf("options", "choices", "answers")
+        for ((kObj, vObj) in qObj) {
+            val kStr = kObj?.toString()?.trim().orEmpty()
+            if (kStr.isEmpty() || vObj == null) continue
+            val matchedLang = extractFieldLanguageSuffix(kStr, optionPrefixes)
+            if (matchedLang != null && vObj is List<*>) {
+                val list = vObj.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() && !s.equals("null", true) } }
+                if (list.isNotEmpty()) {
+                    assignOptionListByDetectedScripts(list, hintedLang = matchedLang)
                 }
             }
         }
 
-        // Check options_en, options_hi, options_pa
-        (qObj["options_en"] as? List<*>)?.let { list -> optionsMap[LanguageUtils.ENGLISH] = list.map { it.toString() } }
-        (qObj["options_hi"] as? List<*>)?.let { list -> optionsMap[LanguageUtils.HINDI] = list.map { it.toString() } }
-        (qObj["options_pa"] as? List<*>)?.let { list -> optionsMap[LanguageUtils.PUNJABI] = list.map { it.toString() } }
+        // Individual language-specific option keys (optionA_<lang>..optionD_<lang>)
+        val langSuffixTokens = listOf("en", "english", "hi", "hindi", "pa", "pun", "punjabi", "mr", "marathi", "bn", "bengali", "gu", "gujarati", "ta", "tamil", "te", "telugu", "kn", "kannada", "ml", "malayalam", "or", "od", "odia", "ur", "urdu", "as", "assamese", "sa", "sanskrit")
+        for (tok in langSuffixTokens) {
+            val normLang = LanguageUtils.normalizeLanguage(tok)
+            if (!textMap.containsKey(normLang)) continue
+            val capTok = tok.replaceFirstChar { it.uppercase() }
+            val oA = qObj["optionA_$tok"] ?: qObj["optionA$capTok"] ?: qObj["option_a_$tok"]
+            val oB = qObj["optionB_$tok"] ?: qObj["optionB$capTok"] ?: qObj["option_b_$tok"]
+            if (oA != null && oB != null) {
+                val oC = qObj["optionC_$tok"] ?: qObj["optionC$capTok"] ?: qObj["option_c_$tok"]
+                val oD = qObj["optionD_$tok"] ?: qObj["optionD$capTok"] ?: qObj["option_d_$tok"]
+                val list = listOfNotNull(oA.toString(), oB.toString(), oC?.toString(), oD?.toString())
+                assignOptionListByDetectedScripts(list, hintedLang = normLang)
+            }
+        }
 
         if (optionsMap.isEmpty()) {
-            optionsMap[LanguageUtils.ENGLISH] = listOf("Option A", "Option B", "Option C", "Option D")
+            val defaultLangs = if (textMap.isNotEmpty()) textMap.keys else setOf(itemSpecificLanguage ?: LanguageUtils.ENGLISH)
+            for (l in defaultLangs) {
+                optionsMap[l] = listOf("Option A", "Option B", "Option C", "Option D")
+            }
+        } else {
+            // Ensure every language in textMap also has options mapped if only one option list was provided
+            val firstOptList = optionsMap.values.first()
+            for (qLang in textMap.keys) {
+                if (!optionsMap.containsKey(qLang)) {
+                    optionsMap[qLang] = firstOptList.map { LanguageUtils.extractLanguageText(it, qLang) }
+                }
+            }
         }
 
         // Parse Correct Option Index
-        val rawCorrect = qObj["correctOptionIndex"]
+        val rawCorrect = qObj["correctAnswerIndex"]
+            ?: qObj["correctAnswerLetter"]
+            ?: qObj["correctOptionIndex"]
             ?: qObj["correctOption"]
             ?: qObj["correct_option"]
             ?: qObj["correctAnswer"]
@@ -1000,7 +1308,6 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         }
 
         // Parse Explanation / Solution
-        val expMap = mutableMapOf<String, String>()
         val expObj = qObj["explanation"]
             ?: qObj["solution"]
             ?: qObj["answerExplanation"]
@@ -1012,29 +1319,81 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             expObj.forEach { (k, v) ->
                 val l = LanguageUtils.normalizeLanguage(k.toString())
                 val str = v?.toString()?.trim().orEmpty()
-                if (str.isNotEmpty()) expMap[l] = str
+                if (str.isNotEmpty() && !str.equals("null", ignoreCase = true)) expMap[l] = str
             }
         } else if (expObj is String) {
             val expStr = expObj.trim()
-            if (expStr.isNotEmpty()) {
-                if (itemSpecificLanguage != null) {
+            if (expStr.isNotEmpty() && !expStr.equals("null", ignoreCase = true)) {
+                val expScripts = LanguageUtils.detectScriptsInText(expStr)
+                if (expScripts.isNotEmpty()) {
+                    for (lang in expScripts) {
+                        expMap[lang] = LanguageUtils.extractLanguageText(expStr, lang)
+                    }
+                } else if (itemSpecificLanguage != null) {
                     expMap[itemSpecificLanguage] = expStr
                 } else {
-                    expMap[LanguageUtils.ENGLISH] = LanguageUtils.extractLanguageText(expStr, LanguageUtils.ENGLISH)
-                    if (LanguageUtils.hasDevanagari(expStr)) {
-                        expMap[LanguageUtils.HINDI] = LanguageUtils.extractLanguageText(expStr, LanguageUtils.HINDI)
+                    for (qLang in textMap.keys) {
+                        expMap[qLang] = expStr
                     }
                 }
             }
         }
-        (qObj["explanation_en"] ?: qObj["solution_en"] ?: qObj["explanationEn"])?.let {
-            val s = it.toString().trim()
-            if (s.isNotEmpty()) expMap[LanguageUtils.ENGLISH] = s
+        val expPrefixes = listOf("explanation", "solution", "rationale", "hint")
+        for ((kObj, vObj) in qObj) {
+            val kStr = kObj?.toString()?.trim().orEmpty()
+            if (kStr.isEmpty() || vObj == null) continue
+            val matchedLang = extractFieldLanguageSuffix(kStr, expPrefixes)
+            if (matchedLang != null && vObj is String) {
+                val s = vObj.trim()
+                if (s.isNotEmpty() && !s.equals("null", ignoreCase = true)) {
+                    expMap[matchedLang] = s
+                }
+            }
         }
-        (qObj["explanation_hi"] ?: qObj["solution_hi"] ?: qObj["explanationHi"])?.let {
-            val s = it.toString().trim()
-            if (s.isNotEmpty()) expMap[LanguageUtils.HINDI] = s
+
+        // Parse Question Image URL: imageUrl, fallback to questionImageUrl or image
+        val imageUrl = (
+            qObj["imageUrl"]
+                ?: qObj["questionImageUrl"]
+                ?: qObj["image"]
+                ?: qObj["questionImage"]
+                ?: qObj["img"]
+                ?: qObj["pic"]
+                ?: qObj["photo"]
+            )?.toString()?.trim().orEmpty()
+
+        // Parse Option Images (List of 4 strings for Options A, B, C, D)
+        val parsedOptionImages = mutableListOf<String>()
+        val rawOptionImages = qObj["optionImages"] ?: qObj["optionImageUrls"] ?: qObj["choiceImages"]
+        if (rawOptionImages is List<*>) {
+            rawOptionImages.forEach { img ->
+                parsedOptionImages.add(img?.toString()?.trim().orEmpty())
+            }
+        } else if (rawOptionImages is Map<*, *>) {
+            listOf("A", "B", "C", "D").forEach { k ->
+                val v = rawOptionImages[k] ?: rawOptionImages[k.lowercase()] ?: rawOptionImages["option$k"] ?: rawOptionImages["option_$k"]
+                parsedOptionImages.add(v?.toString()?.trim().orEmpty())
+            }
         }
+
+        if (parsedOptionImages.isEmpty()) {
+            val optAImg = (qObj["optionA_image"] ?: qObj["optionAImageUrl"] ?: qObj["optionAImage"] ?: qObj["option1_image"] ?: qObj["optAImage"] ?: qObj["option_a_image"])?.toString()?.trim().orEmpty()
+            val optBImg = (qObj["optionB_image"] ?: qObj["optionBImageUrl"] ?: qObj["optionBImage"] ?: qObj["option2_image"] ?: qObj["optBImage"] ?: qObj["option_b_image"])?.toString()?.trim().orEmpty()
+            val optCImg = (qObj["optionC_image"] ?: qObj["optionCImageUrl"] ?: qObj["optionCImage"] ?: qObj["option3_image"] ?: qObj["optCImage"] ?: qObj["option_c_image"])?.toString()?.trim().orEmpty()
+            val optDImg = (qObj["optionD_image"] ?: qObj["optionDImageUrl"] ?: qObj["optionDImage"] ?: qObj["option4_image"] ?: qObj["optDImage"] ?: qObj["option_d_image"])?.toString()?.trim().orEmpty()
+            if (optAImg.isNotBlank() || optBImg.isNotBlank() || optCImg.isNotBlank() || optDImg.isNotBlank()) {
+                parsedOptionImages.add(optAImg)
+                parsedOptionImages.add(optBImg)
+                parsedOptionImages.add(optCImg)
+                parsedOptionImages.add(optDImg)
+            }
+        }
+
+        val questionNumber = (qObj["questionNumber"] as? Number)?.toInt()
+            ?: (qObj["qNumber"] as? Number)?.toInt()
+            ?: (qObj["number"] as? Number)?.toInt()
+            ?: (qObj["order"] as? Number)?.toInt()
+            ?: (index + 1)
 
         return MockTestQuestion(
             id = rawId,
@@ -1044,7 +1403,10 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             textByLang = textMap,
             optionsByLang = optionsMap,
             correctOptionIndex = correctOptionIndex,
-            explanationByLang = expMap
+            explanationByLang = expMap,
+            imageUrl = imageUrl,
+            optionImages = parsedOptionImages,
+            questionNumber = questionNumber
         )
     }
 
@@ -1057,41 +1419,83 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         val questions = List(qArray.length()) { i ->
             val qJson = qArray.getJSONObject(i)
 
-            val textJson = qJson.getJSONObject("text")
+            val textJson = qJson.optJSONObject("text") ?: JSONObject()
             val textMap = mutableMapOf<String, String>()
             textJson.keys().forEach { k ->
                 textMap[LanguageUtils.normalizeLanguage(k)] = textJson.getString(k)
             }
 
-            val optsJson = qJson.getJSONObject("options")
+            val optsJson = qJson.optJSONObject("options") ?: JSONObject()
             val optsMap = mutableMapOf<String, List<String>>()
             optsJson.keys().forEach { lang ->
                 val arr = optsJson.getJSONArray(lang)
                 optsMap[LanguageUtils.normalizeLanguage(lang)] = List(arr.length()) { arr.getString(it) }
             }
 
-            val expJson = qJson.getJSONObject("explanation")
+            val expJson = qJson.optJSONObject("explanation") ?: JSONObject()
             val expMap = mutableMapOf<String, String>()
             expJson.keys().forEach { k ->
                 expMap[LanguageUtils.normalizeLanguage(k)] = expJson.getString(k)
             }
 
-            val qId = qJson.getString("id")
+            val qId = qJson.optString("id", "q${i + 1}")
+            val qImg = qJson.optString("imageUrl", qJson.optString("questionImageUrl", qJson.optString("image", "")))
+            val optImgArr = qJson.optJSONArray("optionImages") ?: qJson.optJSONArray("optionImageUrls")
+            val optImgs = mutableListOf<String>()
+            if (optImgArr != null) {
+                for (j in 0 until optImgArr.length()) optImgs.add(optImgArr.optString(j, ""))
+            }
+            val qNum = qJson.optInt("questionNumber", i + 1)
+
             MockTestQuestion(
                 id = qId,
                 baseId = qId,
-                subject = qJson.getString("subject"),
+                subject = qJson.optString("subject", "General"),
                 specificLanguage = null,
                 textByLang = textMap,
                 optionsByLang = optsMap,
-                correctOptionIndex = qJson.getInt("correctOptionIndex"),
-                explanationByLang = expMap
+                correctOptionIndex = when {
+                    qJson.has("correctAnswerIndex") -> qJson.optInt("correctAnswerIndex", 0)
+                    qJson.has("correctAnswerLetter") -> {
+                        when (qJson.optString("correctAnswerLetter").trim().uppercase()) {
+                            "A", "1" -> 0
+                            "B", "2" -> 1
+                            "C", "3" -> 2
+                            "D", "4" -> 3
+                            else -> 0
+                        }
+                    }
+                    qJson.has("correctOptionIndex") -> qJson.optInt("correctOptionIndex", 0)
+                    qJson.has("correctAnswer") -> {
+                        val s = qJson.optString("correctAnswer").trim().uppercase()
+                        when (s) {
+                            "A", "1" -> 0
+                            "B", "2" -> 1
+                            "C", "3" -> 2
+                            "D", "4" -> 3
+                            else -> qJson.optInt("correctAnswer", 0)
+                        }
+                    }
+                    else -> 0
+                },
+                explanationByLang = expMap,
+                imageUrl = qImg,
+                optionImages = optImgs,
+                questionNumber = qNum
             )
+        }
+
+        val orderedQuestions = if (questions.any { it.questionNumber > 0 }) {
+            questions.sortedWith(
+                compareBy<MockTestQuestion> { if (it.questionNumber > 0) it.questionNumber else Int.MAX_VALUE }
+            )
+        } else {
+            questions
         }
 
         val marksPerQ = root.optDouble("marksPerCorrect", root.optDouble("marksPerQuestion", 1.0))
         val negMarks = root.optDouble("negativeMarks", root.optDouble("negativeMarking", 0.0))
-        val totalMarks = root.optDouble("totalMarks", questions.size * marksPerQ)
+        val totalMarks = root.optDouble("totalMarks", orderedQuestions.size * marksPerQ)
         val testType = root.optString("testType", root.optString("type", "Mock Test"))
         val subject = root.optString("subject", "General")
 
@@ -1100,7 +1504,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             title = root.getString("title"),
             durationSeconds = root.getInt("durationSeconds"),
             languages = languages,
-            questions = questions,
+            questions = orderedQuestions,
             marksPerCorrect = marksPerQ,
             negativeMarks = negMarks,
             totalMarks = totalMarks,
@@ -1111,12 +1515,19 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
 
     /**
      * Changes language dynamically:
+     * - Validates against config.languages so unavailable languages can never become active
      * - Re-filters questions strictly for the chosen language
      * - Preserves student's answers seamlessly across languages
      */
     fun setLanguage(lang: String) {
-        val canonical = LanguageUtils.normalizeLanguage(lang)
+        val rawCanonical = LanguageUtils.normalizeLanguage(lang)
         val config = _testConfig.value
+        val canonical = if (config != null && config.languages.isNotEmpty()) {
+            config.languages.firstOrNull { LanguageUtils.matchesLanguage(it, rawCanonical) }
+                ?: config.languages.first()
+        } else {
+            rawCanonical
+        }
         if (config != null) {
             val currentQ = _activeQuestions.value.getOrNull(_testState.value.currentQuestionIndex)
             val filtered = config.getQuestionsForLanguage(canonical)
@@ -1322,8 +1733,14 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
 
     fun restartTest(selectedLanguage: String? = null) {
         val config = _testConfig.value ?: return
-        val chosenLang = selectedLanguage ?: _testState.value.currentLanguage.ifEmpty { config.languages.firstOrNull() ?: "English" }
-        val canonical = LanguageUtils.normalizeLanguage(chosenLang)
+        val rawChosen = selectedLanguage ?: _testState.value.currentLanguage.ifEmpty { config.languages.firstOrNull() ?: "English" }
+        val rawCanonical = LanguageUtils.normalizeLanguage(rawChosen)
+        val canonical = if (config.languages.isNotEmpty()) {
+            config.languages.firstOrNull { LanguageUtils.matchesLanguage(it, rawCanonical) }
+                ?: config.languages.first()
+        } else {
+            rawCanonical
+        }
 
         val filtered = config.getQuestionsForLanguage(canonical)
         _activeQuestions.value = filtered

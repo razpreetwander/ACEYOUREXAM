@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -58,6 +59,7 @@ fun LessonScreen(
     val examList by repository.examCategoriesFlow.collectAsState()
     val fileSystemNodes by repository.fileSystemNodes.collectAsState()
     val subjectList by repository.subjectCategoriesFlow.collectAsState()
+    val isHomeCatalogReady by repository.isHomeCatalogReady.collectAsState()
     val unlockedFolderIds by repository.unlockedFolderIds.collectAsState()
     val purchasedTestIds by repository.purchasedTestIds.collectAsState()
     val isAllUnlocked by repository.unlockAllTests.collectAsState()
@@ -73,6 +75,20 @@ fun LessonScreen(
     var rootNodeToUnlock by remember { mutableStateOf<com.example.data.FileSystemNode?>(null) }
     var rootPendingActionAfterUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showHomeDiamondStore by remember { mutableStateOf(false) }
+    var hasRequestedFallbackSync by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isHomeCatalogReady) {
+        if (isHomeCatalogReady && examList.isEmpty() && subjectList.isEmpty() && !hasRequestedFallbackSync) {
+            hasRequestedFallbackSync = true
+            repository.forceServerSync()
+        }
+    }
+
+    val isInitialLoading = !isHomeCatalogReady || (examList.isEmpty() && subjectList.isEmpty() && fileSystemNodes.isEmpty() && !hasRequestedFallbackSync)
+    if (isInitialLoading) {
+        YouTubeStyleHomeSkeleton()
+        return
+    }
 
     if (rootNodeToUnlock != null) {
         val node = rootNodeToUnlock!!
@@ -1599,3 +1615,190 @@ fun UniversityDegreeCard(
         }
     }
 }
+
+@Composable
+fun YouTubeStyleHomeSkeleton() {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "yt_home_shimmer")
+    val translateAnim by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1200f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 1150,
+                easing = androidx.compose.animation.core.LinearEasing
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "yt_home_shimmer_x"
+    )
+
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFFE2E8F0),
+            Color(0xFFF8FAFC),
+            Color(0xFFE2E8F0)
+        ),
+        start = androidx.compose.ui.geometry.Offset(translateAnim - 400f, translateAnim - 400f),
+        end = androidx.compose.ui.geometry.Offset(translateAnim, translateAnim)
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AceBackground)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // 1. Hero Banner Skeleton
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(172.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(shimmerBrush)
+        )
+
+        // 2. 4-Category Goal Selector Skeleton
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.White)
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            repeat(4) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(shimmerBrush)
+                )
+            }
+        }
+
+        // 3. Government & Competitive Exams Section Skeleton (2x2 Grid)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            shadowElevation = 2.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(210.dp)
+                        .height(20.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(shimmerBrush)
+                )
+                repeat(2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        repeat(2) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFFF8FAFC))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(shimmerBrush)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.85f)
+                                        .height(15.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(shimmerBrush)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.55f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(shimmerBrush)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Subject Wise Study Matrix Skeleton (3x2 Grid)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            shadowElevation = 2.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(190.dp)
+                        .height(20.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(shimmerBrush)
+                )
+                repeat(2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        repeat(3) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFFF8FAFC))
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(shimmerBrush)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.8f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(shimmerBrush)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Daily Study Target Skeleton
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(shimmerBrush)
+        )
+    }
+}
+

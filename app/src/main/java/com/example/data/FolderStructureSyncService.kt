@@ -31,6 +31,16 @@ object FolderStructureSyncService {
     @Volatile
     var liveDeletedRegistryIds: Set<String> = emptySet()
 
+    @Volatile
+    var inMemoryTestDocs: List<DocumentSnapshot> = emptyList()
+
+    private val _cachedApprovedTestItems = kotlinx.coroutines.flow.MutableStateFlow<List<TestItem>>(emptyList())
+    val cachedApprovedTestItems: kotlinx.coroutines.flow.StateFlow<List<TestItem>> = _cachedApprovedTestItems
+
+    fun updateCachedTests(tests: List<TestItem>) {
+        _cachedApprovedTestItems.value = tests
+    }
+
     val KNOWN_COMPETITIVE_EXAM_SLUGS = setOf(
         "ssc", "ssc_cgl", "ssc_chsl", "ssc_mts", "ssc_gd", "ssc_cpo", "ssc_steno",
         "police", "punjab_police", "chandigarh_police", "delhi_police", "up_police", "haryana_police", "rajasthan_police", "bihar_police", "mp_police",
@@ -109,7 +119,31 @@ object FolderStructureSyncService {
         "folder_structure",
         "master_tree",
         "manifest",
-        "deleted_folders"
+        "deleted_folders",
+        "sub_exam",
+        "sub_exams",
+        "subexam",
+        "subexams",
+        "sub_folder",
+        "sub_folders",
+        "subfolder",
+        "subfolders",
+        "folder_type",
+        "folder_types",
+        "foldertype",
+        "foldertypes",
+        "sub_series",
+        "subseries",
+        "sub_category",
+        "sub_categories",
+        "subcategory",
+        "subcategories",
+        "exam",
+        "exams",
+        "folder",
+        "folders",
+        "level",
+        "levels"
     )
 
     private val SECTION_CONTAINER_WORDS = setOf(
@@ -120,7 +154,8 @@ object FolderStructureSyncService {
     /**
      * Checks whether a segment or path is a top-level section container
      * (`"Competitive"`, `"Government & Competitive Exams"` / `govt_exams`,
-     * `"Subject Wise Study Matrix"` / `subject_study`, etc.) rather than an actual exam or subject folder.
+     * `"Subject Wise Study Matrix"` / `subject_study`, `"Sub Exam"` / `subExams`, etc.)
+     * rather than an actual exam or subject folder.
      */
     fun isSectionContainerSegment(segment: String?): Boolean {
         if (segment.isNullOrBlank()) return true
@@ -241,8 +276,8 @@ object FolderStructureSyncService {
 
     /**
      * Strips section/container segments (`Competitive`, `Government & Competitive Exams`,
-     * `Subject Wise Study Matrix`, `Subject Wise`, etc.) regardless of order and returns
-     * the clean list of meaningful folder segments. Returns `emptyList()` if the path
+     * `Subject Wise Study Matrix`, `Sub Exam`, etc.) regardless of order and returns
+     * the clean deduplicated list of meaningful folder segments. Returns `emptyList()` if the path
      * consists solely of section container segments.
      */
     fun extractMeaningfulSegments(rawPath: String?): List<String> {
@@ -254,7 +289,17 @@ object FolderStructureSyncService {
             .split("/")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-        return rawSegments.filterNot { isSectionContainerSegment(it) }
+            .filterNot { isSectionContainerSegment(it) }
+
+        val deduplicated = ArrayList<String>(rawSegments.size)
+        val seenNormSlugs = HashSet<String>()
+        for (seg in rawSegments) {
+            val norm = normalizeLeafFolderSlug(cleanSlug(seg))
+            if (norm.isNotEmpty() && seenNormSlugs.add(norm)) {
+                deduplicated.add(seg)
+            }
+        }
+        return deduplicated
     }
 
     /**
@@ -340,15 +385,37 @@ object FolderStructureSyncService {
 
         val pathSegsList = (doc.get("pathSegments") as? List<*>)
             ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            ?.filterNot { isSectionContainerSegment(it) }
+            ?.let { extractMeaningfulSegments(it.joinToString("/")) }
             .orEmpty()
         if (pathSegsList.isNotEmpty()) candidateDisplayLists.add(pathSegsList)
+
+        val fsPathFields = listOf(
+            doc.getString("folderFirestorePath"),
+            doc.getString("firestorePath"),
+            doc.getString("categoryFirestorePath")
+        )
+        for (fp in fsPathFields) {
+            val fsSlugs = extractHierarchySlugsFromFirestorePath(fp)
+            if (fsSlugs.isNotEmpty()) {
+                val displayFromFs = fsSlugs.map { slug ->
+                    when (normalizeLeafFolderSlug(slug)) {
+                        "mock_tests" -> "Mock Test"
+                        "practice_tests" -> "Short Practice Set"
+                        "pyq" -> "PYQ"
+                        "study_notes" -> "Study Notes"
+                        else -> slug.replace("_", " ").uppercase(Locale.ROOT)
+                    }
+                }
+                candidateDisplayLists.add(displayFromFs)
+            }
+        }
 
         val examField = (
             doc.getString("examName")
                 ?: doc.getString("exam")
                 ?: doc.getString("mainExam")
                 ?: doc.getString("subjectName")
+                ?: doc.getString("subject")
                 ?: ""
             ).trim()
         val subExamField = (
@@ -365,40 +432,46 @@ object FolderStructureSyncService {
             ).trim()
         val subSeriesField = (
             doc.getString("subSeries")
-                ?: doc.getString("seriesName")
                 ?: ""
             ).trim()
 
         val comboDisplay = mutableListOf<String>()
-        if (examField.isNotBlank() && !isSectionContainerSegment(examField)) {
-            comboDisplay.add(examField)
+        val comboSeenSlugs = HashSet<String>()
+        fun addUniqueSegment(seg: String) {
+            val trimmed = seg.trim()
+            if (trimmed.isBlank() || isSectionContainerSegment(trimmed)) return
+            val norm = normalizeLeafFolderSlug(cleanSlug(trimmed))
+            if (norm.isNotEmpty() && comboSeenSlugs.add(norm)) {
+                comboDisplay.add(trimmed)
+            }
         }
-        if (subExamField.isNotBlank() &&
-            !isSectionContainerSegment(subExamField) &&
-            !subExamField.equals(examField, ignoreCase = true)
-        ) {
-            comboDisplay.add(subExamField)
-        }
-        if (folderTypeField.isNotBlank() &&
-            !isSectionContainerSegment(folderTypeField) &&
-            !folderTypeField.equals(comboDisplay.lastOrNull() ?: "", ignoreCase = true)
-        ) {
-            comboDisplay.add(folderTypeField)
-        }
-        if (subSeriesField.isNotBlank() &&
-            !isSectionContainerSegment(subSeriesField) &&
-            !subSeriesField.equals(comboDisplay.lastOrNull() ?: "", ignoreCase = true)
-        ) {
-            comboDisplay.add(subSeriesField)
-        }
+        addUniqueSegment(examField)
+        addUniqueSegment(subExamField)
+        addUniqueSegment(folderTypeField)
+        addUniqueSegment(subSeriesField)
+
         if (comboDisplay.isNotEmpty()) {
             candidateDisplayLists.add(comboDisplay)
         }
 
-        val bestSegments = candidateDisplayLists.maxByOrNull { list ->
+        val bestSegments = (candidateDisplayLists.maxByOrNull { list ->
             val hasFormatLeaf = normalizeLeafFolderSlug(list.last()) in FORMAT_SLUGS
             list.size * 10 + (if (hasFormatLeaf) 5 else 0)
-        } ?: emptyList()
+        } ?: emptyList()).toMutableList()
+
+        // Ensure the leaf format subfolder (Mock Test, PYQ, Short Practice Set, Study Notes) is resolved for test documents
+        if (bestSegments.isNotEmpty() && normalizeLeafFolderSlug(bestSegments.last()) !in FORMAT_SLUGS) {
+            val resolvedFormat = resolveTestFormatSlug(doc, includeTitleAndTypeFallback = true) ?: "mock_tests"
+            val formatLabel = when (resolvedFormat) {
+                "pyq" -> "PYQ"
+                "practice_tests" -> "Short Practice Set"
+                "study_notes" -> "Study Notes"
+                else -> "Mock Test"
+            }
+            if (bestSegments.none { normalizeLeafFolderSlug(it) == resolvedFormat }) {
+                bestSegments.add(formatLabel)
+            }
+        }
 
         val rootExamSlug = bestSegments.firstOrNull()?.let { cleanSlug(it) }.orEmpty()
         if (isKnownCompetitiveExamSlug(rootExamSlug)) {
@@ -546,14 +619,17 @@ object FolderStructureSyncService {
         val containerKeywords = setOf(
             "categories", "govt_exams", "government_exams", "competitive", "competitive_exams",
             "subject_study", "subject_wise", "subject_wise_study", "subject_wise_study_matrix",
-            "exams", "subjects", "subexams", "sub_exams",
-            "foldertypes", "folder_types", "subseries", "sub_series", "folders", "subfolders", "sub_folders", "levels",
-            "topics", "app_directory"
+            "exams", "exam", "subjects", "subject", "subexams", "sub_exams", "subexam", "sub_exam",
+            "foldertypes", "folder_types", "foldertype", "folder_type",
+            "subseries", "sub_series", "folders", "folder", "subfolders", "sub_folders", "subfolder", "sub_folder",
+            "levels", "level", "topics", "app_directory"
         )
         val extracted = mutableListOf<String>()
+        val seenNorm = HashSet<String>()
         for (part in parts) {
             val slug = cleanSlug(part)
-            if (slug.isNotEmpty() && slug !in containerKeywords) {
+            val norm = normalizeLeafFolderSlug(slug)
+            if (slug.isNotEmpty() && slug !in containerKeywords && !isSectionContainerSegment(slug) && seenNorm.add(norm)) {
                 extracted.add(slug)
             }
         }
@@ -667,7 +743,7 @@ object FolderStructureSyncService {
 
         val pathSegsList = (doc.get("pathSegments") as? List<*>)
             ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            ?.filterNot { isSectionContainerSegment(it) }
+            ?.let { extractMeaningfulSegments(it.joinToString("/")) }
             ?.map { cleanSlug(it) }
             ?.filter { it.isNotEmpty() }
             .orEmpty()
@@ -683,7 +759,7 @@ object FolderStructureSyncService {
             if (fsSlugs.isNotEmpty()) candidateLists.add(fsSlugs)
         }
 
-        // Also check parentPath / parentFolderPath + folderName / targetFolderName
+        // Also check parentPath / parentFolderPath + targetFolderName / folderName
         val rawParentPath = (
             doc.getString("parentPath")
                 ?: doc.getString("parentFolderPath")
@@ -694,7 +770,6 @@ object FolderStructureSyncService {
         val rawLeafFolderName = (
             doc.getString("targetFolderName")
                 ?: doc.getString("folderName")
-                ?: doc.getString("subExam")
                 ?: doc.getString("folderType")
                 ?: ""
             ).trim()
@@ -703,7 +778,8 @@ object FolderStructureSyncService {
             val leafSlug = cleanSlug(rawLeafFolderName)
             if (leafSlug.isNotEmpty() && !isSectionContainerSegment(leafSlug)) {
                 val normLeaf = normalizeLeafFolderSlug(leafSlug)
-                if (parentSegs.isEmpty() || normalizeLeafFolderSlug(parentSegs.last()) != normLeaf) {
+                val alreadyInParent = parentSegs.any { it == leafSlug || normalizeLeafFolderSlug(it) == normLeaf }
+                if (!alreadyInParent) {
                     parentSegs.add(normLeaf)
                 }
             }
@@ -738,29 +814,30 @@ object FolderStructureSyncService {
             ).trim()
 
         val comboSlugs = mutableListOf<String>()
+        val comboSeen = HashSet<String>()
         val examSlug = cleanSlug(examField)
         if (examSlug.isNotEmpty() && !isSectionContainerSegment(examSlug)) {
+            comboSeen.add(normalizeLeafFolderSlug(examSlug))
             comboSlugs.add(examSlug)
         }
         val subExamSlug = cleanSlug(subExamField)
         if (subExamSlug.isNotEmpty() &&
             !isSectionContainerSegment(subExamSlug) &&
-            subExamSlug != examSlug &&
-            normalizeLeafFolderSlug(subExamSlug) != normalizeLeafFolderSlug(examSlug)
+            comboSeen.add(normalizeLeafFolderSlug(subExamSlug))
         ) {
             comboSlugs.add(subExamSlug)
         }
         val folderTypeSlug = cleanSlug(folderTypeField)
         if (folderTypeSlug.isNotEmpty() &&
             !isSectionContainerSegment(folderTypeSlug) &&
-            normalizeLeafFolderSlug(folderTypeSlug) != normalizeLeafFolderSlug(comboSlugs.lastOrNull().orEmpty())
+            comboSeen.add(normalizeLeafFolderSlug(folderTypeSlug))
         ) {
             comboSlugs.add(normalizeLeafFolderSlug(folderTypeSlug))
         }
         val subSeriesSlug = cleanSlug(subSeriesField)
         if (subSeriesSlug.isNotEmpty() &&
             !isSectionContainerSegment(subSeriesSlug) &&
-            subSeriesSlug != comboSlugs.lastOrNull()
+            comboSeen.add(normalizeLeafFolderSlug(subSeriesSlug))
         ) {
             comboSlugs.add(subSeriesSlug)
         }
@@ -817,10 +894,10 @@ object FolderStructureSyncService {
         // Normalize the current last segment
         result[result.lastIndex] = normalizeLeafFolderSlug(result.last())
 
-        // If the path does not yet end with a format box slug, attach the resolved format slug when requested
+        // Attach format slug when available (defaulting to mock_tests so tests inside an exam/sub-exam match their Mock Test folder)
         if (attachFormatWhenAvailable && result.last() !in FORMAT_SLUGS) {
-            val formatSlug = resolveTestFormatSlug(doc, includeTitleAndTypeFallback = true)
-            if (formatSlug != null) {
+            val formatSlug = resolveTestFormatSlug(doc, includeTitleAndTypeFallback = true) ?: "mock_tests"
+            if (result.none { normalizeLeafFolderSlug(it) == formatSlug }) {
                 result.add(formatSlug)
             }
         }
@@ -877,6 +954,12 @@ object FolderStructureSyncService {
                 val nextChild = normalizeLeafFolderSlug(slugsWithoutFormat[targetSegments.size])
                 if (nextChild in normalizedChildSlugs) return true
             }
+            if (slugsWithFormat.size > targetSegments.size &&
+                slugsWithFormat.subList(0, targetSegments.size) == targetSegments
+            ) {
+                val nextChild = normalizeLeafFolderSlug(slugsWithFormat[targetSegments.size])
+                if (nextChild in normalizedChildSlugs) return true
+            }
             return false
         }
 
@@ -912,16 +995,23 @@ object FolderStructureSyncService {
             }
         }
 
-        // Direct check 3: Compound `folderId` match ONLY if `folderId` encodes the full path
-        // (e.g. `police_mock_tests` or `ssc_cgl_pyq`), NEVER a bare format slug like `mock_test` or `pyq`
+        // Direct check 3: Compound `folderId` match or exact targetFolderId match
+        // (e.g. `police_mock_tests`, or direct folder document ID), NEVER a bare format slug like `mock_test` or `pyq`
         val docFolderId = (doc.getString("folderId") ?: doc.getString("targetFolderId") ?: "").trim()
         if (docFolderId.isNotBlank()) {
             val cleanDocFolderId = cleanSlug(docFolderId)
-            val targetCanonSlug = canonicalizeFolderPath(targetFullPath).replace("/", "_")
             val isBareFormatId = isFormatBoxSlug(cleanDocFolderId)
-            if (!isBareFormatId && targetCanonSlug.isNotBlank() && cleanDocFolderId == targetCanonSlug) {
-                if (!belongsToExistingChildFolder()) {
-                    return true
+            if (!isBareFormatId) {
+                if (targetFolderId.isNotBlank() && docFolderId.equals(targetFolderId, ignoreCase = true)) {
+                    if (!belongsToExistingChildFolder()) {
+                        return true
+                    }
+                }
+                val targetCanonSlug = canonicalizeFolderPath(targetFullPath).replace("/", "_")
+                if (targetCanonSlug.isNotBlank() && cleanDocFolderId == targetCanonSlug) {
+                    if (!belongsToExistingChildFolder()) {
+                        return true
+                    }
                 }
             }
         }
@@ -930,18 +1020,30 @@ object FolderStructureSyncService {
             return false
         }
 
-        // Strictly verify that the root exam/subject (segment 0, e.g. "police" vs "ssc") matches!
+        // Strictly verify that the root exam/subject (segment 0, e.g. "police" vs "ssc" vs "teaching") matches!
         val testRootSlug = slugsWithFormat.firstOrNull() ?: slugsWithoutFormat.firstOrNull() ?: ""
         if (testRootSlug.isNotEmpty() && testRootSlug != targetSegments.first()) {
             return false
         }
 
-        // Case 1: The user is inside one of the 4 Format Boxes (e.g. "Competitive / Police / Mock Test")
+        // Case 1: The user is inside one of the 4 Format Boxes (e.g. "Competitive / TEACHING / Master Cadre / Mock Test" or "Competitive / Police / Mock Test")
         if (targetIsFormatBox) {
-            return slugsWithFormat == targetSegments || slugsWithoutFormat == targetSegments
+            if (slugsWithFormat == targetSegments || slugsWithoutFormat == targetSegments) {
+                return true
+            }
+            // If the target folder is a Format Box inside a Sub-Exam (e.g. ["teaching", "master_cadre", "mock_tests"])
+            // and the test was saved with only [rootExam, formatLeaf] (e.g. ["teaching", "mock_tests"]), match it here!
+            if (targetSegments.size >= 3 &&
+                slugsWithFormat.size == 2 &&
+                slugsWithFormat.first() == targetSegments.first() &&
+                normalizeLeafFolderSlug(slugsWithFormat.last()) == targetSegments.last()
+            ) {
+                return true
+            }
+            return false
         }
 
-        // Case 2: The user is viewing a parent folder (e.g. "Competitive / Police" or "Competitive / Railway")
+        // Case 2: The user is viewing a parent folder (e.g. "Competitive / Police" or "Competitive / TEACHING / Master Cadre")
         if (belongsToExistingChildFolder()) {
             return false
         }
@@ -1125,8 +1227,83 @@ object FolderStructureSyncService {
     }
 
     /**
-     * Listens in real time to Firestore's `'admin_submissions'` and `'tests'` collections for approved tests
-     * that belong to the specified folder.
+     * Retrieves approved tests that belong to the specified folder strictly from the
+     * local memory/encrypted cache. Consumes 0 Firestore reads!
+     */
+    /**
+     * Synchronously computes the approved tests for [fullPath] from in-memory documents / cached items
+     * so the UI can display tests on the very first frame without any loading flicker.
+     */
+    fun getApprovedTestsForFullPathImmediate(
+        fullPath: String,
+        examName: String,
+        subExamName: String,
+        firestorePath: String = "",
+        folderId: String = "",
+        sectionType: String = "",
+        childFolderNames: Collection<String> = emptyList()
+    ): List<TestItem> {
+        val normTargetPath = normalizeFullPath(fullPath)
+        if (normTargetPath.isBlank()) return emptyList()
+
+        val candidateFirestorePaths = buildCandidateFirestorePaths(
+            fullPath = normTargetPath,
+            sectionType = sectionType,
+            explicitFirestorePath = firestorePath
+        )
+
+        val currentDocs = inMemoryTestDocs
+        val currentItems = _cachedApprovedTestItems.value
+        val matchingTests = mutableListOf<TestItem>()
+
+        if (currentDocs.isNotEmpty()) {
+            for (doc in currentDocs) {
+                if (!isDocApproved(doc)) continue
+                if (doesTestBelongToFolder(
+                        doc = doc,
+                        targetFullPath = normTargetPath,
+                        candidateFirestorePaths = candidateFirestorePaths,
+                        targetFolderId = folderId,
+                        childFolderNames = childFolderNames
+                    )
+                ) {
+                    parseFirestoreTestItem(doc, examName, subExamName)?.let {
+                        matchingTests.add(it)
+                    }
+                }
+            }
+        } else {
+            for (item in currentItems) {
+                val tid = item.id.trim()
+                if (tid.isNotBlank() && (tid in liveDeletedRegistryIds || tid.lowercase(Locale.ROOT) in liveDeletedRegistryIds)) continue
+                if (doesCachedTestBelongToFolder(
+                        item = item,
+                        targetFullPath = normTargetPath,
+                        candidateFirestorePaths = candidateFirestorePaths,
+                        targetFolderId = folderId,
+                        childFolderNames = childFolderNames
+                    )
+                ) {
+                    matchingTests.add(item)
+                }
+            }
+        }
+
+        val deduplicated = deduplicateTests(matchingTests, normTargetPath)
+        return deduplicated.sortedWith { a, b ->
+            if (a.testNumber > 0 && b.testNumber > 0 && a.testNumber != b.testNumber) {
+                a.testNumber.compareTo(b.testNumber)
+            } else if (a.createdAtMillis != b.createdAtMillis) {
+                b.createdAtMillis.compareTo(a.createdAtMillis)
+            } else {
+                a.title.lowercase(Locale.ROOT).compareTo(b.title.lowercase(Locale.ROOT))
+            }
+        }
+    }
+
+    /**
+     * Retrieves approved tests that belong to the specified folder strictly from the
+     * local memory/encrypted cache. Consumes 0 Firestore reads!
      */
     fun listenApprovedTestsForFullPath(
         db: FirebaseFirestore,
@@ -1145,200 +1322,146 @@ object FolderStructureSyncService {
             return ListenerRegistration { }
         }
 
-        val candidateFirestorePaths = buildCandidateFirestorePaths(
+        // Emit synchronously if already available in memory
+        val immediate = getApprovedTestsForFullPathImmediate(
             fullPath = normTargetPath,
+            examName = examName,
+            subExamName = subExamName,
+            firestorePath = firestorePath,
+            folderId = folderId,
             sectionType = sectionType,
-            explicitFirestorePath = firestorePath
+            childFolderNames = childFolderNames
         )
+        onResult(immediate)
 
-        var submissionsDocs: List<DocumentSnapshot> = emptyList()
-        var testsDocs: List<DocumentSnapshot> = emptyList()
-        var computeJob: Job? = null
-
-        fun recomputeAndEmit() {
-            computeJob?.cancel()
-            computeJob = serviceScope.launch {
-                delay(30L)
-                val matchingTests = mutableListOf<TestItem>()
-                val allDocs = submissionsDocs + testsDocs
-                for (doc in allDocs) {
-                    if (!isDocApproved(doc)) continue
-                    if (doesTestBelongToFolder(
-                            doc = doc,
-                            targetFullPath = normTargetPath,
-                            candidateFirestorePaths = candidateFirestorePaths,
-                            targetFolderId = folderId,
-                            childFolderNames = childFolderNames
-                        )
-                    ) {
-                        parseFirestoreTestItem(doc, examName, subExamName)?.let {
-                            matchingTests.add(it)
-                        }
-                    }
-                }
-
-                val deduplicated = deduplicateTests(matchingTests, normTargetPath)
-                val sorted = deduplicated.sortedWith { a, b ->
-                    if (a.testNumber > 0 && b.testNumber > 0 && a.testNumber != b.testNumber) {
-                        a.testNumber.compareTo(b.testNumber)
-                    } else if (a.createdAtMillis != b.createdAtMillis) {
-                        b.createdAtMillis.compareTo(a.createdAtMillis)
-                    } else {
-                        a.title.lowercase(Locale.ROOT).compareTo(b.title.lowercase(Locale.ROOT))
-                    }
-                }
-                withContext(Dispatchers.Main) {
-                    onResult(sorted)
+        val job = serviceScope.launch {
+            _cachedApprovedTestItems.collect {
+                val updated = getApprovedTestsForFullPathImmediate(
+                    fullPath = normTargetPath,
+                    examName = examName,
+                    subExamName = subExamName,
+                    firestorePath = firestorePath,
+                    folderId = folderId,
+                    sectionType = sectionType,
+                    childFolderNames = childFolderNames
+                )
+                serviceScope.launch(Dispatchers.Main) {
+                    onResult(updated)
                 }
             }
         }
 
-        val subListener = db.collection("admin_submissions")
-            .addSnapshotListener { snap, err ->
-                if (err == null && snap != null) {
-                    submissionsDocs = snap.documents
-                    recomputeAndEmit()
-                }
-            }
-
-        val testsListener = db.collection("tests")
-            .addSnapshotListener { snap, err ->
-                if (err == null && snap != null) {
-                    testsDocs = snap.documents
-                    recomputeAndEmit()
-                }
-            }
-
-        val pricingListener = try {
-            db.collection("test_pricing_control")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) {
-                        val map = snap.documents.associateBy { it.id }
-                        livePricingControlMap = livePricingControlMap + map
-                        recomputeAndEmit()
-                    }
-                }
-        } catch (_: Exception) { null }
-
-        val deletedListener = try {
-            db.collection("deleted_items_registry")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) {
-                        val ids = snap.documents.map { it.id.trim() }.toSet()
-                        liveDeletedRegistryIds = liveDeletedRegistryIds + ids
-                        recomputeAndEmit()
-                    }
-                }
-        } catch (_: Exception) { null }
-
         return ListenerRegistration {
-            computeJob?.cancel()
-            try { subListener.remove() } catch (_: Exception) {}
-            try { testsListener.remove() } catch (_: Exception) {}
-            try { pricingListener?.remove() } catch (_: Exception) {}
-            try { deletedListener?.remove() } catch (_: Exception) {}
+            job.cancel()
         }
     }
 
     /**
-     * Listens in real time to all PAID / LOCKED tests across both `'admin_submissions'` and `'tests'`
-     * for the "Paid Tests & Courses" section so that ONLY paid/locked tests are shown (zero free tests).
+     * Checks if a cached TestItem belongs to the requested folder path/id in memory.
+     */
+    fun doesCachedTestBelongToFolder(
+        item: TestItem,
+        targetFullPath: String,
+        candidateFirestorePaths: Collection<String>,
+        targetFolderId: String = "",
+        childFolderNames: Collection<String> = emptyList()
+    ): Boolean {
+        val targetCanon = canonicalizeFolderPath(targetFullPath)
+        val itemFolderCanon = canonicalizeFolderPath(item.folderPath)
+        if (targetCanon.isNotBlank() && itemFolderCanon.isNotBlank() && targetCanon == itemFolderCanon) return true
+
+        if (targetFolderId.isNotBlank() && item.folderId.isNotBlank() && item.folderId.equals(targetFolderId, ignoreCase = true)) return true
+
+        if (item.folderFirestorePath.isNotBlank() && candidateFirestorePaths.any { it.equals(item.folderFirestorePath, ignoreCase = true) }) return true
+
+        val targetSegments = extractMeaningfulSegments(targetFullPath)
+            .map { cleanSlug(it) }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+        if (targetSegments.isEmpty()) return false
+        targetSegments[targetSegments.lastIndex] = normalizeLeafFolderSlug(targetSegments.last())
+
+        val itemSegments = extractMeaningfulSegments(item.folderPath)
+            .map { cleanSlug(it) }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+        if (itemSegments.isNotEmpty()) {
+            itemSegments[itemSegments.lastIndex] = normalizeLeafFolderSlug(itemSegments.last())
+            if (targetSegments == itemSegments) return true
+            if (targetSegments.last() in FORMAT_SLUGS &&
+                targetSegments.size >= 3 &&
+                itemSegments.size == 2 &&
+                itemSegments.first() == targetSegments.first() &&
+                itemSegments.last() == targetSegments.last()
+            ) {
+                return true
+            }
+            if (itemSegments.size > targetSegments.size && itemSegments.take(targetSegments.size) == targetSegments) {
+                val nextChild = normalizeLeafFolderSlug(itemSegments[targetSegments.size])
+                val childSlugs = childFolderNames.map { normalizeLeafFolderSlug(cleanSlug(it)) }.toSet()
+                if (nextChild.isNotBlank() && nextChild in childSlugs) return false
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Listens in real time to all PAID / LOCKED tests strictly from the local memory/encrypted cache
+     * for the "Paid Tests & Courses" section (zero free tests, 0 network reads).
      */
     fun listenAllPaidTests(
         db: FirebaseFirestore,
         onResult: (List<TestItem>) -> Unit
     ): ListenerRegistration {
-        var submissionsDocs: List<DocumentSnapshot> = emptyList()
-        var testsDocs: List<DocumentSnapshot> = emptyList()
-        var computeJob: Job? = null
+        fun emitPaidTests(items: List<TestItem>) {
+            val paidTests = mutableListOf<TestItem>()
+            for (t in items) {
+                val tid = t.id.trim()
+                if (tid.isNotBlank() && (tid in liveDeletedRegistryIds || tid.lowercase(Locale.ROOT) in liveDeletedRegistryIds)) continue
+                if (!t.isFreeDemoTest && t.hasAnyLockPrice) {
+                    paidTests.add(t)
+                }
+            }
 
-        fun recomputeAndEmit() {
-            computeJob?.cancel()
-            computeJob = serviceScope.launch {
-                delay(30L)
-                val paidTests = mutableListOf<TestItem>()
-                val allDocs = submissionsDocs + testsDocs
-                for (doc in allDocs) {
-                    if (!isDocApproved(doc)) continue
-                    val fallbackExam = (doc.getString("examName") ?: doc.getString("exam") ?: doc.getString("mainExam") ?: "").trim()
-                    val fallbackSub = (doc.getString("subExam") ?: doc.getString("subExamName") ?: doc.getString("folderName") ?: "").trim()
-                    val parsed = parseFirestoreTestItem(doc, fallbackExam, fallbackSub) ?: continue
-                    if (!parsed.isFreeDemoTest && parsed.hasAnyLockPrice) {
-                        paidTests.add(parsed)
-                    }
-                }
+            val seenIds = HashSet<String>()
+            val deduplicated = ArrayList<TestItem>(paidTests.size)
+            val prioritized = paidTests.sortedWith(
+                compareByDescending<TestItem> { it.effectivePrice }
+                    .thenByDescending { it.effectiveDiamondPrice }
+                    .thenByDescending { it.createdAtMillis }
+            )
+            for (t in prioritized) {
+                val keys = (listOf(t.id) + t.alternateIds).map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }
+                if (keys.isEmpty() || keys.any { it in seenIds }) continue
+                seenIds.addAll(keys)
+                deduplicated.add(t)
+            }
 
-                val seenIds = HashSet<String>()
-                val deduplicated = ArrayList<TestItem>(paidTests.size)
-                val prioritized = paidTests.sortedWith(
-                    compareByDescending<TestItem> { it.effectivePrice }
-                        .thenByDescending { it.effectiveDiamondPrice }
-                        .thenByDescending { it.createdAtMillis }
-                )
-                for (t in prioritized) {
-                    val keys = (listOf(t.id) + t.alternateIds).map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }
-                    if (keys.isEmpty() || keys.any { it in seenIds }) continue
-                    seenIds.addAll(keys)
-                    deduplicated.add(t)
+            val sorted = deduplicated.sortedWith { a, b ->
+                if (a.createdAtMillis != b.createdAtMillis) {
+                    b.createdAtMillis.compareTo(a.createdAtMillis)
+                } else {
+                    a.title.lowercase(Locale.ROOT).compareTo(b.title.lowercase(Locale.ROOT))
                 }
-
-                val sorted = deduplicated.sortedWith { a, b ->
-                    if (a.createdAtMillis != b.createdAtMillis) {
-                        b.createdAtMillis.compareTo(a.createdAtMillis)
-                    } else {
-                        a.title.lowercase(Locale.ROOT).compareTo(b.title.lowercase(Locale.ROOT))
-                    }
-                }
-                withContext(Dispatchers.Main) {
-                    onResult(sorted)
-                }
+            }
+            serviceScope.launch(Dispatchers.Main) {
+                onResult(sorted)
             }
         }
 
-        val subListener = db.collection("admin_submissions")
-            .addSnapshotListener { snap, err ->
-                if (err == null && snap != null) {
-                    submissionsDocs = snap.documents
-                    recomputeAndEmit()
-                }
+        // 1. Immediately emit from local encrypted/memory cache with 0 network reads
+        emitPaidTests(_cachedApprovedTestItems.value)
+
+        // 2. React to in-memory updates
+        val job = serviceScope.launch {
+            _cachedApprovedTestItems.collect { updatedList ->
+                emitPaidTests(updatedList)
             }
-
-        val testsListener = db.collection("tests")
-            .addSnapshotListener { snap, err ->
-                if (err == null && snap != null) {
-                    testsDocs = snap.documents
-                    recomputeAndEmit()
-                }
-            }
-
-        val pricingListener = try {
-            db.collection("test_pricing_control")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) {
-                        val map = snap.documents.associateBy { it.id }
-                        livePricingControlMap = livePricingControlMap + map
-                        recomputeAndEmit()
-                    }
-                }
-        } catch (_: Exception) { null }
-
-        val deletedListener = try {
-            db.collection("deleted_items_registry")
-                .addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) {
-                        val ids = snap.documents.map { it.id.trim() }.toSet()
-                        liveDeletedRegistryIds = liveDeletedRegistryIds + ids
-                        recomputeAndEmit()
-                    }
-                }
-        } catch (_: Exception) { null }
+        }
 
         return ListenerRegistration {
-            computeJob?.cancel()
-            try { subListener.remove() } catch (_: Exception) {}
-            try { testsListener.remove() } catch (_: Exception) {}
-            try { pricingListener?.remove() } catch (_: Exception) {}
-            try { deletedListener?.remove() } catch (_: Exception) {}
+            job.cancel()
         }
     }
 
@@ -1360,33 +1483,32 @@ object FolderStructureSyncService {
             if (altId in liveDeletedRegistryIds || altId.lowercase(Locale.ROOT) in liveDeletedRegistryIds) return false
         }
 
-        if (doc.getSafeBoolean("isDeleted", "deleted", "isRemoved", "removed") == true) return false
+        val isDeleted = doc.getBoolean("isDeleted") == true ||
+            doc.getBoolean("deleted") == true ||
+            doc.getSafeBoolean("isDeleted", "deleted", "isRemoved", "removed") == true
+        if (isDeleted) return false
 
         val status = (doc.getString("status") ?: "").trim().uppercase(Locale.ROOT)
         val approvalStatus = (doc.getString("approvalStatus") ?: "").trim().uppercase(Locale.ROOT)
         val testStatus = (doc.getString("testStatus") ?: doc.getString("state") ?: "").trim().uppercase(Locale.ROOT)
+        val stage = (doc.getString("stage") ?: "").trim().uppercase(Locale.ROOT)
 
-        val hardDeletedStatuses = setOf(
-            "DELETED", "ARCHIVED", "TRASH", "REMOVED", "REJECTED"
-        )
-        if (status in hardDeletedStatuses || approvalStatus in hardDeletedStatuses || testStatus in hardDeletedStatuses) {
-            return false
-        }
+        val isRejectedOrDeleted = status in listOf("DELETED", "REJECTED", "ARCHIVED", "TRASH", "REMOVED") ||
+            approvalStatus in listOf("DELETED", "REJECTED", "ARCHIVED", "TRASH", "REMOVED") ||
+            testStatus in listOf("DELETED", "REJECTED", "ARCHIVED", "TRASH", "REMOVED")
+        if (isRejectedOrDeleted) return false
 
-        val pendingStatuses = setOf("DRAFT", "PENDING", "UNDER_REVIEW", "UNAPPROVED", "INACTIVE")
-        if (status in pendingStatuses || approvalStatus in pendingStatuses || testStatus in pendingStatuses) {
-            return false
-        }
+        val isApproved = status in listOf("APPROVED", "PUBLISHED") ||
+            approvalStatus in listOf("APPROVED", "PUBLISHED") ||
+            testStatus in listOf("APPROVED", "PUBLISHED") ||
+            doc.getBoolean("isApproved") == true ||
+            doc.getBoolean("approved") == true ||
+            doc.getBoolean("isPublished") == true ||
+            doc.getBoolean("published") == true ||
+            doc.getSafeBoolean("isApproved", "approved", "isPublished", "published") == true ||
+            stage == "REVIEWED_BY_ADMINX"
 
-        if (doc.getSafeBoolean("isActive", "active") == false) return false
-
-        val isApprovedBool = doc.getSafeBoolean("isApproved", "approved")
-        if (isApprovedBool == false) return false
-
-        if (status == "APPROVED" || approvalStatus == "APPROVED" || status == "PUBLISHED" || status == "ACTIVE" || status == "LIVE" || isApprovedBool == true || (status.isBlank() && approvalStatus.isBlank())) {
-            return true
-        }
-        return false
+        return isApproved
     }
 
     private fun DocumentSnapshot.getSafeLong(vararg keys: String): Long? {
@@ -1400,6 +1522,21 @@ object FolderStructureSyncService {
         return null
     }
 
+    private fun DocumentSnapshot.getSafePositiveLong(vararg keys: String): Long? {
+        var sawZero = false
+        for (key in keys) {
+            val raw = get(key) ?: continue
+            val parsed = when (raw) {
+                is Number -> raw.toLong()
+                is String -> raw.replace(Regex("[^0-9.-]"), "").trim().toDoubleOrNull()?.toLong()
+                else -> null
+            } ?: continue
+            if (parsed > 0L) return parsed
+            if (parsed == 0L) sawZero = true
+        }
+        return if (sawZero) 0L else null
+    }
+
     private fun DocumentSnapshot.getSafeDouble(vararg keys: String): Double? {
         for (key in keys) {
             val raw = get(key) ?: continue
@@ -1409,6 +1546,21 @@ object FolderStructureSyncService {
             }
         }
         return null
+    }
+
+    private fun DocumentSnapshot.getSafePositiveDouble(vararg keys: String): Double? {
+        var sawZero = false
+        for (key in keys) {
+            val raw = get(key) ?: continue
+            val parsed = when (raw) {
+                is Number -> raw.toDouble()
+                is String -> raw.replace(Regex("[^0-9.-]"), "").trim().toDoubleOrNull()
+                else -> null
+            } ?: continue
+            if (parsed > 0.0) return parsed
+            if (parsed == 0.0) sawZero = true
+        }
+        return if (sawZero) 0.0 else null
     }
 
     private fun DocumentSnapshot.getSafeBoolean(vararg keys: String): Boolean? {
@@ -1636,13 +1788,26 @@ object FolderStructureSyncService {
         fallbackExamName: String,
         fallbackSubExamName: String
     ): TestItem? {
-        val extractedQuestions = extractQuestionsListFromDoc(doc)
-        val qCountFromField = doc.getSafeLong("totalQuestions", "questionCount", "questionsCount", "numQuestions")?.toInt()
-        val qCount = if (extractedQuestions.isNotEmpty()) {
-            extractedQuestions.size
-        } else {
-            (qCountFromField ?: 0).coerceAtLeast(1)
+        val qCountFromField = doc.getSafePositiveLong("totalQuestions", "questionCount", "questionsCount", "numQuestions")?.toInt()
+        val fastRawQuestionsList = doc.get("questions") as? List<*>
+        val fastQCount = when {
+            qCountFromField != null && qCountFromField > 0 -> qCountFromField
+            fastRawQuestionsList != null && fastRawQuestionsList.isNotEmpty() -> fastRawQuestionsList.size
+            else -> null
         }
+
+        val hasDirectSubject = !doc.getString("subject").isNullOrBlank() ||
+            !doc.getString("subjectName").isNullOrBlank() ||
+            !doc.getString("examName").isNullOrBlank() ||
+            !doc.getString("exam").isNullOrBlank()
+
+        // Only parse heavy questionsJson if question count or subject cannot be determined from top-level fields
+        val extractedQuestions = if (fastQCount != null && hasDirectSubject) {
+            emptyList()
+        } else {
+            extractQuestionsListFromDoc(doc)
+        }
+        val qCount = fastQCount ?: extractedQuestions.size.coerceAtLeast(1)
 
         val testNumber = (doc.getSafeLong("testNumber", "setNumber", "paperNumber", "order", "sortOrder") ?: 0L).toInt()
         val cleanSubject = extractSubjectFromDoc(doc, extractedQuestions, fallbackExamName, fallbackSubExamName)
@@ -1656,11 +1821,6 @@ object FolderStructureSyncService {
             fallbackSubExamName = fallbackSubExamName
         )
         if (title.isBlank()) return null
-
-        // Ignore/hide dummy sample test "PASTE TEXT PRACTICE SET" that has only 2 sample questions
-        if (title.contains("PASTE TEXT PRACTICE SET", ignoreCase = true) && qCount <= 2) {
-            return null
-        }
 
         val durationFormattedRaw = (doc.getString("durationFormatted") ?: "").trim()
         val timeLimitMinsFromNum = doc.getSafeLong("timeLimitMinutes", "durationMinutes", "duration", "timeLimit", "time")?.toInt()
@@ -1721,7 +1881,7 @@ object FolderStructureSyncService {
             doc.getTimestamp("createdAt")?.toDate()?.time
                 ?: doc.getTimestamp("updatedAt")?.toDate()?.time
                 ?: doc.getTimestamp("submittedAt")?.toDate()?.time
-                ?: doc.getSafeLong("createdAt", "timestamp", "createdAtMillis")
+                ?: doc.getSafeLong("createdAt", "timestamp", "createdAtMillis", "approvedAt")
                 ?: 0L
         } catch (_: Exception) {
             0L
@@ -1729,21 +1889,35 @@ object FolderStructureSyncService {
 
         val alternateIds = buildList {
             if (doc.id.isNotBlank()) add(doc.id.trim())
-            listOf("documentId", "testId", "submissionId", "originalDocId", "id").forEach { key ->
+            listOf("id", "testId", "documentId", "submissionId", "originalDocId").forEach { key ->
                 doc.getString(key)?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
             }
         }.distinct()
 
-        val primaryId = doc.id.trim().ifBlank { alternateIds.firstOrNull().orEmpty() }
+        val primaryId = (doc.getString("id") ?: doc.getString("testId") ?: doc.id).trim().ifBlank {
+            doc.id.trim().ifBlank { alternateIds.firstOrNull().orEmpty() }
+        }
 
-        val effectiveFolderPath = (
+        val rawDocFolderPath = (
             doc.getString("fullFolderPath")
+                ?: doc.getString("displayPath")
                 ?: doc.getString("shortFolderPath")
                 ?: doc.getString("cleanFolderPath")
                 ?: doc.getString("targetFolderPath")
                 ?: doc.getString("folderPath")
+                ?: doc.getString("targetPath")
+                ?: doc.getString("path")
                 ?: ""
             ).trim()
+        val (_, displaySegments) = extractDisplayFolderSegmentsFromTestDoc(doc)
+        val reconstructedDisplayPath = displaySegments.joinToString(" / ")
+        val effectiveFolderPath = if (reconstructedDisplayPath.isNotBlank() &&
+            extractMeaningfulSegments(rawDocFolderPath).size < displaySegments.size
+        ) {
+            reconstructedDisplayPath
+        } else {
+            rawDocFolderPath.ifBlank { reconstructedDisplayPath }
+        }
 
         val bundleTestIds = try {
             (doc.get("bundleTestIds") as? List<*>)
@@ -1768,31 +1942,61 @@ object FolderStructureSyncService {
             alternateIds.any { it.lowercase(Locale.ROOT) in demoIdsLower }
 
         // Dedicated Real-Time Pricing Lookup from test_pricing_control
+        val rawFolderId = (doc.getString("folderId") ?: doc.getString("bundleFolderId") ?: "").trim()
         val pricingDoc = livePricingControlMap[primaryId]
             ?: alternateIds.firstNotNullOfOrNull { livePricingControlMap[it] }
             ?: livePricingControlMap[primaryId.lowercase(Locale.ROOT)]
             ?: livePricingControlMap["test_$primaryId"]
+            ?: (if (rawFolderId.isNotBlank()) livePricingControlMap[rawFolderId] else null)
+            ?: (if (rawFolderId.isNotBlank()) livePricingControlMap[rawFolderId.lowercase(Locale.ROOT)] else null)
+            ?: (if (rawFolderId.isNotBlank()) livePricingControlMap["folder_${rawFolderId.lowercase(Locale.ROOT)}"] else null)
 
-        // Determine if a test is PAID (Locked) or FREE (Unlocked) using the exact rule:
-        val isLocked = (pricingDoc?.getBoolean("isLocked") ?: doc.getBoolean("isLocked") ?: doc.getSafeBoolean("isLocked", "locked") ?: false)
-        val rawPaymentMode = (pricingDoc?.getString("paymentMode") ?: doc.getString("paymentMode") ?: if (isLocked) "BOTH" else "FREE").trim().uppercase(Locale.ROOT)
+        val pricingPriceVal = pricingDoc?.getSafePositiveDouble(
+            "price", "bundlePrice", "rupeePrice", "priceInRupees", "folderPrice", "cost", "fee", "amount"
+        )
+        val docPriceVal = doc.getSafePositiveDouble(
+            "price", "bundlePrice", "rupeePrice", "priceInRupees", "folderPrice", "cost", "fee", "amount"
+        )
+        val rawPrice = (pricingPriceVal ?: docPriceVal ?: 0.0).toInt().coerceAtLeast(0)
+
+        val pricingDiamondsVal = pricingDoc?.getSafePositiveLong(
+            "diamondPrice", "bundleDiamondPrice", "diamondRate", "diamondsRequired", "diamondCost", "diamonds"
+        )
+        val docDiamondsVal = doc.getSafePositiveLong(
+            "diamondPrice", "bundleDiamondPrice", "diamondRate", "diamondsRequired", "diamondCost", "diamonds"
+        )
+        val rawDiamonds = (pricingDiamondsVal ?: docDiamondsVal ?: 0L).toInt().coerceAtLeast(0)
+
+        val explicitIsLocked = pricingDoc?.getSafeBoolean("isLocked", "locked", "isPaid", "paid")
+            ?: doc.getSafeBoolean("isLocked", "locked", "isPaid", "paid")
+        val isLocked = explicitIsLocked ?: (rawPrice > 0 || rawDiamonds > 0)
+
+        val rawPaymentMode = (
+            pricingDoc?.getString("paymentMode")
+                ?: doc.getString("paymentMode")
+                ?: if (isLocked) "BOTH" else "FREE"
+            ).trim().uppercase(Locale.ROOT)
         val paymentMode = if (rawPaymentMode.isBlank()) (if (isLocked) "BOTH" else "FREE") else rawPaymentMode
 
-        val rawPriceVal = (pricingDoc?.getDouble("price") ?: doc.getDouble("price") ?: (doc.getSafeDouble("price", "priceInRupees", "cost", "fee", "amount") ?: 0.0))
-        val rawDiamondsVal = (pricingDoc?.getLong("diamondPrice") ?: doc.getLong("diamondPrice") ?: doc.getSafeLong("diamondPrice", "diamondsRequired", "diamonds") ?: 0L)
-
-        val rawPrice = rawPriceVal.toInt().coerceAtLeast(0)
-        val rawDiamonds = rawDiamondsVal.toInt().coerceAtLeast(0)
-
-        val finalPrice = if (!isLocked || paymentMode == "DIAMOND_ONLY") 0 else rawPrice
-        val finalDiamonds = if (!isLocked || paymentMode == "CASH_ONLY") 0 else rawDiamonds
-        val isPaidForStudent = isLocked && (finalPrice > 0 || finalDiamonds > 0)
-        val isFreeDemo = !isPaidForStudent || (pricingDoc?.getBoolean("isDemo") == true || doc.getBoolean("isDemo") == true || doc.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo") == true || isIdInDemoList)
+        val finalPrice = if (!isLocked || paymentMode == "DIAMOND_ONLY" || paymentMode == "FREE") 0 else rawPrice
+        val finalDiamonds = if (!isLocked || paymentMode == "CASH_ONLY" || paymentMode == "FREE") 0 else rawDiamonds
+        val isPaidForStudent = isLocked && paymentMode != "FREE" && (finalPrice > 0 || finalDiamonds > 0)
+        val explicitIsDemo = pricingDoc?.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo")
+            ?: doc.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo")
+        val isFreeDemo = !isPaidForStudent || explicitIsDemo == true || isIdInDemoList
 
         // Batch Bundle pricing fields
         val isBatchBundle = doc.getSafeBoolean("isBatchBundle", "isBundle", "batchBundle") == true || bundleTestIds.isNotEmpty()
-        val rawBundlePrice = (pricingDoc?.getDouble("bundlePrice") ?: doc.getSafeDouble("bundlePrice") ?: rawPrice.toDouble()).toInt().coerceAtLeast(0)
-        val rawBundleDiamondPrice = (pricingDoc?.getLong("bundleDiamondPrice")?.toInt() ?: doc.getSafeLong("bundleDiamondPrice")?.toInt() ?: rawDiamonds).coerceAtLeast(0)
+        val rawBundlePrice = (
+            pricingDoc?.getSafePositiveDouble("bundlePrice", "price", "rupeePrice", "priceInRupees")
+                ?: doc.getSafePositiveDouble("bundlePrice", "price", "rupeePrice", "priceInRupees")
+                ?: rawPrice.toDouble()
+            ).toInt().coerceAtLeast(0)
+        val rawBundleDiamondPrice = (
+            pricingDoc?.getSafePositiveLong("bundleDiamondPrice", "diamondPrice", "diamondRate", "diamondsRequired", "diamonds")?.toInt()
+                ?: doc.getSafePositiveLong("bundleDiamondPrice", "diamondPrice", "diamondRate", "diamondsRequired", "diamonds")?.toInt()
+                ?: rawDiamonds
+            ).coerceAtLeast(0)
         val finalBundlePrice = if (!isLocked || paymentMode == "DIAMOND_ONLY") 0 else if (rawBundlePrice > 0) rawBundlePrice else finalPrice
         val finalBundleDiamondPrice = if (!isLocked || paymentMode == "CASH_ONLY") 0 else if (rawBundleDiamondPrice > 0) rawBundleDiamondPrice else finalDiamonds
 
@@ -1813,7 +2017,6 @@ object FolderStructureSyncService {
                 ?: ""
             ).trim()
 
-        val rawFolderId = (doc.getString("folderId") ?: "").trim()
         val bundleFolderId = (doc.getString("bundleFolderId") ?: rawFolderId).trim()
         val bundleFolderPath = (doc.getString("bundleFolderPath") ?: effectiveFolderPath).trim()
 

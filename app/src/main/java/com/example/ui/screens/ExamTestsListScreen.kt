@@ -21,9 +21,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -302,10 +304,12 @@ fun ExamTestsListScreen(
         } ?: if (isSubjectMode) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
 
         val directChildren = allNodes.filter { node ->
+            if (FolderStructureSyncService.isSectionContainerSegment(node.title)) return@filter false
             val nodeFull = FolderStructureSyncService.normalizeFullPath(node.fullPath)
             val nodeParent = FolderStructureSyncService.normalizeFullPath(node.parentPath)
             val nodeParentIdSlug = cleanSlug(node.parentId)
             val nodeParentNameSlug = cleanSlug(node.parentName)
+            val nodeTitleNormSlug = FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(node.title))
             val meaningfulSegs = FolderStructureSyncService.extractMeaningfulSegments(nodeFull)
 
             val secMatches = node.sectionType.isBlank() || node.sectionType.equals(targetSecType, ignoreCase = true)
@@ -316,6 +320,7 @@ fun ExamTestsListScreen(
                 nodeFull != normRootPath &&
                 node.id != rootId &&
                 !node.title.equals(cleanInitialExam, ignoreCase = true) &&
+                nodeTitleNormSlug != rootSlug &&
                 (
                     (normRootPath.isNotBlank() && FolderStructureSyncService.pathsMatch(nodeParent, normRootPath)) ||
                     (meaningfulSegs.size == 2 && cleanSlug(meaningfulSegs[0]) == rootSlug) ||
@@ -332,8 +337,36 @@ fun ExamTestsListScreen(
                 )
         }.map { it.toSubExamItem(cleanInitialExam) }
 
-        directChildren
-            .distinctBy { FolderStructureSyncService.canonicalizeFolderPath(it.fullPath).ifBlank { cleanSlug(it.name) } }
+        val hasNonFormatSubExam = directChildren.any { !FolderStructureSyncService.isFormatBoxSlug(it.name) }
+        val filteredChildren = if (hasNonFormatSubExam) {
+            directChildren.filterNot { FolderStructureSyncService.isFormatBoxSlug(it.name) }
+        } else {
+            directChildren
+        }
+
+        val mergedByNormSlug = LinkedHashMap<String, SubExamItem>()
+        for (item in filteredChildren) {
+            val normKey = FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(item.name)).ifBlank {
+                FolderStructureSyncService.canonicalizeFolderPath(item.fullPath)
+            }
+            val existing = mergedByNormSlug[normKey]
+            if (existing == null) {
+                mergedByNormSlug[normKey] = item
+            } else {
+                mergedByNormSlug[normKey] = existing.copy(
+                    testCount = maxOf(existing.testCount, item.testCount),
+                    isLocked = existing.isLocked || item.isLocked,
+                    isPaid = existing.isPaid || item.isPaid,
+                    price = maxOf(existing.price, item.price),
+                    diamondPrice = maxOf(existing.diamondPrice, item.diamondPrice),
+                    bundlePrice = maxOf(existing.bundlePrice, item.bundlePrice),
+                    bundleDiamondPrice = maxOf(existing.bundleDiamondPrice, item.bundleDiamondPrice),
+                    hasChildren = existing.hasChildren || item.hasChildren
+                )
+            }
+        }
+
+        mergedByNormSlug.values
             .sortedWith(compareBy<SubExamItem> { if (it.order > 0) it.order else Int.MAX_VALUE }.thenBy { it.name.lowercase(Locale.ROOT) })
     }
 
@@ -349,18 +382,40 @@ fun ExamTestsListScreen(
         val normCurrentPath = FolderStructureSyncService.normalizeFullPath(currentSub.fullPath)
         val currentMeaningful = FolderStructureSyncService.extractMeaningfulSegments(normCurrentPath)
         val currentMeaningfulSlugs = currentMeaningful.map { cleanSlug(it) }
+        val currentAncestorNormSlugs = currentMeaningfulSlugs.map { FolderStructureSyncService.normalizeLeafFolderSlug(it) }.toSet()
         val currentSubId = currentSub.id
         val currentSubSlug = cleanSlug(currentSub.name)
+        val currentSubNormSlug = FolderStructureSyncService.normalizeLeafFolderSlug(currentSubSlug)
         val currentSubIdSlug = cleanSlug(currentSubId)
         val expectedChildDepth = currentSub.depth + 1
 
         val directChildren = allNodes.filter { node ->
+            if (FolderStructureSyncService.isSectionContainerSegment(node.title)) return@filter false
             val nodeFull = FolderStructureSyncService.normalizeFullPath(node.fullPath)
             val nodeParent = FolderStructureSyncService.normalizeFullPath(node.parentPath)
             val nodeMeaningful = FolderStructureSyncService.extractMeaningfulSegments(nodeFull)
             val nodeMeaningfulSlugs = nodeMeaningful.map { cleanSlug(it) }
+            val nodeTitleSlug = cleanSlug(node.title)
+            val nodeTitleNormSlug = FolderStructureSyncService.normalizeLeafFolderSlug(nodeTitleSlug)
             val nodeParentIdSlug = cleanSlug(node.parentId)
             val nodeParentNameSlug = cleanSlug(node.parentName)
+
+            // Never allow a folder with the same slug as the current folder or any ancestor (e.g. "Master Cadre" inside "Master Cadre")
+            if (nodeTitleNormSlug.isBlank() ||
+                nodeTitleNormSlug == currentSubNormSlug ||
+                nodeTitleNormSlug in currentAncestorNormSlugs
+            ) {
+                return@filter false
+            }
+
+            // Ensure the child node belongs to the same root exam/subject when both have root segments
+            if (currentMeaningfulSlugs.isNotEmpty() &&
+                nodeMeaningfulSlugs.size >= 2 &&
+                nodeMeaningfulSlugs.first() != currentMeaningfulSlugs.first() &&
+                nodeMeaningfulSlugs.first() != currentSubSlug
+            ) {
+                return@filter false
+            }
 
             val isDirectSegmentChild = currentMeaningfulSlugs.isNotEmpty() &&
                 nodeMeaningfulSlugs.size == currentMeaningfulSlugs.size + 1 &&
@@ -381,16 +436,49 @@ fun ExamTestsListScreen(
                         node.parentId.equals(currentSub.name, ignoreCase = true) ||
                         (currentSubIdSlug.isNotBlank() && nodeParentIdSlug == currentSubIdSlug) ||
                         (currentSubSlug.isNotBlank() && nodeParentIdSlug == currentSubSlug)
-                    ) && node.depth == expectedChildDepth) ||
+                    ) && node.depth >= expectedChildDepth) ||
                     (node.parentName.isNotBlank() && (
                         node.parentName.equals(currentSub.name, ignoreCase = true) ||
                         (currentSubSlug.isNotBlank() && nodeParentNameSlug == currentSubSlug)
-                    ) && node.depth == expectedChildDepth)
+                    ) && node.depth >= expectedChildDepth)
                 )
         }.map { it.toSubExamItem(currentSub.name) }
 
-        directChildren
-            .distinctBy { FolderStructureSyncService.canonicalizeFolderPath(it.fullPath).ifBlank { cleanSlug(it.name) } }
+        val mergedByNormSlug = LinkedHashMap<String, SubExamItem>()
+        for (item in directChildren) {
+            val normKey = FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(item.name)).ifBlank {
+                FolderStructureSyncService.canonicalizeFolderPath(item.fullPath)
+            }
+            val stdDisplayName = when (normKey) {
+                "mock_tests" -> "Mock Test"
+                "practice_tests" -> "Short Practice Set"
+                "pyq" -> "PYQ"
+                "study_notes" -> "Study Notes"
+                else -> item.name
+            }
+            val normalizedItem = if (stdDisplayName != item.name) item.copy(name = stdDisplayName) else item
+            val existing = mergedByNormSlug[normKey]
+            if (existing == null) {
+                mergedByNormSlug[normKey] = normalizedItem
+            } else {
+                // Prefer the item whose fullPath includes the full ancestor chain
+                val existingSegCount = FolderStructureSyncService.extractMeaningfulSegments(existing.fullPath).size
+                val candidateSegCount = FolderStructureSyncService.extractMeaningfulSegments(normalizedItem.fullPath).size
+                val base = if (candidateSegCount > existingSegCount) normalizedItem else existing
+                mergedByNormSlug[normKey] = base.copy(
+                    testCount = maxOf(existing.testCount, normalizedItem.testCount),
+                    isLocked = existing.isLocked || normalizedItem.isLocked,
+                    isPaid = existing.isPaid || normalizedItem.isPaid,
+                    price = maxOf(existing.price, normalizedItem.price),
+                    diamondPrice = maxOf(existing.diamondPrice, normalizedItem.diamondPrice),
+                    bundlePrice = maxOf(existing.bundlePrice, normalizedItem.bundlePrice),
+                    bundleDiamondPrice = maxOf(existing.bundleDiamondPrice, normalizedItem.bundleDiamondPrice),
+                    hasChildren = existing.hasChildren || normalizedItem.hasChildren
+                )
+            }
+        }
+
+        mergedByNormSlug.values
             .sortedWith(compareBy<SubExamItem> { if (it.order > 0) it.order else Int.MAX_VALUE }.thenBy { it.name.lowercase(Locale.ROOT) })
     }
 
@@ -418,12 +506,32 @@ fun ExamTestsListScreen(
         }
     }
 
-    var rawLiveFolderTests by remember(activeFolderFullPath, isPaidCoursesOnlyMode) { mutableStateOf<List<TestItem>>(emptyList()) }
-    var isLoadingFolderTests by remember(activeFolderFullPath, isPaidCoursesOnlyMode) { mutableStateOf(true) }
+    val defaultSectionForTests = if (isSubjectMode) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
+
+    var rawLiveFolderTests by remember(activeFolderFullPath, activeFolderFirestorePath, activeChildFolderNames, isPaidCoursesOnlyMode) {
+        val initialTests = if (!isPaidCoursesOnlyMode && activeFolderFullPath.isNotBlank()) {
+            FolderStructureSyncService.getApprovedTestsForFullPathImmediate(
+                fullPath = activeFolderFullPath,
+                examName = selectedSubExam?.name ?: cleanInitialExam,
+                subExamName = selectedSubExam?.name ?: cleanInitialExam,
+                firestorePath = activeFolderFirestorePath,
+                folderId = activeFolderId,
+                sectionType = selectedSubExam?.sectionType ?: (rootExamNode?.sectionType ?: defaultSectionForTests),
+                childFolderNames = activeChildFolderNames
+            )
+        } else {
+            emptyList()
+        }
+        mutableStateOf(initialTests)
+    }
+    var isLoadingFolderTests by remember(activeFolderFullPath, isPaidCoursesOnlyMode) {
+        val alreadyLoaded = FolderStructureSyncService.inMemoryTestDocs.isNotEmpty() ||
+            FolderStructureSyncService.cachedApprovedTestItems.value.isNotEmpty()
+        mutableStateOf(!alreadyLoaded && rawLiveFolderTests.isEmpty())
+    }
 
     DisposableEffect(activeFolderFullPath, activeFolderFirestorePath, activeChildFolderNames, isPaidCoursesOnlyMode, selectedSubExam) {
         if (isPaidCoursesOnlyMode && selectedSubExam == null) {
-            isLoadingFolderTests = true
             val listener = FolderStructureSyncService.listenAllPaidTests(
                 db = db,
                 onResult = { tests ->
@@ -433,8 +541,6 @@ fun ExamTestsListScreen(
             )
             onDispose { listener.remove() }
         } else if (activeFolderFullPath.isNotBlank()) {
-            isLoadingFolderTests = true
-            val defaultSec = if (isSubjectMode) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
             val listener = FolderStructureSyncService.listenApprovedTestsForFullPath(
                 db = db,
                 fullPath = activeFolderFullPath,
@@ -442,7 +548,7 @@ fun ExamTestsListScreen(
                 subExamName = selectedSubExam?.name ?: cleanInitialExam,
                 firestorePath = activeFolderFirestorePath,
                 folderId = activeFolderId,
-                sectionType = selectedSubExam?.sectionType ?: (rootExamNode?.sectionType ?: defaultSec),
+                sectionType = selectedSubExam?.sectionType ?: (rootExamNode?.sectionType ?: defaultSectionForTests),
                 childFolderNames = activeChildFolderNames,
                 onResult = { tests ->
                     val deduplicated = FolderStructureSyncService.deduplicateTests(tests, activeFolderFullPath)
@@ -461,12 +567,49 @@ fun ExamTestsListScreen(
         }
     }
 
-    // Folders themselves are never locked; only individual Tests have lock/price status when starting a test!
-    val liveFolderTests = remember(rawLiveFolderTests, isPaidCoursesOnlyMode) {
-        if (isPaidCoursesOnlyMode) {
-            rawLiveFolderTests.filter { !it.isFreeDemoTest && it.hasAnyLockPrice }
-        } else {
+    // Propagate locked folder pricing (₹ / 💎) to tests inside the folder when a folder bundle price is set in AdminX
+    val liveFolderTests = remember(rawLiveFolderTests, selectedSubExam, rootExamNode, isPaidCoursesOnlyMode) {
+        val activeFolder = selectedSubExam
+        val folderIsPaid = activeFolder != null && activeFolder.isLocked && (activeFolder.effectiveBundlePrice > 0 || activeFolder.effectiveBundleDiamondPrice > 0)
+        val folderDemoIdsLower = activeFolder?.demoTestIds?.map { it.trim().lowercase(Locale.ROOT) }?.toSet() ?: emptySet()
+
+        val enriched = if (!folderIsPaid || activeFolder == null) {
             rawLiveFolderTests
+        } else {
+            val fPrice = activeFolder.effectiveBundlePrice
+            val fDiamonds = activeFolder.effectiveBundleDiamondPrice
+            val fMode = activeFolder.resolvedPaymentMode
+            val fAllowCash = activeFolder.isCashAllowed
+            val fAllowDiamonds = activeFolder.isDiamondsAllowed
+            rawLiveFolderTests.map { t ->
+                val isExplicitlyInFolderDemoList = (listOf(t.id) + t.alternateIds).any { it.trim().lowercase(Locale.ROOT) in folderDemoIdsLower }
+                if (isExplicitlyInFolderDemoList || t.hasAnyLockPrice) {
+                    t
+                } else {
+                    t.copy(
+                        isLocked = true,
+                        isPaid = true,
+                        isDemo = false,
+                        isFreeDemo = false,
+                        isBatchBundle = true,
+                        price = fPrice,
+                        diamondPrice = fDiamonds,
+                        bundlePrice = fPrice,
+                        bundleDiamondPrice = fDiamonds,
+                        bundleFolderId = activeFolder.id.ifBlank { t.bundleFolderId },
+                        bundleFolderPath = activeFolder.fullPath.ifBlank { t.bundleFolderPath },
+                        paymentMode = fMode,
+                        allowCash = fAllowCash,
+                        allowDiamonds = fAllowDiamonds
+                    )
+                }
+            }
+        }
+
+        if (isPaidCoursesOnlyMode) {
+            enriched.filter { !it.isFreeDemoTest && it.hasAnyLockPrice }
+        } else {
+            enriched
         }
     }
 
@@ -777,17 +920,15 @@ fun ExamTestsListScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
+            val isHomeCatalogReady = repository?.isHomeCatalogReady?.collectAsState()?.value ?: true
             val combinedFolderAndTestEntitlements = remember(unlockedFolderIds, purchasedTestIds) {
                 unlockedFolderIds + purchasedTestIds
             }
-            if (isPaidCoursesOnlyMode && selectedSubExam == null) {
+            if (!isHomeCatalogReady && allNodes.isEmpty()) {
+                YouTubeStyleFolderTestsSkeleton()
+            } else if (isPaidCoursesOnlyMode && selectedSubExam == null) {
                 if (isLoadingFolderTests) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = AceGreenDark)
-                    }
+                    YouTubeStyleFolderTestsSkeleton()
                 } else {
                     TestsListView(
                         title = "Paid Tests & Courses",
@@ -827,7 +968,7 @@ fun ExamTestsListScreen(
                 )
             } else if (selectedSubExam == null) {
                 // Specific exam or subject root (e.g. GENERAL SCIENCE, SSC, CHANDIGARH POLICE)
-                if (subExams.isNotEmpty() && liveFolderTests.isEmpty()) {
+                if (subExams.isNotEmpty()) {
                     SubExamsListView(
                         examName = cleanInitialExam,
                         subExams = subExams,
@@ -846,43 +987,6 @@ fun ExamTestsListScreen(
                         accessExpiryTimestamps = accessExpiryTimestamps,
                         userDoc = latestUserDocSnapshot
                     )
-                } else if (subExams.isNotEmpty() && liveFolderTests.isNotEmpty()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            SubExamsListView(
-                                examName = cleanInitialExam,
-                                subExams = subExams,
-                                unlockedFolderIds = combinedFolderAndTestEntitlements,
-                                isAllUnlocked = isAllUnlocked,
-                                onSelectSubExam = { subExam ->
-                                    selectedSubExam = subExam
-                                },
-                                onLockedFolderClick = { folder ->
-                                    lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
-                                },
-                                onUnlockPaidFolder = { folder ->
-                                    folderToUnlock = folder
-                                },
-                                revokedFolderIds = revokedFolderIds,
-                                accessExpiryTimestamps = accessExpiryTimestamps,
-                                userDoc = latestUserDocSnapshot
-                            )
-                        }
-                        HorizontalDivider(color = Color(0xFFE2E8F0))
-                        Box(modifier = Modifier.weight(1f)) {
-                            TestsListView(
-                                title = "$cleanInitialExam Direct Tests",
-                                subtitle = activeFolderFullPath,
-                                tests = liveFolderTests,
-                                savedAttempts = savedAttempts,
-                                onAttemptTest = onAttemptTest,
-                                repository = repository,
-                                onLockedClick = { title ->
-                                    lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
-                                }
-                            )
-                        }
-                    }
                 } else if (liveFolderTests.isNotEmpty()) {
                     TestsListView(
                         title = "$cleanInitialExam Tests",
@@ -895,6 +999,8 @@ fun ExamTestsListScreen(
                             lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
                         }
                     )
+                } else if (isLoadingFolderTests) {
+                    YouTubeStyleFolderTestsSkeleton()
                 } else {
                     SubExamsListView(
                         examName = cleanInitialExam,
@@ -917,7 +1023,7 @@ fun ExamTestsListScreen(
                 }
             } else {
                 val currentSubExam = selectedSubExam
-                if (nestedSubjects.isNotEmpty() && liveFolderTests.isEmpty()) {
+                if (nestedSubjects.isNotEmpty()) {
                     SubExamsListView(
                         examName = currentSubExam?.name ?: cleanInitialExam,
                         subExams = nestedSubjects,
@@ -937,51 +1043,8 @@ fun ExamTestsListScreen(
                         accessExpiryTimestamps = accessExpiryTimestamps,
                         userDoc = latestUserDocSnapshot
                     )
-                } else if (nestedSubjects.isNotEmpty() && liveFolderTests.isNotEmpty()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            SubExamsListView(
-                                examName = currentSubExam?.name ?: cleanInitialExam,
-                                subExams = nestedSubjects,
-                                unlockedFolderIds = combinedFolderAndTestEntitlements,
-                                isAllUnlocked = isAllUnlocked,
-                                onSelectSubExam = { childFolder ->
-                                    currentSubExam?.let { subjectStack.add(it) }
-                                    selectedSubExam = childFolder
-                                },
-                                onLockedFolderClick = { folder ->
-                                    lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
-                                },
-                                onUnlockPaidFolder = { folder ->
-                                    folderToUnlock = folder
-                                },
-                                revokedFolderIds = revokedFolderIds,
-                                accessExpiryTimestamps = accessExpiryTimestamps,
-                                userDoc = latestUserDocSnapshot
-                            )
-                        }
-                        HorizontalDivider(color = Color(0xFFE2E8F0))
-                        Box(modifier = Modifier.weight(1f)) {
-                            TestsListView(
-                                title = "${currentSubExam?.name ?: cleanInitialExam} Tests",
-                                subtitle = activeFolderFullPath,
-                                tests = liveFolderTests,
-                                savedAttempts = savedAttempts,
-                                onAttemptTest = onAttemptTest,
-                                repository = repository,
-                                onLockedClick = { title ->
-                                    lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
-                                }
-                            )
-                        }
-                    }
                 } else if (isLoadingFolderTests) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = AceGreenDark)
-                    }
+                    YouTubeStyleFolderTestsSkeleton()
                 } else {
                     TestsListView(
                         title = "${currentSubExam?.name ?: cleanInitialExam} Tests",
@@ -1004,11 +1067,94 @@ fun ExamTestsListScreen(
     }
 }
 
+@Composable
+private fun YouTubeStyleFolderTestsSkeleton() {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "yt_folder_shimmer")
+    val translateAnim by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1200f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 1150,
+                easing = androidx.compose.animation.core.LinearEasing
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "yt_folder_shimmer_x"
+    )
+
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFFE2E8F0),
+            Color(0xFFF8FAFC),
+            Color(0xFFE2E8F0)
+        ),
+        start = androidx.compose.ui.geometry.Offset(translateAnim - 400f, translateAnim - 400f),
+        end = androidx.compose.ui.geometry.Offset(translateAnim, translateAnim)
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        repeat(4) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = Color.White,
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(shimmerBrush)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(shimmerBrush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmerBrush)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(shimmerBrush)
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun isStrictRootNode(node: FileSystemNode): Boolean {
     if (node.title.isBlank()) return false
     if (FolderStructureSyncService.isSectionContainerSegment(node.title)) return false
     if (FolderStructureSyncService.isFormatBoxSlug(node.title)) return false
-    if (node.depth != 2) return false
     if (FolderStructureSyncService.extractMeaningfulSegments(node.fullPath).size > 1) return false
     return true
 }
@@ -2737,6 +2883,10 @@ fun DualUnlockItemDialog(
         0
     } else if (diamondPrice > 0) {
         diamondPrice
+    } else if (priceInr > 0 && paymentConfig.baseRupees > 0 && paymentConfig.baseDiamonds > 0) {
+        ((priceInr.toDouble() / paymentConfig.baseRupees.toDouble()) * paymentConfig.baseDiamonds.toDouble())
+            .toInt()
+            .coerceAtLeast(1)
     } else {
         paymentConfig.baseDiamonds
     }
