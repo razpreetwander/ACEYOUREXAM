@@ -581,14 +581,18 @@ fun ExamTestsListScreen(
             val fMode = activeFolder.resolvedPaymentMode
             val fAllowCash = activeFolder.isCashAllowed
             val fAllowDiamonds = activeFolder.isDiamondsAllowed
+            val folderExplicitBundleIdsLower = activeFolder.bundleTestIds.map { it.trim().lowercase(Locale.ROOT) }.toSet()
             rawLiveFolderTests.map { t ->
                 val isExplicitlyInFolderDemoList = (listOf(t.id) + t.alternateIds).any { it.trim().lowercase(Locale.ROOT) in folderDemoIdsLower }
-                if (isExplicitlyInFolderDemoList || t.hasAnyLockPrice) {
+                val isExplicitlyInFolderBundleList = folderExplicitBundleIdsLower.isNotEmpty() &&
+                    (listOf(t.id) + t.alternateIds).any { it.trim().lowercase(Locale.ROOT) in folderExplicitBundleIdsLower }
+                if (isExplicitlyInFolderDemoList || t.hasAnyLockPrice || (t.isFreeDemoTest && !isExplicitlyInFolderBundleList)) {
                     t
                 } else {
                     t.copy(
                         isLocked = true,
                         isPaid = true,
+                        isFree = false,
                         isDemo = false,
                         isFreeDemo = false,
                         isBatchBundle = true,

@@ -1943,13 +1943,31 @@ object FolderStructureSyncService {
 
         // Dedicated Real-Time Pricing Lookup from test_pricing_control
         val rawFolderId = (doc.getString("folderId") ?: doc.getString("bundleFolderId") ?: "").trim()
-        val pricingDoc = livePricingControlMap[primaryId]
+        val testSpecificPricingDoc = livePricingControlMap[primaryId]
             ?: alternateIds.firstNotNullOfOrNull { livePricingControlMap[it] }
             ?: livePricingControlMap[primaryId.lowercase(Locale.ROOT)]
             ?: livePricingControlMap["test_$primaryId"]
-            ?: (if (rawFolderId.isNotBlank()) livePricingControlMap[rawFolderId] else null)
+
+        val folderPricingDoc = (if (rawFolderId.isNotBlank()) livePricingControlMap[rawFolderId] else null)
             ?: (if (rawFolderId.isNotBlank()) livePricingControlMap[rawFolderId.lowercase(Locale.ROOT)] else null)
             ?: (if (rawFolderId.isNotBlank()) livePricingControlMap["folder_${rawFolderId.lowercase(Locale.ROOT)}"] else null)
+
+        // Check if the test document itself (or its test-specific pricing doc) explicitly marks this test as FREE / DEMO / UNLOCKED
+        val docExplicitFreeFlag = doc.getSafeBoolean("isFree", "free", "isDemo", "isFreeDemo", "freeDemo", "demo") == true ||
+            doc.getSafeBoolean("isLocked", "locked", "isPaid", "paid") == false ||
+            doc.getString("paymentMode")?.trim()?.equals("FREE", ignoreCase = true) == true ||
+            doc.getString("accessType")?.trim()?.equals("FREE", ignoreCase = true) == true ||
+            doc.getString("pricingType")?.trim()?.equals("FREE", ignoreCase = true) == true ||
+            isIdInDemoList
+
+        val testPricingExplicitFreeFlag = testSpecificPricingDoc?.let { pDoc ->
+            pDoc.getSafeBoolean("isFree", "free", "isDemo", "isFreeDemo", "freeDemo", "demo") == true ||
+                pDoc.getSafeBoolean("isLocked", "locked", "isPaid", "paid") == false ||
+                pDoc.getString("paymentMode")?.trim()?.equals("FREE", ignoreCase = true) == true
+        } ?: false
+
+        // Only fall back to folderPricingDoc if this test is NOT explicitly marked free on its own document
+        val pricingDoc = testSpecificPricingDoc ?: if (docExplicitFreeFlag) null else folderPricingDoc
 
         val pricingPriceVal = pricingDoc?.getSafePositiveDouble(
             "price", "bundlePrice", "rupeePrice", "priceInRupees", "folderPrice", "cost", "fee", "amount"
@@ -1967,26 +1985,34 @@ object FolderStructureSyncService {
         )
         val rawDiamonds = (pricingDiamondsVal ?: docDiamondsVal ?: 0L).toInt().coerceAtLeast(0)
 
-        val explicitIsLocked = pricingDoc?.getSafeBoolean("isLocked", "locked", "isPaid", "paid")
-            ?: doc.getSafeBoolean("isLocked", "locked", "isPaid", "paid")
-        val isLocked = explicitIsLocked ?: (rawPrice > 0 || rawDiamonds > 0)
+        val explicitIsLocked = testSpecificPricingDoc?.getSafeBoolean("isLocked", "locked", "isPaid", "paid")
+            ?: (if (docExplicitFreeFlag) false else doc.getSafeBoolean("isLocked", "locked", "isPaid", "paid"))
+            ?: pricingDoc?.getSafeBoolean("isLocked", "locked", "isPaid", "paid")
+        val isLocked = if (docExplicitFreeFlag && testSpecificPricingDoc == null) {
+            false
+        } else if (testPricingExplicitFreeFlag) {
+            false
+        } else {
+            explicitIsLocked ?: (rawPrice > 0 || rawDiamonds > 0)
+        }
 
         val rawPaymentMode = (
             pricingDoc?.getString("paymentMode")
                 ?: doc.getString("paymentMode")
                 ?: if (isLocked) "BOTH" else "FREE"
             ).trim().uppercase(Locale.ROOT)
-        val paymentMode = if (rawPaymentMode.isBlank()) (if (isLocked) "BOTH" else "FREE") else rawPaymentMode
+        val paymentMode = if (!isLocked || rawPaymentMode.isBlank()) (if (isLocked) "BOTH" else "FREE") else rawPaymentMode
 
         val finalPrice = if (!isLocked || paymentMode == "DIAMOND_ONLY" || paymentMode == "FREE") 0 else rawPrice
         val finalDiamonds = if (!isLocked || paymentMode == "CASH_ONLY" || paymentMode == "FREE") 0 else rawDiamonds
         val isPaidForStudent = isLocked && paymentMode != "FREE" && (finalPrice > 0 || finalDiamonds > 0)
-        val explicitIsDemo = pricingDoc?.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo")
-            ?: doc.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo")
-        val isFreeDemo = !isPaidForStudent || explicitIsDemo == true || isIdInDemoList
+        val explicitIsDemo = testSpecificPricingDoc?.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo", "isFree", "free")
+            ?: doc.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo", "isFree", "free")
+            ?: pricingDoc?.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo", "isFree", "free")
+        val isFreeDemo = !isPaidForStudent || explicitIsDemo == true || docExplicitFreeFlag || testPricingExplicitFreeFlag || isIdInDemoList
 
         // Batch Bundle pricing fields
-        val isBatchBundle = doc.getSafeBoolean("isBatchBundle", "isBundle", "batchBundle") == true || bundleTestIds.isNotEmpty()
+        val isBatchBundle = !isFreeDemo && (doc.getSafeBoolean("isBatchBundle", "isBundle", "batchBundle") == true || bundleTestIds.isNotEmpty())
         val rawBundlePrice = (
             pricingDoc?.getSafePositiveDouble("bundlePrice", "price", "rupeePrice", "priceInRupees")
                 ?: doc.getSafePositiveDouble("bundlePrice", "price", "rupeePrice", "priceInRupees")
@@ -1997,8 +2023,8 @@ object FolderStructureSyncService {
                 ?: doc.getSafePositiveLong("bundleDiamondPrice", "diamondPrice", "diamondRate", "diamondsRequired", "diamonds")?.toInt()
                 ?: rawDiamonds
             ).coerceAtLeast(0)
-        val finalBundlePrice = if (!isLocked || paymentMode == "DIAMOND_ONLY") 0 else if (rawBundlePrice > 0) rawBundlePrice else finalPrice
-        val finalBundleDiamondPrice = if (!isLocked || paymentMode == "CASH_ONLY") 0 else if (rawBundleDiamondPrice > 0) rawBundleDiamondPrice else finalDiamonds
+        val finalBundlePrice = if (isFreeDemo || !isLocked || paymentMode == "DIAMOND_ONLY") 0 else if (rawBundlePrice > 0) rawBundlePrice else finalPrice
+        val finalBundleDiamondPrice = if (isFreeDemo || !isLocked || paymentMode == "CASH_ONLY") 0 else if (rawBundleDiamondPrice > 0) rawBundleDiamondPrice else finalDiamonds
 
         val allowCashResolved = paymentMode != "DIAMOND_ONLY"
         val allowDiamondsResolved = paymentMode != "CASH_ONLY"
@@ -2050,6 +2076,7 @@ object FolderStructureSyncService {
             testNumber = testNumber,
             alternateIds = alternateIds,
             isPaid = resolvedIsPaid,
+            isFree = finalIsDemo,
             price = effectivePrice,
             diamondPrice = effectiveDiamondPrice,
             seriesName = seriesName,

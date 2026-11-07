@@ -38,10 +38,17 @@ data class MockTestConfig(
 
     /**
      * Dynamically filters questions strictly for the requested language.
-     * Hides questions belonging to other languages.
+     * Hides questions belonging to other languages ONLY when separate question arrays per language were used.
      */
     fun getQuestionsForLanguage(targetLang: String): List<MockTestQuestion> {
         val target = LanguageUtils.normalizeLanguage(targetLang)
+        // Only filter out questions if the test uses separate per-language question arrays (where baseIds repeat across languages)
+        val hasSeparateLanguageArrays = questions.size > 1 &&
+            questions.any { it.specificLanguage != null } &&
+            questions.map { it.baseId }.distinct().size < questions.size
+        if (!hasSeparateLanguageArrays) {
+            return questions
+        }
         val filtered = questions.filter { it.isAvailableForLanguage(target) }
         return if (filtered.isNotEmpty()) filtered else questions
     }
@@ -68,11 +75,7 @@ data class MockTestQuestion(
         val target = LanguageUtils.normalizeLanguage(lang)
         val matched = textByLang.entries.firstOrNull { LanguageUtils.matchesLanguage(it.key, target) }?.value
         val direct = textByLang[target]
-        val fallback = if (specificLanguage == null || LanguageUtils.matchesLanguage(specificLanguage, target)) {
-            textByLang.values.firstOrNull()
-        } else {
-            null
-        }
+        val fallback = textByLang.values.firstOrNull()
 
         val raw = matched ?: direct ?: fallback ?: ""
         return LanguageUtils.extractLanguageText(raw, target)
@@ -86,11 +89,7 @@ data class MockTestQuestion(
         val target = LanguageUtils.normalizeLanguage(lang)
         val matched = optionsByLang.entries.firstOrNull { LanguageUtils.matchesLanguage(it.key, target) }?.value
         val direct = optionsByLang[target]
-        val fallback = if (specificLanguage == null || LanguageUtils.matchesLanguage(specificLanguage, target)) {
-            optionsByLang.values.firstOrNull()
-        } else {
-            null
-        }
+        val fallback = optionsByLang.values.firstOrNull()
 
         val rawOptions: List<String> = matched ?: direct ?: fallback ?: listOf("Option 1", "Option 2", "Option 3", "Option 4")
         return rawOptions.map { LanguageUtils.extractLanguageText(it, target) }
@@ -103,11 +102,7 @@ data class MockTestQuestion(
         val target = LanguageUtils.normalizeLanguage(lang)
         val matched = explanationByLang.entries.firstOrNull { LanguageUtils.matchesLanguage(it.key, target) }?.value
         val direct = explanationByLang[target]
-        val fallback = if (specificLanguage == null || LanguageUtils.matchesLanguage(specificLanguage, target)) {
-            explanationByLang.values.firstOrNull()
-        } else {
-            null
-        }
+        val fallback = explanationByLang.values.firstOrNull()
 
         val raw = matched ?: direct ?: fallback
         return raw?.let { LanguageUtils.extractLanguageText(it, target) }
@@ -121,11 +116,6 @@ data class MockTestQuestion(
         if (specificLanguage != null) {
             return LanguageUtils.matchesLanguage(specificLanguage, target)
         }
-        // If question has language-specific keys, verify if target is supported
-        if (textByLang.keys.any { LanguageUtils.matchesLanguage(it, target) }) {
-            return true
-        }
-        // If it's a general question without language tags, keep it available
         return true
     }
 
@@ -416,6 +406,26 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         }
     }
 
+    /**
+     * Pre-parses and caches Firestore test questions into local encrypted vault on app startup
+     * so tapping any test loads in 0 ms without waiting.
+     */
+    fun preCacheTestDocQuestions(doc: DocumentSnapshot) {
+        try {
+            val config = parseFirestoreDoc(doc)
+            if (config != null && config.questions.isNotEmpty()) {
+                LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, config.questions)
+                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, config.questions)
+                val explicitId = doc.getString("id") ?: doc.getString("testId") ?: doc.getString("documentId")
+                if (!explicitId.isNullOrBlank()) {
+                    LocalEncryptedCacheManager.saveCachedMockQuestions(explicitId, config.questions)
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("MockTestEngine", "Error pre-caching test doc ${doc.id}: ${e.message}")
+        }
+    }
+
     private fun handleFetchedTestDoc(doc: DocumentSnapshot, initialLanguage: String?) {
         val config = try {
             parseFirestoreDoc(doc)
@@ -425,33 +435,77 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         }
 
         if (config != null) {
-            if (config.questions.isNotEmpty()) {
+            val expectedTotal = config.totalQuestionsCount
+            val hasFullInlineQuestions = config.questions.isNotEmpty() && config.questions.size >= expectedTotal
+            if (hasFullInlineQuestions) {
                 LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, config.questions)
                 LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, config.questions)
                 resumeOrStart(config, initialLanguage)
             } else {
-                // Check if questions are inside subcollection "questions"
+                // If inline questions are empty OR fewer than totalQuestions (e.g., 3 preview questions out of 100),
+                // check subcollection "questions" and the alternate collection (`tests` / `admin_submissions`) for full questions!
+                fun checkAlternateCollectionOrFinish(bestSoFar: MockTestConfig) {
+                    val isFromTests = doc.reference.path.startsWith("tests/")
+                    val altColName = if (isFromTests) "admin_submissions" else "tests"
+                    val altDocId = (doc.getString("submissionId") ?: doc.getString("originalDocId") ?: doc.getString("testId") ?: doc.getString("id") ?: doc.id).trim()
+                    val db = doc.reference.firestore
+                    db.collection(altColName).document(altDocId).get()
+                        .addOnSuccessListener { altDoc ->
+                            val altConfig = if (altDoc != null && altDoc.exists()) parseFirestoreDoc(altDoc) else null
+                            if (altConfig != null && altConfig.questions.size > bestSoFar.questions.size) {
+                                LocalEncryptedCacheManager.saveCachedMockQuestions(altConfig.testId, altConfig.questions)
+                                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, altConfig.questions)
+                                resumeOrStart(altConfig, initialLanguage)
+                            } else if (bestSoFar.questions.isNotEmpty()) {
+                                LocalEncryptedCacheManager.saveCachedMockQuestions(bestSoFar.testId, bestSoFar.questions)
+                                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, bestSoFar.questions)
+                                resumeOrStart(bestSoFar, initialLanguage)
+                            } else {
+                                val fallbackQs = generateSampleQuestions(bestSoFar.title, bestSoFar.subject)
+                                resumeOrStart(bestSoFar.copy(questions = fallbackQs), initialLanguage)
+                            }
+                        }
+                        .addOnFailureListener {
+                            if (bestSoFar.questions.isNotEmpty()) {
+                                LocalEncryptedCacheManager.saveCachedMockQuestions(bestSoFar.testId, bestSoFar.questions)
+                                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, bestSoFar.questions)
+                                resumeOrStart(bestSoFar, initialLanguage)
+                            } else {
+                                val fallbackQs = generateSampleQuestions(bestSoFar.title, bestSoFar.subject)
+                                resumeOrStart(bestSoFar.copy(questions = fallbackQs), initialLanguage)
+                            }
+                        }
+                }
+
                 doc.reference.collection("questions").get()
                     .addOnSuccessListener { subSnap ->
-                        if (subSnap != null && !subSnap.isEmpty) {
+                        if (subSnap != null && subSnap.size() > config.questions.size) {
                             val subQuestions = subSnap.documents.mapIndexed { idx, qDoc ->
                                 parseSingleQuestionMap(qDoc.data ?: emptyMap<String, Any>(), idx)
+                            }.let { list ->
+                                if (list.any { it.questionNumber > 0 }) {
+                                    list.sortedWith(compareBy { if (it.questionNumber > 0) it.questionNumber else Int.MAX_VALUE })
+                                } else list
                             }
                             val subLanguages = resolveSupportedLanguages(subQuestions, doc)
-                            LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, subQuestions)
-                            LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, subQuestions)
-                            val updatedConfig = config.copy(questions = subQuestions, languages = subLanguages)
-                            resumeOrStart(updatedConfig, initialLanguage)
+                            val updatedConfig = config.copy(
+                                questions = subQuestions,
+                                languages = subLanguages,
+                                totalQuestionsCount = maxOf(expectedTotal, subQuestions.size)
+                            )
+                            if (subQuestions.size >= expectedTotal) {
+                                LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, subQuestions)
+                                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, subQuestions)
+                                resumeOrStart(updatedConfig, initialLanguage)
+                            } else {
+                                checkAlternateCollectionOrFinish(updatedConfig)
+                            }
                         } else {
-                            val fallbackQs = generateSampleQuestions(config.title, config.subject)
-                            val updatedConfig = config.copy(questions = fallbackQs)
-                            resumeOrStart(updatedConfig, initialLanguage)
+                            checkAlternateCollectionOrFinish(config)
                         }
                     }
                     .addOnFailureListener {
-                        val fallbackQs = generateSampleQuestions(config.title, config.subject)
-                        val updatedConfig = config.copy(questions = fallbackQs)
-                        resumeOrStart(updatedConfig, initialLanguage)
+                        checkAlternateCollectionOrFinish(config)
                     }
             }
         } else {
@@ -728,25 +782,30 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 "questionsSa" to LanguageUtils.SANSKRIT
             )
 
-            var foundRootLanguageArrays = false
+            val candidateLists = mutableListOf<List<MockTestQuestion>>()
+
+            // 1. Check for language-specific question arrays at root across all 14+ supported languages
+            val rootLanguageQuestions = mutableListOf<MockTestQuestion>()
             for ((key, langName) in rootKeys) {
                 val list = doc.get(key) as? List<*>
                 if (!list.isNullOrEmpty()) {
-                    foundRootLanguageArrays = true
                     list.forEachIndexed { idx, qObj ->
                         if (qObj is Map<*, *>) {
                             val parsed = parseSingleQuestionMap(qObj, idx, specificLang = langName)
-                            parsedQuestions.add(parsed)
+                            rootLanguageQuestions.add(parsed)
                             discoveredLanguages.addAll(parsed.textByLang.keys)
                         }
                     }
                 }
             }
+            if (rootLanguageQuestions.isNotEmpty()) {
+                candidateLists.add(rootLanguageQuestions)
+            }
 
             // 2. Check if 'questions' field is a Map with language keys: { "en": [...], "hi": [...] }
             val questionsRawTop = doc.get("questions")
             if (questionsRawTop is Map<*, *>) {
-                foundRootLanguageArrays = true
+                val mapLanguageQuestions = mutableListOf<MockTestQuestion>()
                 questionsRawTop.forEach { (langKey, listObj) ->
                     val langName = LanguageUtils.normalizeLanguage(langKey?.toString())
                     discoveredLanguages.add(langName)
@@ -754,10 +813,14 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                         listObj.forEachIndexed { idx, qObj ->
                             if (qObj is Map<*, *>) {
                                 val parsed = parseSingleQuestionMap(qObj, idx, specificLang = langName)
-                                parsedQuestions.add(parsed)
+                                mapLanguageQuestions.add(parsed)
+                                discoveredLanguages.addAll(parsed.textByLang.keys)
                             }
                         }
                     }
+                }
+                if (mapLanguageQuestions.isNotEmpty()) {
+                    candidateLists.add(mapLanguageQuestions)
                 }
             }
 
@@ -767,35 +830,45 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 "questionList", "testQuestions", "questionsList", "mcqs", "data", "items"
             )
 
-            if (!foundRootLanguageArrays) {
-                for (fieldKey in questionFieldKeys) {
-                    val questionsRaw = doc.get(fieldKey)
-                    if (questionsRaw is List<*> && questionsRaw.isNotEmpty()) {
-                        questionsRaw.forEachIndexed { idx, qObj ->
-                            if (qObj is Map<*, *>) {
-                                val parsed = parseSingleQuestionMap(qObj, idx, specificLang = null)
-                                parsedQuestions.add(parsed)
-                                discoveredLanguages.addAll(parsed.textByLang.keys)
-                            }
+            for (fieldKey in questionFieldKeys) {
+                val questionsRaw = doc.get(fieldKey)
+                if (questionsRaw is List<*> && questionsRaw.isNotEmpty()) {
+                    val listQuestions = mutableListOf<MockTestQuestion>()
+                    questionsRaw.forEachIndexed { idx, qObj ->
+                        if (qObj is Map<*, *>) {
+                            val parsed = parseSingleQuestionMap(qObj, idx, specificLang = null)
+                            listQuestions.add(parsed)
+                            discoveredLanguages.addAll(parsed.textByLang.keys)
                         }
-                        if (parsedQuestions.isNotEmpty()) break
-                    } else if (questionsRaw is String && questionsRaw.trim().startsWith("[")) {
-                        // JSON string (e.g. `questionsJson`)
-                        try {
-                            val jsonArr = org.json.JSONArray(questionsRaw.trim())
-                            for (i in 0 until jsonArr.length()) {
-                                val obj = jsonArr.optJSONObject(i) ?: continue
-                                @Suppress("UNCHECKED_CAST")
-                                val map = (jsonValueToKotlin(obj) as? Map<String, Any?>) ?: continue
-                                val parsed = parseSingleQuestionMap(map, i, specificLang = null)
-                                parsedQuestions.add(parsed)
-                                discoveredLanguages.addAll(parsed.textByLang.keys)
-                            }
-                            if (parsedQuestions.isNotEmpty()) break
-                        } catch (_: Exception) {}
                     }
+                    if (listQuestions.isNotEmpty()) {
+                        candidateLists.add(listQuestions)
+                    }
+                } else if (questionsRaw is String && questionsRaw.trim().startsWith("[")) {
+                    // JSON string (e.g. `questionsJson`)
+                    try {
+                        val jsonArr = org.json.JSONArray(questionsRaw.trim())
+                        val jsonQuestions = mutableListOf<MockTestQuestion>()
+                        for (i in 0 until jsonArr.length()) {
+                            val obj = jsonArr.optJSONObject(i) ?: continue
+                            @Suppress("UNCHECKED_CAST")
+                            val map = (jsonValueToKotlin(obj) as? Map<String, Any?>) ?: continue
+                            val parsed = parseSingleQuestionMap(map, i, specificLang = null)
+                            jsonQuestions.add(parsed)
+                            discoveredLanguages.addAll(parsed.textByLang.keys)
+                        }
+                        if (jsonQuestions.isNotEmpty()) {
+                            candidateLists.add(jsonQuestions)
+                        }
+                    } catch (_: Exception) {}
                 }
             }
+
+            val bestQuestions = candidateLists.maxByOrNull { list ->
+                val uniqueCount = list.map { it.baseId }.distinct().size
+                uniqueCount * 10000 + list.size
+            }.orEmpty()
+            parsedQuestions.addAll(bestQuestions)
 
             val finalLanguages = resolveSupportedLanguages(parsedQuestions, doc, discoveredLanguages)
 
@@ -834,11 +907,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             val negativeMarks = if (hasNegativeMarking) rawNegativeMarks else 0.0
 
             val totalQuestionsFromField = doc.getSafeLong("totalQuestions", "questionCount", "questionsCount", "numQuestions")?.toInt()
-            val effectiveQuestionCount = if (parsedQuestions.isNotEmpty()) {
-                parsedQuestions.size
-            } else {
-                (totalQuestionsFromField ?: 1).coerceAtLeast(1)
-            }
+            val effectiveQuestionCount = maxOf(parsedQuestions.size, totalQuestionsFromField ?: 0).coerceAtLeast(1)
 
             val totalMarks = (
                 doc.getSafeDouble("totalMarks", "maximumMarks", "maxMarks")
@@ -957,12 +1026,28 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 rawDocLanguages
             ).map { LanguageUtils.normalizeLanguage(it) }.distinct()
 
+            // A language is genuinely supported by the test if either:
+            // - the test has separate per-language question arrays for that language, OR
+            // - at least 20% of questions (or at least 3 questions, or all questions if total <= 3) contain genuine script in that language
+            val minThreshold = when {
+                questions.size <= 3 -> 1
+                questions.size <= 10 -> 2
+                else -> maxOf(3, (questions.size * 0.15).toInt())
+            }
             val verifiedFromQuestions = allCandidateLangs.filter { lang ->
-                questions.any { q -> q.hasExplicitLanguage(lang) }
+                val count = questions.count { q -> q.hasExplicitLanguage(lang) }
+                count >= minThreshold || (count > 0 && rawDocLanguages.any { LanguageUtils.matchesLanguage(it, lang) })
             }
 
             if (verifiedFromQuestions.isNotEmpty()) {
                 return verifiedFromQuestions
+            }
+
+            val anyVerified = allCandidateLangs.filter { lang ->
+                questions.any { q -> q.hasExplicitLanguage(lang) }
+            }
+            if (anyVerified.isNotEmpty()) {
+                return anyVerified
             }
         }
 

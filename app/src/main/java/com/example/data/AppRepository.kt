@@ -4810,26 +4810,50 @@ class AppRepository(private val context: Context) {
             val isIdInDemo = tPrimaryId.lowercase(java.util.Locale.ROOT) in tDemoIds.map { it.lowercase(java.util.Locale.ROOT) }
 
             // Dedicated Real-Time Pricing Lookup from test_pricing_control
-            val pricingDoc = pricingControlMap[tPrimaryId]
+            val testSpecificPricingDoc = pricingControlMap[tPrimaryId]
                 ?: pricingControlMap[tPrimaryId.lowercase(java.util.Locale.ROOT)]
                 ?: pricingControlMap[docIdClean]
                 ?: pricingControlMap[docIdClean.lowercase(java.util.Locale.ROOT)]
-                ?: (if (rawFolderId.isNotBlank()) pricingControlMap[rawFolderId] else null)
+
+            val folderPricingDoc = (if (rawFolderId.isNotBlank()) pricingControlMap[rawFolderId] else null)
                 ?: (if (rawFolderId.isNotBlank()) pricingControlMap[rawFolderId.lowercase(java.util.Locale.ROOT)] else null)
                 ?: (if (rawFolderId.isNotBlank()) pricingControlMap["folder_${rawFolderId.lowercase(java.util.Locale.ROOT)}"] else null)
 
+            val docExplicitFreeFlag = extractSafeBoolean(doc, "isFree", "free", "isDemo", "isFreeDemo", "freeDemo", "demo") == true ||
+                extractSafeBoolean(doc, "isLocked", "locked", "isPaid", "paid") == false ||
+                doc.getString("paymentMode")?.trim()?.equals("FREE", ignoreCase = true) == true ||
+                doc.getString("accessType")?.trim()?.equals("FREE", ignoreCase = true) == true ||
+                doc.getString("pricingType")?.trim()?.equals("FREE", ignoreCase = true) == true ||
+                isIdInDemo
+
+            val testPricingExplicitFreeFlag = testSpecificPricingDoc?.let { pDoc ->
+                extractSafeBoolean(pDoc, "isFree", "free", "isDemo", "isFreeDemo", "freeDemo", "demo") == true ||
+                    extractSafeBoolean(pDoc, "isLocked", "locked", "isPaid", "paid") == false ||
+                    pDoc.getString("paymentMode")?.trim()?.equals("FREE", ignoreCase = true) == true
+            } ?: false
+
+            val pricingDoc = testSpecificPricingDoc ?: if (docExplicitFreeFlag) null else folderPricingDoc
+
             val pRawPrice = (pricingDoc?.let { extractSafePrice(it) }?.takeIf { it > 0 } ?: extractSafePrice(doc)).toDouble()
             val pRawDiamonds = pricingDoc?.let { extractSafeDiamondPrice(it) }?.takeIf { it > 0 } ?: extractSafeDiamondPrice(doc)
-            val explicitIsLocked = pricingDoc?.let { extractSafeBoolean(it, "isLocked", "locked", "isPaid", "paid") }
-                ?: extractSafeBoolean(doc, "isLocked", "locked", "isPaid", "paid")
-            val pIsLocked = explicitIsLocked ?: (pRawPrice > 0.0 || pRawDiamonds > 0)
+            val explicitIsLocked = testSpecificPricingDoc?.let { extractSafeBoolean(it, "isLocked", "locked", "isPaid", "paid") }
+                ?: (if (docExplicitFreeFlag) false else extractSafeBoolean(doc, "isLocked", "locked", "isPaid", "paid"))
+                ?: pricingDoc?.let { extractSafeBoolean(it, "isLocked", "locked", "isPaid", "paid") }
+            val pIsLocked = if (docExplicitFreeFlag && testSpecificPricingDoc == null) {
+                false
+            } else if (testPricingExplicitFreeFlag) {
+                false
+            } else {
+                explicitIsLocked ?: (pRawPrice > 0.0 || pRawDiamonds > 0)
+            }
             val pPaymentMode = (pricingDoc?.getString("paymentMode") ?: doc.getString("paymentMode") ?: if (pIsLocked) "BOTH" else "FREE").trim().uppercase(java.util.Locale.ROOT).ifBlank { if (pIsLocked) "BOTH" else "FREE" }
             val finalPrice = if (!pIsLocked || pPaymentMode == "DIAMOND_ONLY" || pPaymentMode == "FREE") 0.0 else pRawPrice
             val finalDiamonds = if (!pIsLocked || pPaymentMode == "CASH_ONLY" || pPaymentMode == "FREE") 0 else pRawDiamonds
             val isPaidForStudent = pIsLocked && pPaymentMode != "FREE" && (finalPrice > 0.0 || finalDiamonds > 0)
-            val explicitIsDemo = pricingDoc?.let { extractSafeBoolean(it, "isDemo", "isFreeDemo", "freeDemo", "demo") }
-                ?: extractSafeBoolean(doc, "isDemo", "isFreeDemo", "freeDemo", "demo")
-            val isFreeDemo = !isPaidForStudent || explicitIsDemo == true || isIdInDemo
+            val explicitIsDemo = testSpecificPricingDoc?.let { extractSafeBoolean(it, "isDemo", "isFreeDemo", "freeDemo", "demo", "isFree", "free") }
+                ?: extractSafeBoolean(doc, "isDemo", "isFreeDemo", "freeDemo", "demo", "isFree", "free")
+                ?: pricingDoc?.let { extractSafeBoolean(it, "isDemo", "isFreeDemo", "freeDemo", "demo", "isFree", "free") }
+            val isFreeDemo = !isPaidForStudent || explicitIsDemo == true || docExplicitFreeFlag || testPricingExplicitFreeFlag || isIdInDemo
 
             val allowCash = pPaymentMode != "DIAMOND_ONLY" && finalPrice > 0.0
             val allowDiamonds = pPaymentMode != "CASH_ONLY" && finalDiamonds > 0
@@ -5458,9 +5482,7 @@ class AppRepository(private val context: Context) {
         // 3. Final filter to guarantee no node whose ancestor was deleted remains
         val filteredValues = byPath.values.filterNot { n ->
             val c = FolderStructureSyncService.canonicalizeFolderPath(n.fullPath)
-            isCanonPathOrAncestorDeleted(c, n.id, allDeletedCanonPaths, allDeletedIds) ||
-                n.id.trim() in _deletedItemsRegistrySet.value ||
-                n.id.trim().lowercase(java.util.Locale.ROOT) in _deletedItemsRegistrySet.value
+            isCanonPathOrAncestorDeleted(c, n.id, allDeletedCanonPaths, allDeletedIds)
         }
 
         val parentCanonSet = filteredValues.mapNotNull {
@@ -6326,14 +6348,26 @@ class AppRepository(private val context: Context) {
                 }
 
                 // Merge and deduplicate by test.id = doc.getString("id") ?: doc.id
-                // (preferring `tests` collection and approved documents)
+                // (preferring approved documents and whichever document has more inline questions)
                 val mergedById = LinkedHashMap<String, com.google.firebase.firestore.DocumentSnapshot>()
                 for (doc in (testsDocs + subsDocs)) {
                     val key = (doc.getString("id") ?: doc.getString("testId") ?: doc.id).trim().lowercase(java.util.Locale.ROOT)
                     if (key.isBlank()) continue
                     val existing = mergedById[key]
-                    if (existing == null || (!FolderStructureSyncService.isDocApproved(existing) && FolderStructureSyncService.isDocApproved(doc))) {
+                    if (existing == null) {
                         mergedById[key] = doc
+                    } else {
+                        val existingApproved = FolderStructureSyncService.isDocApproved(existing)
+                        val candidateApproved = FolderStructureSyncService.isDocApproved(doc)
+                        if (!existingApproved && candidateApproved) {
+                            mergedById[key] = doc
+                        } else if (existingApproved == candidateApproved) {
+                            val existingQSize = FolderStructureSyncService.extractQuestionsListFromDoc(existing).size
+                            val candidateQSize = FolderStructureSyncService.extractQuestionsListFromDoc(doc).size
+                            if (candidateQSize > existingQSize) {
+                                mergedById[key] = doc
+                            }
+                        }
                     }
                 }
                 val combinedDocs = mergedById.values.toList()
@@ -6345,6 +6379,9 @@ class AppRepository(private val context: Context) {
                             FolderStructureSyncService.parseFirestoreTestItem(doc, "", "")?.let {
                                 parsedItems.add(it)
                             }
+                            try {
+                                testEngine.preCacheTestDocQuestions(doc)
+                            } catch (_: Exception) {}
                         }
                     }
                     FolderStructureSyncService.updateCachedTests(FolderStructureSyncService.deduplicateTests(parsedItems))
@@ -6451,18 +6488,10 @@ class AppRepository(private val context: Context) {
                         deletedSet.add(it.lowercase(java.util.Locale.ROOT))
                     }
                 }
-                doc.getString("folderId")?.trim()?.let {
+                doc.getString("submissionId")?.trim()?.let {
                     if (it.isNotBlank()) {
                         deletedSet.add(it)
                         deletedSet.add(it.lowercase(java.util.Locale.ROOT))
-                    }
-                }
-                doc.getString("fullPath")?.trim()?.let {
-                    if (it.isNotBlank()) {
-                        deletedSet.add(it)
-                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
-                        val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
-                        if (canon.isNotBlank()) deletedSet.add(canon)
                     }
                 }
             }
