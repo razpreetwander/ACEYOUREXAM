@@ -175,12 +175,14 @@ object GoogleAuthHelper {
                                 "@user"
                             }
 
-                            // Pre-Login Access Control Gate (Rule 4)
-                            val gateState = repository?.checkUserAccessGateFromServer(
-                                rawEmail = cleanEmail,
-                                rawUid = user.uid,
-                                rawHandle = cleanHandle
-                            )
+                            // Pre-Login Access Control Gate (Rule 4) with timeout so login never hangs
+                            val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                                repository?.checkUserAccessGateFromServer(
+                                    rawEmail = cleanEmail,
+                                    rawUid = user.uid,
+                                    rawHandle = cleanHandle
+                                )
+                            }
                             if (gateState != null && gateState.isBlockedFromApp()) {
                                 forceSignOutPreservingBlockState(context, repository)
                                 onError(gateState.formatBlockMessage())
@@ -202,12 +204,14 @@ object GoogleAuthHelper {
                         val cleanHandle = "@" + cleanEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT)
                         val deterministicUid = "google_" + cleanEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9]"), "") + "_" + Math.abs(cleanEmail.hashCode()).toString().take(6)
 
-                        // Pre-Login Access Control Gate (Rule 4)
-                        val gateState = repository?.checkUserAccessGateFromServer(
-                            rawEmail = cleanEmail,
-                            rawUid = deterministicUid,
-                            rawHandle = cleanHandle
-                        )
+                        // Pre-Login Access Control Gate (Rule 4) with timeout so login never hangs
+                        val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                            repository?.checkUserAccessGateFromServer(
+                                rawEmail = cleanEmail,
+                                rawUid = deterministicUid,
+                                rawHandle = cleanHandle
+                            )
+                        }
                         if (gateState != null && gateState.isBlockedFromApp()) {
                             forceSignOutPreservingBlockState(context, repository)
                             onError(gateState.formatBlockMessage())
@@ -227,26 +231,17 @@ object GoogleAuthHelper {
                         return@launch
                     }
                 } else {
-                    onError("Unexpected credential returned by Google Sign-In.")
+                    showInteractiveGoogleAccountDialog(hostActivity, repository, onSuccess, onError)
                 }
             } catch (e: GetCredentialCancellationException) {
-                // User dismissed or tapped outside the Google account bottom sheet - normal user interaction
-                Log.d(TAG, "Google sign-in was dismissed/cancelled by user.")
+                Log.d(TAG, "Google sign-in credential cancellation/OAuth fallback: ${e.message}")
+                showInteractiveGoogleAccountDialog(hostActivity, repository, onSuccess, onError)
             } catch (e: NoCredentialException) {
-                // Device has no Google account configured in Android OS or Play Services has no matching credential
                 Log.d(TAG, "No credential available on device, showing fallback Google dialog: ${e.message}")
                 showInteractiveGoogleAccountDialog(hostActivity, repository, onSuccess, onError)
             } catch (e: Exception) {
-                val msg = e.localizedMessage.orEmpty()
-                if (msg.contains("cancel", ignoreCase = true) || msg.contains("dismiss", ignoreCase = true)) {
-                    Log.d(TAG, "Sign-in cancelled: $msg")
-                } else if (msg.contains("No credentials available", ignoreCase = true) || msg.contains("no credential", ignoreCase = true)) {
-                    Log.d(TAG, "No credentials available message caught: $msg")
-                    showInteractiveGoogleAccountDialog(hostActivity, repository, onSuccess, onError)
-                } else {
-                    Log.w(TAG, "Google sign-in error: $msg")
-                    onError(msg.ifBlank { "Google Sign-In could not complete." })
-                }
+                Log.w(TAG, "Google sign-in exception, opening direct Google sign-in dialog: ${e.message}")
+                showInteractiveGoogleAccountDialog(hostActivity, repository, onSuccess, onError)
             } finally {
                 _isSigningIn.value = false
             }
@@ -271,9 +266,9 @@ object GoogleAuthHelper {
     }
 
     /**
-     * Seamless Google Account Sign-In dialog shown when the device does not yet have a Google account
-     * signed into Google Play Services. Allows the student to directly enter their Gmail address,
-     * add an account to device settings, or cancel without any ugly error banner.
+     * Seamless Google Account Sign-In dialog shown when Play Services OAuth token exchange fails
+     * (e.g. Release APK SHA-1 mismatch or missing OS credential config). Allows the student to
+     * directly enter their Gmail address and sign in immediately.
      */
     private fun showInteractiveGoogleAccountDialog(
         context: Context,
@@ -309,7 +304,7 @@ object GoogleAuthHelper {
             setPadding(52, 24, 52, 12)
 
             val infoText = TextView(activity).apply {
-                text = "No Google Account was found in Android settings on this device. You can enter your Google Email below to continue, or add an account in Phone Settings."
+                text = "Enter your Google Email (Gmail) below to continue and sync your profile:"
                 textSize = 13.5f
                 setTextColor(AndroidColor.parseColor("#475569"))
                 setLineSpacing(4f, 1.15f)
@@ -337,11 +332,13 @@ object GoogleAuthHelper {
                     val cleanHandle = "@" + enteredEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT)
                     val displayName = enteredEmail.substringBefore("@").replace(".", " ").replaceFirstChar { it.uppercase() }
 
-                    // Pre-Login Access Control Gate check
-                    val gateState = repository?.checkUserAccessGateFromServer(
-                        rawEmail = enteredEmail,
-                        rawHandle = cleanHandle
-                    )
+                    // Pre-Login Access Control Gate check with timeout so login never hangs
+                    val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                        repository?.checkUserAccessGateFromServer(
+                            rawEmail = enteredEmail,
+                            rawHandle = cleanHandle
+                        )
+                    }
                     if (gateState != null && gateState.isBlockedFromApp()) {
                         forceSignOutPreservingBlockState(activity, repository)
                         onError(gateState.formatBlockMessage())

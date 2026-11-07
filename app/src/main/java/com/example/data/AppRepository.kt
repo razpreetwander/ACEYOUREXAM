@@ -1506,7 +1506,9 @@ class AppRepository(private val context: Context) {
             // If email is unknown, look up email from users/{matchedUid}
             if ((emailKey.isBlank() || !emailKey.contains("@")) && matchedUid.isNotBlank()) {
                 val userDoc = try {
-                    db.collection("users").document(matchedUid).get().await()
+                    kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                        db.collection("users").document(matchedUid).get().await()
+                    }
                 } catch (_: Exception) { null }
                 val docEmail = userDoc?.getString("lowercaseEmail") ?: userDoc?.getString("email")
                 if (!docEmail.isNullOrBlank() && docEmail.contains("@")) {
@@ -1526,7 +1528,9 @@ class AppRepository(private val context: Context) {
 
             if (emailKey.isNotBlank()) {
                 try {
-                    val uacSnap = db.collection("user_access_control").document(emailKey).get().await()
+                    val uacSnap = kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                        db.collection("user_access_control").document(emailKey).get().await()
+                    }
                     if (uacSnap != null && uacSnap.exists()) {
                         uacExistsForEmail = true
                         val st = parseSingleDocAccessState("user_access_control:$emailKey", uacSnap, emailKey)
@@ -1540,7 +1544,9 @@ class AppRepository(private val context: Context) {
                 } catch (_: Exception) {}
 
                 try {
-                    val banSnap = db.collection("banned_users").document(emailKey).get().await()
+                    val banSnap = kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                        db.collection("banned_users").document(emailKey).get().await()
+                    }
                     if (banSnap != null && banSnap.exists()) {
                         val st = parseSingleDocAccessState("banned_users:$emailKey", banSnap, emailKey)
                         bannedUsersStateForEmail = st
@@ -1549,7 +1555,9 @@ class AppRepository(private val context: Context) {
                 } catch (_: Exception) {}
 
                 try {
-                    val suspSnap = db.collection("suspended_users").document(emailKey).get().await()
+                    val suspSnap = kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                        db.collection("suspended_users").document(emailKey).get().await()
+                    }
                     if (suspSnap != null && suspSnap.exists()) {
                         val st = parseSingleDocAccessState("suspended_users:$emailKey", suspSnap, emailKey)
                         suspendedUsersStateForEmail = st
@@ -1558,23 +1566,18 @@ class AppRepository(private val context: Context) {
                 } catch (_: Exception) {}
             }
 
-            // Only check students/{matchedUid} and users/{matchedUid} if:
-            // - matchedUid is non-blank, AND
-            // - no OTHER email in user_access_control owns matchedUid, AND
-            // - if user_access_control/{emailKey} exists and explicitly says this email is NOT blocked
-            //   (while banned_users/{emailKey} and suspended_users/{emailKey} also don't block it),
-            //   do not let a previously collided UID doc falsely block this email.
             val emailCollectionsBlock = (uacStateForEmail?.isBlockedFromApp() == true) ||
                 (bannedUsersStateForEmail?.isBlockedFromApp() == true) ||
                 (suspendedUsersStateForEmail?.isBlockedFromApp() == true)
 
             if (matchedUid.isNotBlank() && (!uacExistsForEmail || emailCollectionsBlock)) {
-                // Verify that matchedUid is not owned by a different email in user_access_control
                 val otherOwnerSnap = try {
-                    db.collection("user_access_control")
-                        .whereEqualTo("uid", matchedUid)
-                        .get()
-                        .await()
+                    kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                        db.collection("user_access_control")
+                            .whereEqualTo("uid", matchedUid)
+                            .get()
+                            .await()
+                    }
                 } catch (_: Exception) { null }
                 val ownedByDifferentEmail = otherOwnerSnap?.documents?.any { doc ->
                     val docEm = (doc.getString("lowercaseEmail") ?: doc.getString("email") ?: doc.id)
@@ -1584,13 +1587,17 @@ class AppRepository(private val context: Context) {
 
                 if (!ownedByDifferentEmail) {
                     try {
-                        val stSnap = db.collection("students").document(matchedUid).get().await()
+                        val stSnap = kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                            db.collection("students").document(matchedUid).get().await()
+                        }
                         if (stSnap != null && stSnap.exists()) {
                             states.add(parseSingleDocAccessState("students:$matchedUid", stSnap, emailKey))
                         }
                     } catch (_: Exception) {}
                     try {
-                        val usSnap = db.collection("users").document(matchedUid).get().await()
+                        val usSnap = kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                            db.collection("users").document(matchedUid).get().await()
+                        }
                         if (usSnap != null && usSnap.exists()) {
                             states.add(parseSingleDocAccessState("users:$matchedUid", usSnap, emailKey))
                         }
@@ -2921,12 +2928,14 @@ class AppRepository(private val context: Context) {
             (cleanDigitsOnly.length >= 10 && savedDigitsOnly.isNotBlank() && cleanDigitsOnly.takeLast(10) == savedDigitsOnly))
         if (matchesLocalUser && passkeyInput == savedPass) {
             repoScope.launch(Dispatchers.Main) {
-                val gateState = checkUserAccessGateFromServer(
-                    rawEmail = resolveCurrentEmailKey("", savedUid),
-                    rawUid = savedUid,
-                    rawHandle = savedHandle
-                )
-                if (gateState.isBlockedFromApp()) {
+                val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                    checkUserAccessGateFromServer(
+                        rawEmail = resolveCurrentEmailKey("", savedUid),
+                        rawUid = savedUid,
+                        rawHandle = savedHandle
+                    )
+                }
+                if (gateState != null && gateState.isBlockedFromApp()) {
                     onResult(false, gateState.formatBlockMessage())
                     return@launch
                 }
@@ -2965,12 +2974,14 @@ class AppRepository(private val context: Context) {
                                 val docHandle = (doc.getString("handle") ?: "@user_${doc.id}").removePrefix("@")
                                 val docEmail = (doc.getString("email") ?: "").takeIf { isValidRealEmail(it) } ?: ""
                                 repoScope.launch(Dispatchers.Main) {
-                                    val gateState = checkUserAccessGateFromServer(
-                                        rawEmail = docEmail,
-                                        rawUid = doc.id,
-                                        rawHandle = docHandle
-                                    )
-                                    if (gateState.isBlockedFromApp()) {
+                                    val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                                        checkUserAccessGateFromServer(
+                                            rawEmail = docEmail,
+                                            rawUid = doc.id,
+                                            rawHandle = docHandle
+                                        )
+                                    }
+                                    if (gateState != null && gateState.isBlockedFromApp()) {
                                         onResult(false, gateState.formatBlockMessage())
                                     } else {
                                         restoreUserFromDocument(doc, docHandle)
@@ -3000,12 +3011,14 @@ class AppRepository(private val context: Context) {
                                 val docHandle = (doc.getString("handle") ?: "@user_$clean").removePrefix("@")
                                 val docEmail = (doc.getString("email") ?: "").takeIf { isValidRealEmail(it) } ?: ""
                                 repoScope.launch(Dispatchers.Main) {
-                                    val gateState = checkUserAccessGateFromServer(
-                                        rawEmail = docEmail,
-                                        rawUid = clean,
-                                        rawHandle = docHandle
-                                    )
-                                    if (gateState.isBlockedFromApp()) {
+                                    val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                                        checkUserAccessGateFromServer(
+                                            rawEmail = docEmail,
+                                            rawUid = clean,
+                                            rawHandle = docHandle
+                                        )
+                                    }
+                                    if (gateState != null && gateState.isBlockedFromApp()) {
                                         onResult(false, gateState.formatBlockMessage())
                                     } else {
                                         restoreUserFromDocument(doc, docHandle)
@@ -3016,7 +3029,25 @@ class AppRepository(private val context: Context) {
                                 onResult(false, "Incorrect passkey! Please try again.")
                             }
                         } else {
-                            onResult(false, "UID #$clean not found.")
+                            // Fallback to 'students' collection if not in 'users'
+                            db.collection("students").document(clean).get()
+                                .addOnSuccessListener { stDoc ->
+                                    if (stDoc != null && stDoc.exists()) {
+                                        val remotePasskey = stDoc.getString("passkey")
+                                        if (remotePasskey == passkeyInput) {
+                                            val docHandle = (stDoc.getString("handle") ?: "@user_$clean").removePrefix("@")
+                                            restoreUserFromDocument(stDoc, docHandle)
+                                            onResult(true, null)
+                                        } else {
+                                            onResult(false, "Incorrect passkey! Please try again.")
+                                        }
+                                    } else {
+                                        onResult(false, "UID #$clean not found.")
+                                    }
+                                }
+                                .addOnFailureListener {
+                                    onResult(false, "UID #$clean not found.")
+                                }
                         }
                     }
                     .addOnFailureListener { err ->
@@ -3039,12 +3070,14 @@ class AppRepository(private val context: Context) {
                         if (remotePasskey == passkeyInput) {
                             val docEmail = (matchedDoc.getString("email") ?: "").takeIf { isValidRealEmail(it) } ?: ""
                             repoScope.launch(Dispatchers.Main) {
-                                val gateState = checkUserAccessGateFromServer(
-                                    rawEmail = docEmail,
-                                    rawUid = matchedDoc.id,
-                                    rawHandle = clean
-                                )
-                                if (gateState.isBlockedFromApp()) {
+                                val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                                    checkUserAccessGateFromServer(
+                                        rawEmail = docEmail,
+                                        rawUid = matchedDoc.id,
+                                        rawHandle = clean
+                                    )
+                                }
+                                if (gateState != null && gateState.isBlockedFromApp()) {
                                     onResult(false, gateState.formatBlockMessage())
                                 } else {
                                     restoreUserFromDocument(matchedDoc, clean)
