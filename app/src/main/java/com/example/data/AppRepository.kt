@@ -28,8 +28,16 @@ import java.util.Locale
 
 class AppRepository(private val context: Context) {
     val db: com.google.firebase.firestore.FirebaseFirestore by lazy {
-        val dbId = context.applicationContext.getString(com.example.R.string.firestore_database_id)
-        com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+        try {
+            val dbId = context.applicationContext.getString(com.example.R.string.firestore_database_id)
+            if (dbId.isNotBlank() && dbId != "(default)") {
+                com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+            } else {
+                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            }
+        } catch (_: Throwable) {
+            com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        }
     }
 
     private val prefs: SharedPreferences =
