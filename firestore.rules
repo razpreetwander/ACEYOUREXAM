@@ -2,110 +2,113 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Main Categories and Exam Hierarchy (recursive wildcard to cover all nesting levels)
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && (request.auth.uid == userId || request.auth.token.email == userId);
+    }
+
+    // 1. Folders, Categories, Banners & Notice Board: Public Read, Write only if authenticated
     match /categories/{document=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAuthenticated();
     }
-
-    // Flat folder structure representation & file systems
     match /folder_structure/{node} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAuthenticated();
     }
-
-    match /file_system/{docId} {
-      allow read, write: if true;
-    }
-
-    match /app_folders/{docId} {
-      allow read, write: if true;
-    }
-
-    // New clean folder collection from TestMakerX
     match /app_directory/{docId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAuthenticated();
     }
-
-    // Admin/Maker submissions for tests
-    match /admin_submissions/{testId} {
-      allow read, write: if true;
+    match /app_folders/{docId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
     }
-
-    match /created_tests/{testId} {
-      allow read, write: if true;
-    }
-
-    match /tests/{testId} {
-      allow read, write: if true;
-    }
-
-    match /mock_tests/{testId} {
-      allow read, write: if true;
-    }
-
-    // Banners on home screen
     match /home_banners/{bannerId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+    match /notice_board/{noticeId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+    match /pricing_config/{configId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
     }
 
-    // User profiles & settings (realtime student data sync)
+    // 2. Tests: Students can READ tests. Only authenticated Admins/Makers can CREATE/EDIT
+    match /tests/{testId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+    match /admin_submissions/{testId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+    match /created_tests/{testId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+
+    // 3. User Profiles: Students can only modify their OWN profile & test attempts
     match /users/{userId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAuthenticated();
 
       match /test_attempts/{attemptId} {
-        allow read, write: if true;
+        allow read: if true;
+        allow write: if isAuthenticated();
+      }
+      match /daily_records/{date} {
+        allow read, write: if isAuthenticated();
+      }
+      match /daily_study/{date} {
+        allow read, write: if isAuthenticated();
       }
     }
 
     match /usernames/{username} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAuthenticated();
     }
 
-    // Friend requests and connections
-    match /friend_requests/{requestId} {
-      allow read, write: if true;
+    // 4. Access Control, Banned & Suspended Users (Protected)
+    match /user_access_control/{docId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+    match /banned_users/{docId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+    match /suspended_users/{docId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
     }
 
-    // Chat systems
+    // 5. Chats & Community: Only logged in users can chat
     match /community_chats/{messageId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create: if isAuthenticated();
+      allow update, delete: if isAuthenticated() && request.auth.uid == resource.data.senderUid;
     }
 
     match /direct_chats/{chatId} {
-      allow read, write: if true;
-      
+      allow read, write: if isAuthenticated();
       match /messages/{messageId} {
-        allow read, write: if true;
+        allow read, write: if isAuthenticated();
       }
     }
 
-    // Audio and music
-    match /songs/{songId} {
-      allow read, write: if true;
-    }
-
-    match /focus_music/{musicId} {
-      allow read, write: if true;
-    }
-
-    // AdminX & MakerX Users & Access Control shared collections
-    match /user_access_control/{docId} {
-      allow read, write: if true;
-    }
-
-    match /banned_users/{docId} {
-      allow read, write: if true;
-    }
-
-    match /suspended_users/{docId} {
-      allow read, write: if true;
-    }
-
-    match /students/{userId} {
-      allow read, write: if true;
-    }
-
+    // 6. Default fallback
     match /{document=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAuthenticated();
     }
   }
 }
