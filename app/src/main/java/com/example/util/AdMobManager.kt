@@ -26,10 +26,35 @@ import java.util.Date
 object AdMobManager : Application.ActivityLifecycleCallbacks {
     private const val TAG = "AdMobManager"
 
-    // Google Official Sample / Test Ad Unit IDs
-    private const val REWARDED_AD_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
-    private const val INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
-    private const val APP_OPEN_AD_UNIT_ID = "ca-app-pub-3940256099942544/9257390325"
+    // =========================================================================
+    // ADMOB REVENUE & ENVIRONMENT CONFIGURATION
+    // Set IS_PRODUCTION_ADS = true when deploying to Google Play Store.
+    // Note: When switching to true, also update com.google.android.gms.ads.APPLICATION_ID
+    // in AndroidManifest.xml to your PRODUCTION_ADMOB_APP_ID.
+    // =========================================================================
+    const val IS_PRODUCTION_ADS = false
+
+    // Production AdMob App ID & Ad Unit IDs (From Google AdMob Console)
+    const val PRODUCTION_ADMOB_APP_ID = "ca-app-pub-XXXXXXXXXXXXXXXX~XXXXXXXXXX"
+    const val PRODUCTION_REWARDED_AD_UNIT_ID = "ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX"
+    const val PRODUCTION_INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX"
+    const val PRODUCTION_APP_OPEN_AD_UNIT_ID = "ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX"
+
+    // Official Google Test IDs (Safe for local development & store review testing)
+    const val TEST_ADMOB_APP_ID = "ca-app-pub-3940256099942544~3347511713"
+    const val TEST_REWARDED_AD_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
+    const val TEST_INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+    const val TEST_APP_OPEN_AD_UNIT_ID = "ca-app-pub-3940256099942544/9257390325"
+
+    // Dynamic getters that resolve active Ad Unit ID based on IS_PRODUCTION_ADS flag
+    val REWARDED_AD_UNIT_ID: String
+        get() = if (IS_PRODUCTION_ADS) PRODUCTION_REWARDED_AD_UNIT_ID else TEST_REWARDED_AD_UNIT_ID
+
+    val INTERSTITIAL_AD_UNIT_ID: String
+        get() = if (IS_PRODUCTION_ADS) PRODUCTION_INTERSTITIAL_AD_UNIT_ID else TEST_INTERSTITIAL_AD_UNIT_ID
+
+    val APP_OPEN_AD_UNIT_ID: String
+        get() = if (IS_PRODUCTION_ADS) PRODUCTION_APP_OPEN_AD_UNIT_ID else TEST_APP_OPEN_AD_UNIT_ID
 
     private var currentActivity: Activity? = null
     private var isInitialized = false
@@ -59,13 +84,15 @@ object AdMobManager : Application.ActivityLifecycleCallbacks {
                 MobileAds.disableMediationAdapterInitialization(application)
             } catch (_: Throwable) {}
 
-            try {
-                val requestConfiguration = com.google.android.gms.ads.RequestConfiguration.Builder()
-                    .setTestDeviceIds(listOf(AdRequest.DEVICE_ID_EMULATOR))
-                    .build()
-                MobileAds.setRequestConfiguration(requestConfiguration)
-            } catch (e: Exception) {
-                Log.w(TAG, "RequestConfiguration notice: ${e.message}")
+            if (!IS_PRODUCTION_ADS) {
+                try {
+                    val requestConfiguration = com.google.android.gms.ads.RequestConfiguration.Builder()
+                        .setTestDeviceIds(listOf(AdRequest.DEVICE_ID_EMULATOR))
+                        .build()
+                    MobileAds.setRequestConfiguration(requestConfiguration)
+                } catch (e: Exception) {
+                    Log.w(TAG, "RequestConfiguration notice: ${e.message}")
+                }
             }
 
             try {

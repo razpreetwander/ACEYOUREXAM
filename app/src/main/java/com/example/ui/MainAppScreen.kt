@@ -239,9 +239,6 @@ fun MainAppScreen(
                 permsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            permsNeeded.add(Manifest.permission.READ_CONTACTS)
-        }
         if (permsNeeded.isNotEmpty()) {
             startupPermissionsLauncher.launch(permsNeeded.toTypedArray())
         }

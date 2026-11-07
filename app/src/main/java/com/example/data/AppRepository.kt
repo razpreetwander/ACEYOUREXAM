@@ -8693,17 +8693,24 @@ class AppRepository(private val context: Context) {
 
             try {
                 val activeProjectId = try {
-                    com.google.firebase.FirebaseApp.getInstance().options.projectId ?: "gen-lang-client-0815972391"
+                    com.google.firebase.FirebaseApp.getInstance().options.projectId?.takeIf { it.isNotBlank() }
+                        ?: try {
+                            val resId = context.resources.getIdentifier("project_id", "string", context.packageName)
+                            if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
+                        } catch (_: Throwable) { null }
+                        ?: ""
                 } catch (_: Throwable) {
-                    "gen-lang-client-0815972391"
+                    ""
                 }
-                val lastProjectId = prefs.getString("connected_firebase_project_id", null)
-                if (lastProjectId != activeProjectId) {
-                    prefs.edit()
-                        .putString("connected_firebase_project_id", activeProjectId)
-                        .putBoolean("has_assigned_sequential_uid", false)
-                        .remove("custom_ad_banners_json")
-                        .apply()
+                if (activeProjectId.isNotBlank()) {
+                    val lastProjectId = prefs.getString("connected_firebase_project_id", null)
+                    if (lastProjectId != activeProjectId) {
+                        prefs.edit()
+                            .putString("connected_firebase_project_id", activeProjectId)
+                            .putBoolean("has_assigned_sequential_uid", false)
+                            .remove("custom_ad_banners_json")
+                            .apply()
+                    }
                 }
             } catch (_: Throwable) {}
 

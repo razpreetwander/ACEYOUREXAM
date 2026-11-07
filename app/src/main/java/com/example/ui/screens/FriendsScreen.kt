@@ -209,6 +209,7 @@ fun FriendsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchBarExpanded by remember { mutableStateOf(false) }
     var showChatNotificationsDialog by remember { mutableStateOf(false) }
+    var showContactsDisclosureDialog by remember { mutableStateOf(false) }
     var userToDeleteFriend by remember { mutableStateOf<DirectChatUser?>(null) }
 
     // Phone Contacts state hoisted so both Chats & Requests search across Phone Contacts + App Users
@@ -582,7 +583,11 @@ fun FriendsScreen(
                             allUsers = allUsers,
                             isContactsPermissionGranted = isContactsPermissionGranted,
                             onRequestContactsPermission = {
-                                contactsPermissionLauncher.launch(android.Manifest.permission.READ_CONTACTS)
+                                if (isContactsPermissionGranted) {
+                                    phoneContacts = fetchDeviceContacts(context)
+                                } else {
+                                    showContactsDisclosureDialog = true
+                                }
                             },
                             onChatClick = { user -> activeUserId = user.id },
                             onAccept = { user ->
@@ -620,7 +625,11 @@ fun FriendsScreen(
                             allUsers = allUsers,
                             isContactsPermissionGranted = isContactsPermissionGranted,
                             onRequestContactsPermission = {
-                                contactsPermissionLauncher.launch(android.Manifest.permission.READ_CONTACTS)
+                                if (isContactsPermissionGranted) {
+                                    phoneContacts = fetchDeviceContacts(context)
+                                } else {
+                                    showContactsDisclosureDialog = true
+                                }
                             },
                             onOpenSearch = {
                                 isSearchBarExpanded = true
@@ -886,6 +895,112 @@ fun FriendsScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ================= GOOGLE PLAY COMPLIANT CONTACTS DISCLOSURE DIALOG =================
+        if (showContactsDisclosureDialog) {
+            Dialog(onDismissRequest = { showContactsDisclosureDialog = false }) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White,
+                    border = BorderStroke(2.dp, Color(0xFF0F4739)),
+                    shadowElevation = 12.dp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                ) {
+                    Column(modifier = Modifier.padding(22.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFE8F5E9),
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Contacts,
+                                        contentDescription = null,
+                                        tint = Color(0xFF0F4739),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Find Friends in Contacts",
+                                    fontFamily = MinecraftFontFamily,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F172A)
+                                )
+                                Text(
+                                    text = "Optional Study Buddy Discovery",
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF0F4739),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "AceYourExam optionally searches your device contacts to help you find classmates and friends preparing for the same competitive exam.",
+                                    fontSize = 12.5.sp,
+                                    color = Color(0xFF334155),
+                                    lineHeight = 18.sp
+                                )
+                                Text(
+                                    text = "🔒 Privacy First: Your contacts are accessed only locally on this device. They are NEVER uploaded to our servers, stored remotely, or shared with any third party.",
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF0F4739),
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 16.sp
+                                )
+                                Text(
+                                    text = "💡 Completely Optional: You can decline and continue finding friends by searching their UID or username at any time.",
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF64748B),
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showContactsDisclosureDialog = false },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Not Now", color = Color(0xFF64748B), fontWeight = FontWeight.SemiBold)
+                            }
+
+                            Button(
+                                onClick = {
+                                    showContactsDisclosureDialog = false
+                                    contactsPermissionLauncher.launch(android.Manifest.permission.READ_CONTACTS)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F4739)),
+                                modifier = Modifier.weight(1.2f)
+                            ) {
+                                Text("Continue", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
