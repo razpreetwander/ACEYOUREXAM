@@ -311,7 +311,8 @@ data class TestAttemptRecord(
     val attemptNumber: Int = 1,
     val percentage: Double = if (maxMarks > 0.0) ((score / maxMarks) * 100.0).coerceIn(0.0, 100.0) else 0.0,
     val positiveScore: Double = correctCount * marksPerCorrect,
-    val negativePenalty: Double = if (hasNegativeMarking) incorrectCount * negativeMarks else 0.0
+    val negativePenalty: Double = if (hasNegativeMarking) incorrectCount * negativeMarks else 0.0,
+    val isSuspectedCheat: Boolean = false
 ) {
     val pointsEarned: Int get() = (totalQuestions * 25) / 100
     val scoreInt: Int get() = score.toInt()

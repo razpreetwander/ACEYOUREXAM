@@ -1968,7 +1968,7 @@ class AppRepository(private val context: Context) {
                 val numericUid = uid.toLongOrNull() ?: 1L
                 setSequentialUid(numericUid)
 
-                val allAttempts = _testAttempts.value
+                val allAttempts = _testAttempts.value.filter { !it.isSuspectedCheat }
                 val totalTestPointsInt = allAttempts.sumOf { (it.totalQuestions * 25.0) / 100.0 }.toInt()
                 val totalQuestionsCount = allAttempts.sumOf { it.totalQuestions }
                 val totalAttemptedCount = allAttempts.sumOf { (it.correctCount + it.incorrectCount).coerceIn(0, it.totalQuestions) }
@@ -7522,7 +7522,7 @@ class AppRepository(private val context: Context) {
 
             fun recomputeLeaderboard() {
                 val currentUid = getEffectiveUserId()
-                val myLocalAttempts = _testAttempts.value
+                val myLocalAttempts = _testAttempts.value.filter { !it.isSuspectedCheat }
 
                 val rawList = latestUsersDocs.mapNotNull { doc ->
                     val uid = doc.id
@@ -7663,8 +7663,14 @@ class AppRepository(private val context: Context) {
                     if (err == null && snap != null) {
                         userAttemptsByUid.clear()
                         for (doc in snap.documents) {
+                            if (doc.getBoolean("isSuspectedCheat") == true) continue
                             val uid = (doc.getString("userId") ?: "").trim()
                             if (uid.isBlank()) continue
+                            val totalQs = doc.getSafeLong("totalQuestions")?.toInt() ?: 0
+                            val elapsedSecs = (doc.getSafeLong("timeTakenSeconds") ?: doc.getSafeLong("timeSpentSeconds"))?.toInt() ?: 0
+                            val pctScore = doc.getSafeDouble("percentage") ?: 0.0
+                            val minRealisticSecs = (totalQs * 2).coerceAtLeast(15)
+                            if (totalQs > 0 && elapsedSecs < minRealisticSecs && pctScore > 85.0) continue
                             val scoreVal = doc.getSafeDouble("finalScore") ?: doc.getSafeDouble("score") ?: 0.0
                             val accVal = (doc.getSafeLong("accuracy") ?: doc.getSafeLong("accuracyPercentage"))?.toInt() ?: 0
                             val correctVal = doc.getSafeLong("correctCount")?.toInt() ?: 0
@@ -8620,6 +8626,9 @@ class AppRepository(private val context: Context) {
                 val pctVal = obj.optDouble("percentage", if (maxMarksVal > 0.0) ((scoreVal / maxMarksVal) * 100.0).coerceIn(0.0, 100.0) else 0.0)
                 val posScoreVal = obj.optDouble("positiveScore", correctCountVal * marksPerQ)
                 val negPenaltyVal = obj.optDouble("negativePenalty", incorrectCountVal * negMarks)
+                val timeSpentVal = obj.optInt("timeSpentSeconds", obj.optInt("timeTakenSeconds", 0))
+                val minRealisticSeconds = (totalQs * 2).coerceAtLeast(15)
+                val isSuspectedCheatVal = obj.optBoolean("isSuspectedCheat", timeSpentVal < minRealisticSeconds && pctVal > 85.0)
 
                 list.add(
                     TestAttemptRecord(
@@ -8634,7 +8643,7 @@ class AppRepository(private val context: Context) {
                         incorrectCount = incorrectCountVal,
                         unattemptedCount = unattemptedCountVal,
                         accuracyPercentage = obj.optInt("accuracyPercentage", obj.optInt("accuracy", 0)),
-                        timeSpentSeconds = obj.optInt("timeSpentSeconds", obj.optInt("timeTakenSeconds", 0)),
+                        timeSpentSeconds = timeSpentVal,
                         language = obj.optString("language", "English"),
                         userAnswers = answersMap,
                         maxMarks = maxMarksVal,
@@ -8645,7 +8654,8 @@ class AppRepository(private val context: Context) {
                         attemptNumber = obj.optInt("attemptNumber", 1).coerceAtLeast(1),
                         percentage = pctVal,
                         positiveScore = posScoreVal,
-                        negativePenalty = negPenaltyVal
+                        negativePenalty = negPenaltyVal,
+                        isSuspectedCheat = isSuspectedCheatVal
                     )
                 )
             }
@@ -9388,6 +9398,7 @@ class AppRepository(private val context: Context) {
                 obj.put("marksPerCorrect", att.marksPerCorrect)
                 obj.put("positiveMarks", att.marksPerCorrect)
                 obj.put("negativeMarks", att.negativeMarks)
+                obj.put("isSuspectedCheat", att.isSuspectedCheat)
                 obj.put("explicitlySubmittedEmpty", true)
                 val ansObj = JSONObject()
                 att.userAnswers.forEach { (k, v) -> ansObj.put(k, v) }
@@ -9403,11 +9414,25 @@ class AppRepository(private val context: Context) {
     fun saveTestAttempt(record: TestAttemptRecord) {
         if (record.testId.isBlank() || record.totalQuestions <= 0) return
 
+        // Anti-cheat validation check for mock test submissions
+        val totalQuestionsCount = record.totalQuestions
+        val elapsedSeconds = record.timeSpentSeconds
+        val percentageScore = record.percentage
+        val minRealisticSeconds = (totalQuestionsCount * 2).coerceAtLeast(15)
+        val isSuspectedCheat = if (elapsedSeconds < minRealisticSeconds && percentageScore > 85.0) {
+            true
+        } else {
+            record.isSuspectedCheat
+        }
+
         val previousForThisTest = _testAttempts.value.filter {
             it.testId == record.testId && it.attemptId != record.attemptId
         }
         val computedAttemptNumber = (previousForThisTest.maxOfOrNull { it.attemptNumber } ?: previousForThisTest.size) + 1
-        val enrichedRecord = record.copy(attemptNumber = computedAttemptNumber)
+        val enrichedRecord = record.copy(
+            attemptNumber = computedAttemptNumber,
+            isSuspectedCheat = isSuspectedCheat
+        )
 
         val updated = (listOf(enrichedRecord) + _testAttempts.value.filter { it.attemptId != enrichedRecord.attemptId })
             .sortedByDescending { it.timestamp }
@@ -9434,7 +9459,7 @@ class AppRepository(private val context: Context) {
             .apply()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
 
-        // Real-time Firestore sync to both users/{uid}/test_attempts and user_attempts
+        // Real-time Firestore sync: do NOT push suspicious attempts to the public All-India leaderboard / 'leaderboard' collection
         try {
             val uid = getEffectiveUserId()
             val answersStringMap = HashMap<String, Int>()
@@ -9473,14 +9498,21 @@ class AppRepository(private val context: Context) {
                 "marksPerCorrect" to enrichedRecord.marksPerCorrect,
                 "positiveMarks" to enrichedRecord.marksPerCorrect,
                 "negativeMarks" to enrichedRecord.negativeMarks,
+                "isSuspectedCheat" to isSuspectedCheat,
                 "userAnswers" to answersStringMap
             )
-            db.collection("users").document(uid)
-                .collection("test_attempts").document(enrichedRecord.attemptId)
-                .set(attemptMap, SetOptions.merge())
 
-            db.collection("user_attempts").document(enrichedRecord.attemptId)
-                .set(attemptMap, SetOptions.merge())
+            if (!isSuspectedCheat) {
+                db.collection("users").document(uid)
+                    .collection("test_attempts").document(enrichedRecord.attemptId)
+                    .set(attemptMap, SetOptions.merge())
+
+                db.collection("user_attempts").document(enrichedRecord.attemptId)
+                    .set(attemptMap, SetOptions.merge())
+
+                db.collection("leaderboard").document(enrichedRecord.attemptId)
+                    .set(attemptMap, SetOptions.merge())
+            }
 
             syncUserDataToFirestore()
         } catch (e: Exception) {
@@ -9543,6 +9575,10 @@ class AppRepository(private val context: Context) {
                             ?: if (maxMarksVal > 0.0) ((scoreVal / maxMarksVal) * 100.0).coerceIn(0.0, 100.0) else 0.0
                         val posScoreVal = doc.getSafeDouble("positiveScore") ?: (correctVal * marksPerQ)
                         val negPenaltyVal = doc.getSafeDouble("negativePenalty") ?: (wrongVal * negMarks)
+                        val timeSpentVal = (doc.getSafeLong("timeTakenSeconds") ?: doc.getSafeLong("timeSpentSeconds"))?.toInt() ?: 0
+                        val minRealisticSeconds = (totalQs * 2).coerceAtLeast(15)
+                        val isSuspectedCheatVal = doc.getBoolean("isSuspectedCheat")
+                            ?: (timeSpentVal < minRealisticSeconds && pctVal > 85.0)
 
                         remoteList.add(
                             TestAttemptRecord(
@@ -9557,7 +9593,7 @@ class AppRepository(private val context: Context) {
                                 incorrectCount = wrongVal,
                                 unattemptedCount = unattemptedVal,
                                 accuracyPercentage = (doc.getSafeLong("accuracy") ?: doc.getSafeLong("accuracyPercentage"))?.toInt() ?: 0,
-                                timeSpentSeconds = (doc.getSafeLong("timeTakenSeconds") ?: doc.getSafeLong("timeSpentSeconds"))?.toInt() ?: 0,
+                                timeSpentSeconds = timeSpentVal,
                                 language = doc.getString("language") ?: "English",
                                 userAnswers = answersMap,
                                 maxMarks = maxMarksVal,
@@ -9568,7 +9604,8 @@ class AppRepository(private val context: Context) {
                                 attemptNumber = (doc.getSafeLong("attemptNumber")?.toInt() ?: 1).coerceAtLeast(1),
                                 percentage = pctVal,
                                 positiveScore = posScoreVal,
-                                negativePenalty = negPenaltyVal
+                                negativePenalty = negPenaltyVal,
+                                isSuspectedCheat = isSuspectedCheatVal
                             )
                         )
                     }

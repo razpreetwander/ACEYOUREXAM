@@ -214,7 +214,8 @@ fun MockTestScreen(
                     attemptNumber = nextAttemptNo,
                     percentage = eval.percentage,
                     positiveScore = eval.positiveMarksScored,
-                    negativePenalty = eval.negativeMarksLost
+                    negativePenalty = eval.negativeMarksLost,
+                    isSuspectedCheat = eval.isSuspectedCheat
                 )
                 repository.saveTestAttempt(record)
             }

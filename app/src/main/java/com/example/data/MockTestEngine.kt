@@ -160,7 +160,8 @@ data class TestState(
     val isCompleted: Boolean = false,
     val currentLanguage: String = "English",
     val isViewingSavedResult: Boolean = false,
-    val restoredTimeSpentSeconds: Int? = null
+    val restoredTimeSpentSeconds: Int? = null,
+    val isSuspectedCheat: Boolean = false
 )
 
 class MockTestEngine(private val context: Context, private val prefs: SharedPreferences) {
@@ -1807,11 +1808,19 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
     }
 
     fun submitTest() {
+        val eval = evaluateTest()
+        val totalQuestionsCount = eval.totalQuestions
+        val elapsedSeconds = eval.timeSpentSeconds
+        val percentageScore = eval.percentage
+        val minRealisticSeconds = (totalQuestionsCount * 2).coerceAtLeast(15)
+        val isSuspectedCheat = elapsedSeconds < minRealisticSeconds && percentageScore > 85.0
+
         _testState.value = _testState.value.copy(
             isCompleted = true,
             isPaused = false,
             isViewingSavedResult = false,
-            restoredTimeSpentSeconds = null
+            restoredTimeSpentSeconds = null,
+            isSuspectedCheat = isSuspectedCheat
         )
         prefs.edit().remove("paused_test").remove("paused_test_${_testState.value.testId}").apply()
     }
@@ -1850,7 +1859,8 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             isCompleted = false,
             currentLanguage = canonical,
             isViewingSavedResult = false,
-            restoredTimeSpentSeconds = null
+            restoredTimeSpentSeconds = null,
+            isSuspectedCheat = false
         )
         prefs.edit().remove("paused_test").remove("paused_test_${config.testId}").apply()
     }
@@ -1868,7 +1878,8 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         val marksPerCorrect: Double,
         val negativeMarks: Double,
         val positiveMarksScored: Double,
-        val negativeMarksLost: Double
+        val negativeMarksLost: Double,
+        val isSuspectedCheat: Boolean = false
     ) {
         val scoreInt: Int get() = score.toInt()
         val scoreFormatted: String get() = if (score % 1.0 == 0.0) score.toInt().toString() else String.format(java.util.Locale.US, "%.2f", score).trimEnd('0').trimEnd('.')
@@ -1886,7 +1897,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         val negMarks = if (config?.hasNegativeMarking == true) config.negativeMarks else 0.0
         val maxMarks = config?.totalMarks ?: (questions.size * marksPerQ)
 
-        if (questions.isEmpty()) return TestEvaluation(0, 0, 0, 0, 0.0, maxMarks, 0.0, 0, 0, marksPerQ, negMarks, 0.0, 0.0)
+        if (questions.isEmpty()) return TestEvaluation(0, 0, 0, 0, 0.0, maxMarks, 0.0, 0, 0, marksPerQ, negMarks, 0.0, 0.0, false)
 
         var correct = 0
         var incorrect = 0
@@ -1917,6 +1928,12 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         val finalScore = rawScore.coerceAtLeast(0.0)
         val percentage = if (maxMarks > 0.0) ((finalScore / maxMarks) * 100.0).coerceIn(0.0, 100.0) else 0.0
 
+        val totalQuestionsCount = questions.size
+        val elapsedSeconds = timeSpent
+        val percentageScore = percentage
+        val minRealisticSeconds = (totalQuestionsCount * 2).coerceAtLeast(15)
+        val isSuspectedCheat = elapsedSeconds < minRealisticSeconds && percentageScore > 85.0
+
         return TestEvaluation(
             correctCount = correct,
             incorrectCount = incorrect,
@@ -1930,7 +1947,8 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             marksPerCorrect = marksPerQ,
             negativeMarks = negMarks,
             positiveMarksScored = positiveScored,
-            negativeMarksLost = negativeLost
+            negativeMarksLost = negativeLost,
+            isSuspectedCheat = isSuspectedCheat
         )
     }
 }
