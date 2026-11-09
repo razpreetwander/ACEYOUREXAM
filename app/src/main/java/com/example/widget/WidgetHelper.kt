@@ -35,9 +35,13 @@ object WidgetHelper {
 
     fun getWidgetData(context: Context): WidgetData {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val activeUid = (prefs.getString("local_user_uid", "1") ?: "1").trim().ifEmpty { "1" }
         val userName = prefs.getString("user_name", "Aman Deep") ?: "Aman Deep"
         val userGoal = prefs.getString("user_goal", "UPSC") ?: "UPSC"
-        val streak = prefs.getInt("user_streak", 12)
+        val streak = prefs.getInt(
+            "streak_count_$activeUid",
+            prefs.getInt("${activeUid}_streak_count", prefs.getInt("user_streak", 1))
+        ).coerceAtLeast(1)
         val diamonds = prefs.getInt("user_diamonds", 0)
         val todayFocusMinutes = prefs.getInt("today_focus_minutes", 45)
         val isTodayCompleted = prefs.getBoolean("today_checked_in", true)

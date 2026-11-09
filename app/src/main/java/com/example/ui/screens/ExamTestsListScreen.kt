@@ -1893,8 +1893,9 @@ private fun SubExamsListView(
 }
 
 /**
- * Tests List with TestCard
+ * Tests List with TestCard, Pull-to-Refresh, and Top Refresh Icon Button (Pillar 2)
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TestsListView(
     title: String,
@@ -1918,6 +1919,34 @@ private fun TestsListView(
     var paidTestToUnlock by remember { mutableStateOf<TestItem?>(null) }
     var showDiamondStoreSheet by remember { mutableStateOf(false) }
     var selectedFilter by remember(paidOnlyMode) { mutableStateOf(if (paidOnlyMode) "Paid" else "All") } // "All", "Free", "Paid"
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    val triggerManualRefresh: () -> Unit = {
+        if (!isRefreshing) {
+            isRefreshing = true
+            val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            val cleanFolderTarget = subtitle.substringAfter("•").trim().ifBlank { subtitle.trim() }
+            val cleanExamTitle = title.removeSuffix(" Tests").removeSuffix(" Direct Tests").trim()
+            if (cleanFolderTarget.isNotBlank() && !cleanFolderTarget.startsWith("Only paid", ignoreCase = true)) {
+                FolderStructureSyncService.refreshFolderTestsFromServer(
+                    db = db,
+                    fullPath = cleanFolderTarget,
+                    examName = cleanExamTitle,
+                    subExamName = cleanExamTitle,
+                    onComplete = {
+                        isRefreshing = false
+                    }
+                )
+            }
+            if (repository != null) {
+                repository.forceSyncAllDataFromServer {
+                    isRefreshing = false
+                }
+            } else {
+                isRefreshing = false
+            }
+        }
+    }
 
     val filteredTests = remember(tests, selectedFilter, paidOnlyMode) {
         if (paidOnlyMode) {
@@ -2082,202 +2111,262 @@ private fun TestsListView(
         )
     }
 
-    if (tests.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color.White,
-                shadowElevation = 2.dp,
-                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFC8DCD3)),
-                modifier = Modifier.fillMaxWidth()
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = { triggerManualRefresh() },
+        modifier = Modifier.fillMaxSize()
+    ) {
+        if (tests.isEmpty()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFF1F5F9)),
-                        contentAlignment = Alignment.Center
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White,
+                        shadowElevation = 2.dp,
+                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFC8DCD3)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Quiz,
-                            contentDescription = null,
-                            tint = Color(0xFF64748B),
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF1F5F9)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Quiz,
+                                    contentDescription = null,
+                                    tint = Color(0xFF64748B),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
-                    Text(
-                        text = title,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AceTextDark,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = "No tests are available in this folder yet.",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AceTextDark,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Approved tests added from the cloud will automatically appear here.",
-                        fontSize = 12.sp,
-                        color = Color(0xFF64748B),
-                        textAlign = TextAlign.Center,
-                        lineHeight = 17.sp
-                    )
-                }
-            }
-        }
-    } else {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = title,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = AceTextDark
+                                color = AceTextDark,
+                                textAlign = TextAlign.Center
                             )
-                            if (subtitle.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(2.dp))
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = "No tests are available in this folder yet.",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AceTextDark,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Approved tests added from the cloud will automatically appear here.",
+                                fontSize = 12.sp,
+                                color = Color(0xFF64748B),
+                                textAlign = TextAlign.Center,
+                                lineHeight = 17.sp
+                            )
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFF1F5F9),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                modifier = Modifier.clickable(enabled = !isRefreshing) { triggerManualRefresh() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Refresh Tests",
+                                        tint = AceGreenDark,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (isRefreshing) "Refreshing..." else "Refresh Folder",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AceGreenDark
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = subtitle,
-                                    fontSize = 12.sp,
-                                    color = Color(0xFF64748B)
+                                    text = title,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AceTextDark
                                 )
+                                if (subtitle.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = subtitle,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF64748B)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Filter Pill Row (All / Free / Paid) - hidden when strictly in Paid Courses only mode
+                                if (!paidOnlyMode && tests.any { it.hasAnyLockPrice }) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf("All", "Free", "Paid").forEach { filterType ->
+                                            val isSelected = selectedFilter == filterType
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isSelected) AceGreenDark else Color(0xFFF1F5F9),
+                                                modifier = Modifier.clickable { selectedFilter = filterType }
+                                            ) {
+                                                Text(
+                                                    text = filterType,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) Color.White else Color(0xFF475569),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Top Refresh Icon button in the folder action bar next to filter controls (Pillar 2)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFF1F5F9),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                    modifier = Modifier.clickable(enabled = !isRefreshing) { triggerManualRefresh() }
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "Refresh Folder Tests",
+                                            tint = if (isRefreshing) Color(0xFF94A3B8) else AceGreenDark,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        // Filter Pill Row (All / Free / Paid) - hidden when strictly in Paid Courses only mode
-                        if (!paidOnlyMode && tests.any { it.hasAnyLockPrice }) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        // Prominent 1-Click Full Batch Unlock Banner when locked batch tests exist
+                        if (lockedTestsForStudent.isNotEmpty()) {
+                            val firstLocked = lockedTestsForStudent.first()
+                            val batchPriceInr = lockedTestsForStudent.maxOfOrNull { it.effectivePrice } ?: firstLocked.effectivePrice
+                            val batchDiamondCost = lockedTestsForStudent.maxOfOrNull { it.effectiveDiamondPrice } ?: firstLocked.effectiveDiamondPrice
+                            val priceSummary = formatDualPriceText(
+                                priceInr = batchPriceInr,
+                                diamondPrice = batchDiamondCost,
+                                separator = " • ",
+                                paymentMode = firstLocked.resolvedPaymentMode
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFFFFFBEB),
+                                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF59E0B)),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { paidTestToUnlock = firstLocked }
                             ) {
-                                listOf("All", "Free", "Paid").forEach { filterType ->
-                                    val isSelected = selectedFilter == filterType
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (isSelected) AceGreenDark else Color(0xFFF1F5F9),
-                                        modifier = Modifier.clickable { selectedFilter = filterType }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 10.dp)
                                     ) {
                                         Text(
-                                            text = filterType,
+                                            text = "🎁 Unlock Full Batch (All ${lockedTestsForStudent.size} Locked Tests) — $priceSummary",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF92400E)
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = if (freeDemoCount > 0) {
+                                                "🟢 $freeDemoCount Free Demo ${if (freeDemoCount == 1) "Test" else "Tests"} available to play now • Pay once to unlock all ${lockedTestsForStudent.size} batch tests"
+                                            } else {
+                                                "One-time payment unlocks all ${lockedTestsForStudent.size} locked tests in this batch together"
+                                            },
                                             fontSize = 11.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) Color.White else Color(0xFF475569),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color(0xFFB45309)
+                                        )
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFFD97706)
+                                    ) {
+                                        Text(
+                                            text = "Unlock Batch",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
                                 }
                             }
                         }
                     }
-
-                    // Prominent 1-Click Full Batch Unlock Banner when locked batch tests exist
-                    if (lockedTestsForStudent.isNotEmpty()) {
-                        val firstLocked = lockedTestsForStudent.first()
-                        val batchPriceInr = lockedTestsForStudent.maxOfOrNull { it.effectivePrice } ?: firstLocked.effectivePrice
-                        val batchDiamondCost = lockedTestsForStudent.maxOfOrNull { it.effectiveDiamondPrice } ?: firstLocked.effectiveDiamondPrice
-                        val priceSummary = formatDualPriceText(
-                            priceInr = batchPriceInr,
-                            diamondPrice = batchDiamondCost,
-                            separator = " • ",
-                            paymentMode = firstLocked.resolvedPaymentMode
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color(0xFFFFFBEB),
-                            border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF59E0B)),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { paidTestToUnlock = firstLocked }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 10.dp)
-                                ) {
-                                    Text(
-                                        text = "🎁 Unlock Full Batch (All ${lockedTestsForStudent.size} Locked Tests) — $priceSummary",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF92400E)
-                                    )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = if (freeDemoCount > 0) {
-                                            "🟢 $freeDemoCount Free Demo ${if (freeDemoCount == 1) "Test" else "Tests"} available to play now • Pay once to unlock all ${lockedTestsForStudent.size} batch tests"
-                                        } else {
-                                            "One-time payment unlocks all ${lockedTestsForStudent.size} locked tests in this batch together"
-                                        },
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color(0xFFB45309)
-                                    )
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color(0xFFD97706)
-                                ) {
-                                    Text(
-                                        text = "Unlock Batch",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
-            }
 
-            items(paginatedTests, key = { it.id }) { test ->
-                val attempt = savedAttempts.firstOrNull { att ->
-                    att.testId.isNotBlank() &&
-                        att.totalQuestions > 0 &&
+                items(paginatedTests, key = { it.id }) { test ->
+                    val attempt = savedAttempts.firstOrNull { att ->
+                        att.testId.isNotBlank() &&
+                            att.totalQuestions > 0 &&
                         (att.testId == test.id || att.testId in test.alternateIds)
                 }
 
@@ -2363,6 +2452,7 @@ private fun TestsListView(
                 )
             }
         }
+    }
     }
 }
 

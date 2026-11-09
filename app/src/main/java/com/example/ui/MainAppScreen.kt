@@ -173,6 +173,20 @@ fun MainAppScreen(
         repository.setIsTakingTest(currentRoute == ScreenRoute.MOCK_TEST)
     }
 
+    // Pillar 1: Observe Lifecycle.Event.ON_RESUME to trigger a debounced, silent background metadata check (at most once every 60s)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                repository.triggerSilentMetadataCheckOnResume()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     // Periodic foreground online heartbeat every 60s ONLY while the app is actively in the foreground
     val isAppForeground by repository.isAppInForeground.collectAsState()
     LaunchedEffect(currentRoute, isGuest, isAppForeground) {

@@ -106,12 +106,17 @@ class AppRepository(private val context: Context) {
 
     private fun setSequentialUid(numericId: Long) {
         val safeId = numericId.coerceAtLeast(1L)
+        val newUid = safeId.toString()
+        val uidChanged = (_userDigit.value != safeId) || (activeStreakUid != newUid)
         _userDigit.value = safeId
         prefs.edit()
-            .putString("local_user_uid", safeId.toString())
+            .putString("local_user_uid", newUid)
             .putLong("user_digit", safeId)
             .putBoolean("has_assigned_sequential_uid", true)
             .apply()
+        if (uidChanged) {
+            reloadScopedStreakForUid(newUid)
+        }
     }
 
     // Profile Background Theme Color (e.g. 0xFF6366F1, soft purple, coral, pastel teal, mint, etc.)
@@ -310,18 +315,123 @@ class AppRepository(private val context: Context) {
     )
     val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
 
-    private val _userStreak = MutableStateFlow(prefs.getInt("user_streak", 1))
+    // Per-Account Streak Isolation Helpers (Duolingo / Snapchat Grade - Zero Multi-Account Leakage)
+    fun getStreakKey(base: String, uid: String = getEffectiveUserId()): String = "${uid.trim().ifBlank { "1" }}_$base"
+    private fun streakCountKey(uid: String = getEffectiveUserId()): String = "streak_count_${uid.trim().ifBlank { "1" }}"
+    private fun streakHighestKey(uid: String = getEffectiveUserId()): String = "streak_highest_${uid.trim().ifBlank { "1" }}"
+    private fun streakDatesKey(uid: String = getEffectiveUserId()): String = "streak_dates_${uid.trim().ifBlank { "1" }}"
+    private fun streakRestDatesKey(uid: String = getEffectiveUserId()): String = "streak_rest_dates_${uid.trim().ifBlank { "1" }}"
+    private fun lastClaimKey(uid: String = getEffectiveUserId()): String = "last_claim_${uid.trim().ifBlank { "1" }}"
+    private fun streakProtectorKey(uid: String = getEffectiveUserId()): String = "streak_protector_${uid.trim().ifBlank { "1" }}"
+
+    @Volatile
+    private var activeStreakUid: String = getEffectiveUserId()
+
+    private fun readScopedStreakCount(uid: String = getEffectiveUserId()): Int {
+        val cleanUid = uid.trim().ifBlank { "1" }
+        return prefs.getInt(
+            streakCountKey(cleanUid),
+            prefs.getInt(getStreakKey("streak_count", cleanUid), 1)
+        ).coerceAtLeast(1)
+    }
+
+    private fun readScopedHighestStreak(uid: String = getEffectiveUserId()): Int {
+        val cleanUid = uid.trim().ifBlank { "1" }
+        val current = readScopedStreakCount(cleanUid)
+        return maxOf(
+            prefs.getInt(
+                streakHighestKey(cleanUid),
+                prefs.getInt(getStreakKey("streak_highest", cleanUid), current)
+            ),
+            current
+        ).coerceAtLeast(1)
+    }
+
+    private fun readScopedProtectorCount(uid: String = getEffectiveUserId()): Int {
+        val cleanUid = uid.trim().ifBlank { "1" }
+        return prefs.getInt(
+            streakProtectorKey(cleanUid),
+            prefs.getInt(getStreakKey("streak_protector", cleanUid), 1)
+        ).coerceAtLeast(0)
+    }
+
+    private fun readScopedStreakDates(uid: String = getEffectiveUserId()): Set<String> {
+        val cleanUid = uid.trim().ifBlank { "1" }
+        return prefs.getStringSet(streakDatesKey(cleanUid), null)?.toSet()
+            ?: prefs.getStringSet(getStreakKey("streak_dates", cleanUid), null)?.toSet()
+            ?: emptySet()
+    }
+
+    private fun readScopedRestDates(uid: String = getEffectiveUserId()): Set<String> {
+        val cleanUid = uid.trim().ifBlank { "1" }
+        return prefs.getStringSet(streakRestDatesKey(cleanUid), null)?.toSet()
+            ?: prefs.getStringSet(getStreakKey("streak_rest_dates", cleanUid), null)?.toSet()
+            ?: emptySet()
+    }
+
+    private fun getScopedLastClaimDate(uid: String = getEffectiveUserId()): String? {
+        val cleanUid = uid.trim().ifBlank { "1" }
+        return prefs.getString(lastClaimKey(cleanUid), null)?.takeIf { it.isNotBlank() }
+            ?: prefs.getString(getStreakKey("last_claim", cleanUid), null)?.takeIf { it.isNotBlank() }
+    }
+
+    private fun saveScopedStreakState(
+        uid: String = getEffectiveUserId(),
+        streak: Int = _userStreak.value,
+        highest: Int = _highestStreak.value,
+        dates: Set<String> = _streakDates.value,
+        restDates: Set<String> = _restDates.value,
+        lastClaimDate: String? = getScopedLastClaimDate(uid),
+        protectors: Int = _streakProtectorCount.value
+    ) {
+        val cleanUid = uid.trim().ifBlank { "1" }
+        val safeStreak = streak.coerceAtLeast(1)
+        val safeHighest = maxOf(highest, safeStreak).coerceAtLeast(1)
+        val safeProtectors = protectors.coerceAtLeast(0)
+        val datesCopy = java.util.HashSet(dates)
+        val restCopy = java.util.HashSet(restDates)
+        val editor = prefs.edit()
+            .putInt(streakCountKey(cleanUid), safeStreak)
+            .putInt(getStreakKey("streak_count", cleanUid), safeStreak)
+            .putInt(streakHighestKey(cleanUid), safeHighest)
+            .putInt(getStreakKey("streak_highest", cleanUid), safeHighest)
+            .putInt(streakProtectorKey(cleanUid), safeProtectors)
+            .putInt(getStreakKey("streak_protector", cleanUid), safeProtectors)
+            .putStringSet(streakDatesKey(cleanUid), datesCopy)
+            .putStringSet(getStreakKey("streak_dates", cleanUid), java.util.HashSet(dates))
+            .putStringSet(streakRestDatesKey(cleanUid), restCopy)
+            .putStringSet(getStreakKey("streak_rest_dates", cleanUid), java.util.HashSet(restDates))
+            .putInt("user_streak", safeStreak)
+        if (!lastClaimDate.isNullOrBlank()) {
+            editor.putString(lastClaimKey(cleanUid), lastClaimDate)
+            editor.putString(getStreakKey("last_claim", cleanUid), lastClaimDate)
+        }
+        editor.apply()
+    }
+
+    private fun reloadScopedStreakForUid(uid: String) {
+        val cleanUid = uid.trim().ifBlank { "1" }
+        activeStreakUid = cleanUid
+        val savedStreak = readScopedStreakCount(cleanUid)
+        val savedHighest = readScopedHighestStreak(cleanUid)
+        val savedProtectors = readScopedProtectorCount(cleanUid)
+        val savedDates = readScopedStreakDates(cleanUid)
+        val savedRest = readScopedRestDates(cleanUid)
+
+        _userStreak.value = savedStreak
+        _highestStreak.value = savedHighest
+        _streakProtectorCount.value = savedProtectors
+        _streakDates.value = savedDates
+        _restDates.value = savedRest
+    }
+
+    private val _userStreak = MutableStateFlow(readScopedStreakCount())
     val userStreak: StateFlow<Int> = _userStreak.asStateFlow()
 
-    private val _highestStreak = MutableStateFlow(
-        maxOf(
-            prefs.getInt("user_highest_streak", prefs.getInt("user_streak", 1)),
-            prefs.getInt("user_streak", 1)
-        )
-    )
+    private val _highestStreak = MutableStateFlow(readScopedHighestStreak())
     val highestStreak: StateFlow<Int> = _highestStreak.asStateFlow()
 
-    private val _streakProtectorCount = MutableStateFlow(prefs.getInt("streak_protector_count", 1))
+    private val _streakProtectorCount = MutableStateFlow(readScopedProtectorCount())
     val streakProtectorCount: StateFlow<Int> = _streakProtectorCount.asStateFlow()
 
     private val _studyMedium = MutableStateFlow(prefs.getString("study_medium", "Hinglish") ?: "Hinglish")
@@ -349,17 +459,19 @@ class AppRepository(private val context: Context) {
     }
 
     fun addStreakProtector(count: Int = 1) {
-        val newCount = _streakProtectorCount.value + count
+        val uid = getEffectiveUserId()
+        val newCount = (_streakProtectorCount.value + count).coerceAtLeast(0)
         _streakProtectorCount.value = newCount
-        prefs.edit().putInt("streak_protector_count", newCount).apply()
+        saveScopedStreakState(uid = uid, protectors = newCount)
         syncUserDataToFirestore()
     }
 
     fun useStreakProtector(): Boolean {
+        val uid = getEffectiveUserId()
         return if (_streakProtectorCount.value > 0) {
-            val newCount = _streakProtectorCount.value - 1
+            val newCount = (_streakProtectorCount.value - 1).coerceAtLeast(0)
             _streakProtectorCount.value = newCount
-            prefs.edit().putInt("streak_protector_count", newCount).apply()
+            saveScopedStreakState(uid = uid, protectors = newCount)
             syncUserDataToFirestore()
             true
         } else false
@@ -414,12 +526,12 @@ class AppRepository(private val context: Context) {
     }
 
     private val _streakDates = MutableStateFlow<Set<String>>(
-        prefs.getStringSet("streak_dates_set", null)?.toSet() ?: emptySet()
+        readScopedStreakDates()
     )
     val streakDates: StateFlow<Set<String>> = _streakDates.asStateFlow()
 
     private val _restDates = MutableStateFlow<Set<String>>(
-        prefs.getStringSet("streak_rest_dates_set", null)?.toSet() ?: emptySet()
+        readScopedRestDates()
     )
     val restDates: StateFlow<Set<String>> = _restDates.asStateFlow()
 
@@ -474,11 +586,11 @@ class AppRepository(private val context: Context) {
     }
 
     /**
-     * Checks whether the streak between lastDateStr and todayDateStr is unbroken.
-     * - Consecutive days (diff == 1) keep the streak intact.
-     * - Any intermediate missed day that is a Sunday (Calendar.SUNDAY) or a marked rest day is forgiven.
-     * - Up to 2 unexcused off days per week are allowed as grace days without breaking the streak!
-     * - Streak only resets if 3 or more consecutive unexcused days are missed and no Streak Protector covers them.
+     * Duolingo/Snapchat Daily Continuity Rules:
+     * - If the previous active date was yesterday (1 day difference, or intermediate day is already a rest/claimed date) -> continuous (increment by 1).
+     * - If 1 day was missed (2 days difference) -> check if user has `streakProtectorCount > 0`.
+     *   If yes, consume 1 protector (Duolingo streak freeze / Snapchat restore), preserve the streak, and mark the missed date as a rest date.
+     * - If more than 1 day was missed without protectors -> return false (reset streak to 1, while preserving `highestStreak` permanently).
      */
     private fun isStreakContinuousBetween(
         lastDateStr: String,
@@ -504,34 +616,51 @@ class AppRepository(private val context: Context) {
                 totalDaysBetween++
                 if (totalDaysBetween > 14) return false
                 val missedDateStr = sdf.format(cal.time)
-                val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
-                val isSunday = (dayOfWeek == Calendar.SUNDAY)
                 val isRest = _restDates.value.contains(missedDateStr)
                 val isClaimed = _streakDates.value.contains(missedDateStr)
-                if (!isSunday && !isRest && !isClaimed) {
+                if (!isRest && !isClaimed) {
                     unexcusedMissedDays++
                     unexcusedDates.add(missedDateStr)
                 }
                 cal.add(Calendar.DAY_OF_YEAR, 1)
             }
 
-            // Up to 2 grace off-days are allowed without breaking streak
-            if (unexcusedMissedDays <= 2) {
+            // Yesterday was active (0 missed days between lastDateStr and todayDateStr)
+            if (unexcusedMissedDays == 0) {
                 return true
             }
 
-            // If more than 2 unexcused days were missed, check if Streak Protectors can cover the excess
-            val protectorsNeeded = unexcusedMissedDays - 2
+            // 1 day missed (2 days difference) or missed days covered by available Streak Protectors
+            val protectorsNeeded = unexcusedMissedDays
             val availableProtectors = _streakProtectorCount.value
-            if (availableProtectors >= protectorsNeeded) {
-                if (consumeProtectorsIfNeeded && protectorsNeeded > 0) {
+            if (protectorsNeeded == 1 && availableProtectors > 0) {
+                if (consumeProtectorsIfNeeded) {
+                    val uid = getEffectiveUserId()
+                    val remaining = (availableProtectors - 1).coerceAtLeast(0)
+                    _streakProtectorCount.value = remaining
+                    val updatedRest = _restDates.value.toMutableSet()
+                    unexcusedDates.forEach { updatedRest.add(it) }
+                    _restDates.value = updatedRest
+                    saveScopedStreakState(
+                        uid = uid,
+                        restDates = updatedRest,
+                        protectors = remaining
+                    )
+                }
+                return true
+            } else if (protectorsNeeded > 1 && availableProtectors >= protectorsNeeded) {
+                if (consumeProtectorsIfNeeded) {
+                    val uid = getEffectiveUserId()
                     val remaining = (availableProtectors - protectorsNeeded).coerceAtLeast(0)
                     _streakProtectorCount.value = remaining
-                    prefs.edit().putInt("streak_protector_count", remaining).apply()
                     val updatedRest = _restDates.value.toMutableSet()
                     unexcusedDates.take(protectorsNeeded).forEach { updatedRest.add(it) }
                     _restDates.value = updatedRest
-                    prefs.edit().putStringSet("streak_rest_dates_set", java.util.HashSet(updatedRest)).apply()
+                    saveScopedStreakState(
+                        uid = uid,
+                        restDates = updatedRest,
+                        protectors = remaining
+                    )
                 }
                 return true
             }
@@ -543,8 +672,8 @@ class AppRepository(private val context: Context) {
     }
 
     /**
-     * Recomputes the active unbroken streak count from `_streakDates` and `_restDates` so
-     * local SharedPreferences and Firestore stay 100% synchronized.
+     * Recomputes the active unbroken streak count from `datesSet` and `restSet` so
+     * local scoped SharedPreferences and Firestore stay 100% synchronized.
      */
     private fun computeActiveStreakFromDates(datesSet: Set<String>, restSet: Set<String>): Int {
         if (datesSet.isEmpty()) return 1
@@ -588,18 +717,24 @@ class AppRepository(private val context: Context) {
 
     fun checkAndEvaluateStreak() {
         try {
+            val uid = getEffectiveUserId()
+            if (activeStreakUid != uid) {
+                reloadScopedStreakForUid(uid)
+            }
             val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            val lastClaim = prefs.getString("last_streak_claim_date", null)
+            val lastClaim = getScopedLastClaimDate(uid)
                 ?: _streakDates.value.maxOrNull()
             if (lastClaim != null && lastClaim != today) {
                 if (!isStreakContinuousBetween(lastClaim, today, consumeProtectorsIfNeeded = true)) {
                     val prev = _userStreak.value
-                    if (prev > _highestStreak.value) {
-                        _highestStreak.value = prev
-                        prefs.edit().putInt("user_highest_streak", prev).apply()
-                    }
+                    val preservedHighest = maxOf(_highestStreak.value, prev).coerceAtLeast(1)
+                    _highestStreak.value = preservedHighest
                     _userStreak.value = 1
-                    prefs.edit().putInt("user_streak", 1).apply()
+                    saveScopedStreakState(
+                        uid = uid,
+                        streak = 1,
+                        highest = preservedHighest
+                    )
                 }
             }
         } catch (_: Exception) {}
@@ -610,6 +745,10 @@ class AppRepository(private val context: Context) {
     }
 
     fun recordDailyLogin() {
+        val uid = getEffectiveUserId()
+        if (activeStreakUid != uid) {
+            reloadScopedStreakForUid(uid)
+        }
         checkAndEvaluateStreak()
         claimDailyStreak()
     }
@@ -628,24 +767,11 @@ class AppRepository(private val context: Context) {
     }
 
     fun getRemainingGraceDaysInWeek(): Int {
-        val todayCal = Calendar.getInstance()
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val earliestClaim = _streakDates.value.minOrNull()
-        var offDaysInPast7 = 0
-        for (i in 1..6) {
-            val pastCal = todayCal.clone() as Calendar
-            pastCal.add(Calendar.DAY_OF_YEAR, -i)
-            val dStr = sdf.format(pastCal.time)
-            if (earliestClaim != null && dStr < earliestClaim) continue
-            val isSunday = pastCal.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
-            if (!isSunday && !_streakDates.value.contains(dStr) && !_restDates.value.contains(dStr)) {
-                offDaysInPast7++
-            }
-        }
-        return (2 - offDaysInPast7).coerceIn(0, 2)
+        return _streakProtectorCount.value.coerceIn(0, 2)
     }
 
     fun toggleRestDay(date: String): Boolean {
+        val uid = getEffectiveUserId()
         val current = _restDates.value.toMutableSet()
         val isRest = if (current.contains(date)) {
             current.remove(date)
@@ -655,7 +781,7 @@ class AppRepository(private val context: Context) {
             true
         }
         _restDates.value = current
-        prefs.edit().putStringSet("streak_rest_dates_set", java.util.HashSet(current)).apply()
+        saveScopedStreakState(uid = uid, restDates = current)
         syncUserDataToFirestore()
         syncDailyRecordToFirestore(date)
         return isRest
@@ -2067,7 +2193,7 @@ class AppRepository(private val context: Context) {
                     "highestStreak" to _highestStreak.value,
                     "bestStreak" to _highestStreak.value,
                     "streakDates" to _streakDates.value.toList(),
-                    "lastStreakClaimDate" to (prefs.getString("last_streak_claim_date", "") ?: ""),
+                    "lastStreakClaimDate" to (getScopedLastClaimDate(uid) ?: _streakDates.value.maxOrNull() ?: ""),
                     "restDates" to _restDates.value.toList(),
                     "dailyNotes" to _dailyNotes.value,
                     "diamonds" to _userDiamonds.value,
@@ -2391,48 +2517,64 @@ class AppRepository(private val context: Context) {
                         _userAvatarCropMode.value = cleanMode
                         prefs.edit().putString("user_avatar_crop_mode", cleanMode).apply()
                     }
+                    val snapUid = snapshot.id.ifBlank { getEffectiveUserId() }
+                    if (activeStreakUid != snapUid) {
+                        reloadScopedStreakForUid(snapUid)
+                    }
+                    val remoteProtectors = snapshot.getLong("streakProtectorCount")?.toInt()
+                    if (remoteProtectors != null && remoteProtectors >= 0 && remoteProtectors != _streakProtectorCount.value) {
+                        _streakProtectorCount.value = remoteProtectors
+                    }
                     val remoteRestDates = snapshot.get("restDates") as? List<*>
                     if (remoteRestDates != null) {
                         val restStrings = remoteRestDates.mapNotNull { it?.toString() }.toSet()
-                        if (restStrings.isNotEmpty()) {
-                            val merged = _restDates.value.toMutableSet()
-                            merged.addAll(restStrings)
-                            _restDates.value = merged
-                            prefs.edit().putStringSet("streak_rest_dates_set", java.util.HashSet(merged)).apply()
-                        }
+                        val mergedRest = readScopedRestDates(snapUid).toMutableSet()
+                        mergedRest.addAll(restStrings)
+                        _restDates.value = mergedRest
                     }
                     val remoteStreakDates = snapshot.get("streakDates") as? List<*>
+                    var resolvedLastClaim = getScopedLastClaimDate(snapUid)
+                    val remoteLastClaim = snapshot.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() }
+                    if (!remoteLastClaim.isNullOrBlank() && (resolvedLastClaim == null || remoteLastClaim > resolvedLastClaim)) {
+                        resolvedLastClaim = remoteLastClaim
+                    }
                     if (remoteStreakDates != null) {
                         val dateStrings = remoteStreakDates.mapNotNull { it?.toString() }.toSet()
-                        if (dateStrings.isNotEmpty()) {
-                            val merged = _streakDates.value.toMutableSet()
-                            merged.addAll(dateStrings)
-                            _streakDates.value = merged
-                            val latestDate = merged.maxOrNull()
-                            val editor = prefs.edit().putStringSet("streak_dates_set", java.util.HashSet(merged))
-                            if (!latestDate.isNullOrBlank()) {
-                                val currentLast = prefs.getString("last_streak_claim_date", null)
-                                if (currentLast == null || latestDate > currentLast) {
-                                    editor.putString("last_streak_claim_date", latestDate)
-                                }
-                            }
-                            editor.apply()
+                        val mergedDates = readScopedStreakDates(snapUid).toMutableSet()
+                        mergedDates.addAll(dateStrings)
+                        _streakDates.value = mergedDates
+                        val latestDate = mergedDates.maxOrNull()
+                        if (!latestDate.isNullOrBlank() && (resolvedLastClaim == null || latestDate > resolvedLastClaim)) {
+                            resolvedLastClaim = latestDate
                         }
                     }
                     val computedFromDates = computeActiveStreakFromDates(_streakDates.value, _restDates.value)
-                    val remoteStreak = snapshot.getLong("streak")?.toInt()
-                    val effectiveStreak = maxOf(_userStreak.value, remoteStreak ?: 1, computedFromDates)
-                    if (effectiveStreak != _userStreak.value) {
-                        _userStreak.value = effectiveStreak
-                        prefs.edit().putInt("user_streak", effectiveStreak).apply()
-                    }
-                    val remoteHighest = (snapshot.get("highestStreak") as? Number)?.toInt()
-                        ?: (snapshot.get("bestStreak") as? Number)?.toInt()
-                    val effectiveHighest = maxOf(_highestStreak.value, remoteHighest ?: 1, effectiveStreak)
-                    if (effectiveHighest != _highestStreak.value) {
-                        _highestStreak.value = effectiveHighest
-                        prefs.edit().putInt("user_highest_streak", effectiveHighest).apply()
-                    }
+                    val remoteStreak = snapshot.getLong("streak")?.toInt()?.coerceAtLeast(1)
+                    val todayStrForSnap = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    val isRemoteContinuous = resolvedLastClaim == null ||
+                        resolvedLastClaim == todayStrForSnap ||
+                        isStreakContinuousBetween(resolvedLastClaim, todayStrForSnap, consumeProtectorsIfNeeded = false)
+                    val effectiveStreak = when {
+                        !isRemoteContinuous -> 1
+                        _streakDates.value.isNotEmpty() -> maxOf(remoteStreak ?: 1, computedFromDates)
+                        else -> remoteStreak ?: readScopedStreakCount(snapUid)
+                    }.coerceAtLeast(1)
+                    _userStreak.value = effectiveStreak
+
+                    val remoteHighest = ((snapshot.get("highestStreak") as? Number)?.toInt()
+                        ?: (snapshot.get("bestStreak") as? Number)?.toInt())?.coerceAtLeast(1)
+                    val effectiveHighest = maxOf(readScopedHighestStreak(snapUid), remoteHighest ?: 1, effectiveStreak)
+                    _highestStreak.value = effectiveHighest
+
+                    saveScopedStreakState(
+                        uid = snapUid,
+                        streak = effectiveStreak,
+                        highest = effectiveHighest,
+                        dates = _streakDates.value,
+                        restDates = _restDates.value,
+                        lastClaimDate = resolvedLastClaim,
+                        protectors = _streakProtectorCount.value
+                    )
                     val remoteDailyNotes = snapshot.get("dailyNotes") as? Map<*, *>
                     if (remoteDailyNotes != null) {
                         val noteMap = mutableMapOf<String, String>()
@@ -2651,6 +2793,7 @@ class AppRepository(private val context: Context) {
                     handle = immediateHandle
                 )
                 val numericUid = uid.toLongOrNull() ?: 1L
+                reloadScopedStreakForUid(uid)
 
                 val doc = try {
                     db.collection("users").document(uid).get().await()
@@ -2674,18 +2817,41 @@ class AppRepository(private val context: Context) {
                         prefs.edit().putString("user_goal", existingGoal).apply()
                     }
 
-                    val existingStreak = doc.getLong("streak")?.toInt()
-                    if (existingStreak != null && existingStreak > 0) {
-                        _userStreak.value = existingStreak
-                        prefs.edit().putInt("user_streak", existingStreak).apply()
-                    }
-                    val existingHighest = (doc.get("highestStreak") as? Number)?.toInt()
-                        ?: (doc.get("bestStreak") as? Number)?.toInt()
-                    if (existingHighest != null && existingHighest > _highestStreak.value) {
-                        _highestStreak.value = existingHighest
-                        prefs.edit().putInt("user_highest_streak", existingHighest).apply()
-                        ensureHistoricalStreakDatesForHighest()
-                    }
+                    val remoteRestDates = (doc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                    val remoteStreakDates = (doc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                    val mergedRest = readScopedRestDates(uid) + remoteRestDates
+                    val mergedDates = readScopedStreakDates(uid) + remoteStreakDates
+                    _restDates.value = mergedRest
+                    _streakDates.value = mergedDates
+
+                    val remoteProtectors = doc.getLong("streakProtectorCount")?.toInt()
+                        ?: readScopedProtectorCount(uid)
+                    _streakProtectorCount.value = remoteProtectors.coerceAtLeast(0)
+
+                    val existingStreak = (doc.getLong("streak")?.toInt() ?: readScopedStreakCount(uid)).coerceAtLeast(1)
+                    val existingHighest = maxOf(
+                        (doc.get("highestStreak") as? Number)?.toInt()
+                            ?: (doc.get("bestStreak") as? Number)?.toInt()
+                            ?: existingStreak,
+                        existingStreak,
+                        readScopedHighestStreak(uid)
+                    ).coerceAtLeast(1)
+                    val lastClaimDate = doc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() }
+                        ?: mergedDates.maxOrNull()
+                        ?: getScopedLastClaimDate(uid)
+
+                    _userStreak.value = existingStreak
+                    _highestStreak.value = existingHighest
+                    saveScopedStreakState(
+                        uid = uid,
+                        streak = existingStreak,
+                        highest = existingHighest,
+                        dates = mergedDates,
+                        restDates = mergedRest,
+                        lastClaimDate = lastClaimDate,
+                        protectors = _streakProtectorCount.value
+                    )
+                    recordDailyLogin()
 
                     val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
                     val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
@@ -2750,6 +2916,21 @@ class AppRepository(private val context: Context) {
                     db.collection("users").document(uid).set(mergeData, SetOptions.merge())
                     db.collection("students").document(uid).set(mergeData, SetOptions.merge())
                 } else {
+                    val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    _userStreak.value = 1
+                    _highestStreak.value = 1
+                    _streakProtectorCount.value = 1
+                    _streakDates.value = setOf(todayStr)
+                    _restDates.value = emptySet()
+                    saveScopedStreakState(
+                        uid = uid,
+                        streak = 1,
+                        highest = 1,
+                        dates = setOf(todayStr),
+                        restDates = emptySet(),
+                        lastClaimDate = todayStr,
+                        protectors = 1
+                    )
                     val userDoc = hashMapOf<String, Any>(
                         "uid" to uid,
                         "userId" to uid,
@@ -2765,7 +2946,13 @@ class AppRepository(private val context: Context) {
                         "handle" to immediateHandle,
                         "passkey" to _passkey.value,
                         "targetExam" to _userGoal.value,
-                        "streak" to maxOf(1, _userStreak.value),
+                        "streak" to 1,
+                        "highestStreak" to 1,
+                        "bestStreak" to 1,
+                        "streakDates" to listOf(todayStr),
+                        "lastStreakClaimDate" to todayStr,
+                        "restDates" to emptyList<String>(),
+                        "streakProtectorCount" to 1,
                         "diamonds" to 0,
                         "diamondsExact" to 0.0,
                         "diamondsV3Reset" to true,
@@ -2845,6 +3032,7 @@ class AppRepository(private val context: Context) {
                     preferredUid = preferredUid
                 )
                 val numericUid = uid.toLongOrNull() ?: 1L
+                reloadScopedStreakForUid(uid)
 
                 val doc = try {
                     db.collection("users").document(uid).get().await()
@@ -2868,18 +3056,41 @@ class AppRepository(private val context: Context) {
                         prefs.edit().putString("user_goal", existingGoal).apply()
                     }
 
-                    val existingStreak = doc.getLong("streak")?.toInt()
-                    if (existingStreak != null && existingStreak > 0) {
-                        _userStreak.value = existingStreak
-                        prefs.edit().putInt("user_streak", existingStreak).apply()
-                    }
-                    val existingHighest = (doc.get("highestStreak") as? Number)?.toInt()
-                        ?: (doc.get("bestStreak") as? Number)?.toInt()
-                    if (existingHighest != null && existingHighest > _highestStreak.value) {
-                        _highestStreak.value = existingHighest
-                        prefs.edit().putInt("user_highest_streak", existingHighest).apply()
-                        ensureHistoricalStreakDatesForHighest()
-                    }
+                    val remoteRestDates = (doc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                    val remoteStreakDates = (doc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                    val mergedRest = readScopedRestDates(uid) + remoteRestDates
+                    val mergedDates = readScopedStreakDates(uid) + remoteStreakDates
+                    _restDates.value = mergedRest
+                    _streakDates.value = mergedDates
+
+                    val remoteProtectors = doc.getLong("streakProtectorCount")?.toInt()
+                        ?: readScopedProtectorCount(uid)
+                    _streakProtectorCount.value = remoteProtectors.coerceAtLeast(0)
+
+                    val existingStreak = (doc.getLong("streak")?.toInt() ?: readScopedStreakCount(uid)).coerceAtLeast(1)
+                    val existingHighest = maxOf(
+                        (doc.get("highestStreak") as? Number)?.toInt()
+                            ?: (doc.get("bestStreak") as? Number)?.toInt()
+                            ?: existingStreak,
+                        existingStreak,
+                        readScopedHighestStreak(uid)
+                    ).coerceAtLeast(1)
+                    val lastClaimDate = doc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() }
+                        ?: mergedDates.maxOrNull()
+                        ?: getScopedLastClaimDate(uid)
+
+                    _userStreak.value = existingStreak
+                    _highestStreak.value = existingHighest
+                    saveScopedStreakState(
+                        uid = uid,
+                        streak = existingStreak,
+                        highest = existingHighest,
+                        dates = mergedDates,
+                        restDates = mergedRest,
+                        lastClaimDate = lastClaimDate,
+                        protectors = _streakProtectorCount.value
+                    )
+                    recordDailyLogin()
 
                     val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
                     val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
@@ -2919,6 +3130,21 @@ class AppRepository(private val context: Context) {
                     db.collection("users").document(uid).set(mergeData, SetOptions.merge())
                     db.collection("students").document(uid).set(mergeData, SetOptions.merge())
                 } else {
+                    val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    _userStreak.value = 1
+                    _highestStreak.value = 1
+                    _streakProtectorCount.value = 1
+                    _streakDates.value = setOf(todayStr)
+                    _restDates.value = emptySet()
+                    saveScopedStreakState(
+                        uid = uid,
+                        streak = 1,
+                        highest = 1,
+                        dates = setOf(todayStr),
+                        restDates = emptySet(),
+                        lastClaimDate = todayStr,
+                        protectors = 1
+                    )
                     val userDoc = hashMapOf<String, Any>(
                         "uid" to uid,
                         "userId" to uid,
@@ -2933,7 +3159,13 @@ class AppRepository(private val context: Context) {
                         "handle" to immediateHandle,
                         "passkey" to _passkey.value,
                         "targetExam" to _userGoal.value,
-                        "streak" to maxOf(1, _userStreak.value),
+                        "streak" to 1,
+                        "highestStreak" to 1,
+                        "bestStreak" to 1,
+                        "streakDates" to listOf(todayStr),
+                        "lastStreakClaimDate" to todayStr,
+                        "restDates" to emptyList<String>(),
+                        "streakProtectorCount" to 1,
                         "diamonds" to 0,
                         "diamondsExact" to 0.0,
                         "diamondsV3Reset" to true,
@@ -2977,7 +3209,7 @@ class AppRepository(private val context: Context) {
 
     /**
      * Marks session as logged out so UI navigates directly to the Sign-In screen without asking for a passkey.
-     * Ensures any prior diamond balance is cleared so next or new user begins at 0 diamonds.
+     * Ensures any prior diamond balance and in-memory streak StateFlows are cleared so next or new user has zero leakage.
      */
     fun onUserLoggedOut() {
         setUserOnlineStatus(false)
@@ -2986,12 +3218,19 @@ class AppRepository(private val context: Context) {
         _isGuestMode.value = true
         _userDiamondsExact.value = 0.0
         _userDiamonds.value = 0
+        _userStreak.value = 1
+        _highestStreak.value = 1
+        _streakDates.value = emptySet()
+        _restDates.value = emptySet()
+        _streakProtectorCount.value = 1
+        activeStreakUid = ""
         prefs.edit()
             .putBoolean("is_guest_mode", true)
             .putBoolean("passkey_verified", true)
             .putInt("user_diamonds", 0)
             .putFloat("user_diamonds_exact", 0f)
             .putLong("diamonds_updated_at_ms", 0L)
+            .putInt("user_streak", 1)
             .apply()
         _isPasskeyVerified.value = true
         com.example.widget.WidgetHelper.updateAllWidgets(context)
@@ -3250,18 +3489,39 @@ class AppRepository(private val context: Context) {
                 .apply()
         }
 
-        val streak = doc.getLong("streak")?.toInt()
-        if (streak != null && streak > 0) {
-            _userStreak.value = streak
-            prefs.edit().putInt("user_streak", streak).apply()
-        }
-        val remoteHighest = (doc.get("highestStreak") as? Number)?.toInt()
-            ?: (doc.get("bestStreak") as? Number)?.toInt()
-        if (remoteHighest != null && remoteHighest > _highestStreak.value) {
-            _highestStreak.value = remoteHighest
-            prefs.edit().putInt("user_highest_streak", remoteHighest).apply()
-            ensureHistoricalStreakDatesForHighest()
-        }
+        val restoredUid = numericId.toString()
+        reloadScopedStreakForUid(restoredUid)
+        val remoteRestDates = (doc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+        val remoteStreakDates = (doc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+        val mergedRest = readScopedRestDates(restoredUid) + remoteRestDates
+        val mergedDates = readScopedStreakDates(restoredUid) + remoteStreakDates
+        _restDates.value = mergedRest
+        _streakDates.value = mergedDates
+
+        val remoteProtectors = doc.getLong("streakProtectorCount")?.toInt()
+            ?: readScopedProtectorCount(restoredUid)
+        _streakProtectorCount.value = remoteProtectors.coerceAtLeast(0)
+
+        val streak = (doc.getLong("streak")?.toInt() ?: readScopedStreakCount(restoredUid)).coerceAtLeast(1)
+        val remoteHighest = maxOf(
+            (doc.get("highestStreak") as? Number)?.toInt()
+                ?: (doc.get("bestStreak") as? Number)?.toInt()
+                ?: streak,
+            streak,
+            readScopedHighestStreak(restoredUid)
+        ).coerceAtLeast(1)
+        _userStreak.value = streak
+        _highestStreak.value = remoteHighest
+        saveScopedStreakState(
+            uid = restoredUid,
+            streak = streak,
+            highest = remoteHighest,
+            dates = mergedDates,
+            restDates = mergedRest,
+            lastClaimDate = doc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() } ?: mergedDates.maxOrNull(),
+            protectors = _streakProtectorCount.value
+        )
+        recordDailyLogin()
 
         val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
         val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
@@ -6621,9 +6881,14 @@ class AppRepository(private val context: Context) {
         FolderStructureSyncService.liveDeletedRegistryIds = deletedSet
     }
 
+    private val pendingSyncCallbacks = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
     fun executeOneTimeServerSync(targetTs: Long, reason: String, onComplete: (() -> Unit)? = null) {
+        if (onComplete != null) {
+            pendingSyncCallbacks.add(onComplete)
+        }
         if (isSyncInProgress) {
-            android.util.Log.d("AppRepository", "Server sync already in progress, skipping duplicate ($reason)")
+            android.util.Log.d("AppRepository", "Server sync already in progress, queuing callback ($reason)")
             return
         }
         isSyncInProgress = true
@@ -6685,7 +6950,8 @@ class AppRepository(private val context: Context) {
                         }
                     }
                 }
-                FolderStructureSyncService.updateCachedTests(FolderStructureSyncService.deduplicateTests(parsedItems))
+                val deduplicatedApprovedTests = FolderStructureSyncService.deduplicateTests(parsedItems)
+                FolderStructureSyncService.updateCachedTests(deduplicatedApprovedTests)
 
                 // 5. Fetch exam_folders, test_series, batches
                 try {
@@ -6745,27 +7011,68 @@ class AppRepository(private val context: Context) {
                     android.util.Log.w("AppRepository", "Error fetching categories: ${e.message}")
                 }
 
-                // Finalize and save timestamp in encrypted storage
+                // Finalize and save timestamp & catalog metadata bundle in encrypted storage
+                initialStartupSyncGateOpen = true
                 combineAndEmitFileSystem()
-                LocalEncryptedCacheManager.saveLastSyncTimestamp(targetTs)
+                LocalEncryptedCacheManager.saveLastSyncTimestamp(targetTs, reason)
+                try {
+                    val pricingMap = HashMap<String, LocalEncryptedCacheManager.CachedPricing>()
+                    _testPricingControlMap.value.forEach { (k, doc) ->
+                        val price = extractSafePrice(doc).toDouble()
+                        val diamondPrice = extractSafeDiamondPrice(doc).toLong()
+                        val isLocked = extractSafeBoolean(doc, "isLocked", "locked", "isPaid", "paid") ?: (price > 0.0 || diamondPrice > 0L)
+                        val pMode = (doc.getString("paymentMode") ?: if (isLocked) "BOTH" else "FREE").uppercase()
+                        val isDemo = extractSafeBoolean(doc, "isDemo", "isFreeDemo", "freeDemo", "demo") ?: false
+                        val bundlePrice = extractSafeBundlePrice(doc, price.toInt()).toDouble()
+                        val bundleDiamondPrice = extractSafeBundleDiamondPrice(doc, diamondPrice.toInt()).toLong()
+                        pricingMap[k] = LocalEncryptedCacheManager.CachedPricing(
+                            id = k,
+                            isLocked = isLocked,
+                            paymentMode = pMode,
+                            price = price,
+                            diamondPrice = diamondPrice,
+                            isDemo = isDemo,
+                            bundlePrice = bundlePrice,
+                            bundleDiamondPrice = bundleDiamondPrice
+                        )
+                    }
+                    val bundle = LocalEncryptedCacheManager.AppCacheBundle(
+                        lastSyncTimestamp = targetTs,
+                        lastSyncLocalMillis = System.currentTimeMillis(),
+                        fileSystemNodes = _fileSystemNodes.value,
+                        approvedTests = FolderStructureSyncService.cachedApprovedTestItems.value,
+                        deletedItems = _deletedItemsRegistrySet.value,
+                        pricingMap = pricingMap,
+                        examFoldersLockMap = _examFoldersGlobalLockMap.value
+                    )
+                    LocalEncryptedCacheManager.saveCacheBundle(bundle)
+                } catch (_: Throwable) {}
                 android.util.Log.d("AppRepository", "One-time server sync COMPLETED successfully. Encrypted vault updated with timestamp=$targetTs")
             } catch (e: Exception) {
                 android.util.Log.e("AppRepository", "Error in executeOneTimeServerSync: ${e.message}", e)
             } finally {
                 isSyncInProgress = false
+                val callbacksToRun = ArrayList(pendingSyncCallbacks)
+                pendingSyncCallbacks.clear()
                 try {
                     repoScope.launch(Dispatchers.Main) {
-                        onComplete?.invoke()
+                        callbacksToRun.forEach { cb ->
+                            try { cb.invoke() } catch (_: Exception) {}
+                        }
                     }
                 } catch (_: Exception) {}
             }
         }
     }
 
-    fun forceServerSync(onComplete: (() -> Unit)? = null) {
+    fun forceSyncAllDataFromServer(onComplete: (() -> Unit)? = null) {
         isSyncInProgress = false
         val now = System.currentTimeMillis()
         executeOneTimeServerSync(now, "manual_user_force_sync", onComplete)
+    }
+
+    fun forceServerSync(onComplete: (() -> Unit)? = null) {
+        forceSyncAllDataFromServer(onComplete)
     }
 
     fun startListeningToFileSystem() {
@@ -7476,9 +7783,60 @@ class AppRepository(private val context: Context) {
         }
     }
 
+    @Volatile
+    private var lastResumeMetadataCheckMs: Long = 0L
+
+    /**
+     * Pillar 1: Debounced, silent background metadata check when the app returns to foreground
+     * (runs at most once every 60 seconds on Dispatchers.IO).
+     */
+    fun triggerSilentMetadataCheckOnResume() {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastResumeMetadataCheckMs < 60_000L) return
+        lastResumeMetadataCheckMs = nowMs
+
+        repoScope.launch(Dispatchers.IO) {
+            try {
+                val signalSnap = try {
+                    com.google.android.gms.tasks.Tasks.await(
+                        db.collection("admin_sync_registry")
+                            .document("live_sync_signal")
+                            .get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+                val signalTs = signalSnap?.getLong("timestamp") ?: 0L
+                val signalAction = signalSnap?.getString("lastAction") ?: "on_resume_sync"
+                val lastSyncedTs = LocalEncryptedCacheManager.getLastSyncTimestamp()
+
+                if (signalTs > lastSyncedTs) {
+                    executeOneTimeServerSync(signalTs, signalAction)
+                } else {
+                    // Also silently verify approved tests from public 'tests' collection in background
+                    val testsSnap = try {
+                        com.google.android.gms.tasks.Tasks.await(
+                            db.collection("tests").get(com.google.firebase.firestore.Source.SERVER)
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (testsSnap != null) {
+                        val approvedDocs = testsSnap.documents.filter { FolderStructureSyncService.isDocApproved(it) }
+                        liveTestsCollectionDocs = approvedDocs
+                        rebuildInMemoryTestsAndEmit()
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Silent resume metadata check notice: ${e.message}")
+            }
+        }
+    }
+
     fun onAppForegrounded() {
         lastForegroundElapsedRealtimeMs = android.os.SystemClock.elapsedRealtime()
         _isAppInForeground.value = true
+        triggerSilentMetadataCheckOnResume()
     }
 
     fun onAppBackgrounded() {
@@ -8893,11 +9251,21 @@ class AppRepository(private val context: Context) {
                 android.util.Log.w("AppRepository", "init accessControlListener error: ${e.message}")
             }
 
-            try {
-                recordDailyLogin()
-                ensureHistoricalStreakDatesForHighest()
-            } catch (e: Throwable) {
-                android.util.Log.w("AppRepository", "recordDailyLogin error: ${e.message}")
+            if (!_isGuestMode.value || com.example.util.GoogleAuthHelper.isLoggedIn) {
+                try {
+                    val email = resolveCurrentEmailKey()
+                    val authUid = com.example.util.GoogleAuthHelper.currentUser?.uid
+                    val resolvedUid = resolveAndMigrateSequentialUid(
+                        email = email,
+                        authUid = authUid,
+                        handle = _userHandle.value
+                    )
+                    reloadScopedStreakForUid(resolvedUid)
+                    recordDailyLogin()
+                    ensureHistoricalStreakDatesForHighest()
+                } catch (e: Throwable) {
+                    android.util.Log.w("AppRepository", "recordDailyLogin error: ${e.message}")
+                }
             }
 
             try {
@@ -8908,18 +9276,6 @@ class AppRepository(private val context: Context) {
 
             // Stagger non-critical background listeners so initial UI & folder rendering is 100% lag-free
             kotlinx.coroutines.delay(400L)
-
-            if (!_isGuestMode.value || com.example.util.GoogleAuthHelper.isLoggedIn) {
-                try {
-                    val email = resolveCurrentEmailKey()
-                    val authUid = com.example.util.GoogleAuthHelper.currentUser?.uid
-                    resolveAndMigrateSequentialUid(
-                        email = email,
-                        authUid = authUid,
-                        handle = _userHandle.value
-                    )
-                } catch (_: Throwable) {}
-            }
 
             try {
                 startListeningToUserData()
@@ -9603,6 +9959,8 @@ class AppRepository(private val context: Context) {
             .putInt("user_diamonds", _userDiamonds.value)
             .putLong("diamonds_updated_at_ms", nowMs)
             .apply()
+        // Completing a test on a new day also claims/maintains the daily streak under Duolingo/Snapchat rules
+        claimDailyStreak()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
 
         // Offline-Resilient Firestore Sync:
@@ -10070,33 +10428,46 @@ class AppRepository(private val context: Context) {
     }
 
     fun claimDailyStreak(): Boolean {
+        val uid = getEffectiveUserId()
+        if (activeStreakUid != uid) {
+            reloadScopedStreakForUid(uid)
+        }
         val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val todayStr = format.format(Date())
         val currentSet = _streakDates.value.toMutableSet()
-        val lastClaim = prefs.getString("last_streak_claim_date", null)
+        val lastClaim = getScopedLastClaimDate(uid)
             ?: currentSet.filter { it < todayStr }.maxOrNull()
         val isNewDay = !currentSet.contains(todayStr) || lastClaim != todayStr
         if (isNewDay) {
-            val currentStreak = _userStreak.value
+            val currentStreak = _userStreak.value.coerceAtLeast(1)
+            val preservedHighest = maxOf(_highestStreak.value, currentStreak).coerceAtLeast(1)
             val newStreak = when {
                 lastClaim == null -> 1
-                lastClaim == todayStr -> currentStreak.coerceAtLeast(1)
+                lastClaim == todayStr -> currentStreak
                 isStreakContinuousBetween(lastClaim, todayStr, consumeProtectorsIfNeeded = true) -> (currentStreak + 1).coerceAtLeast(1)
                 else -> 1
             }
 
             currentSet.add(todayStr)
             _streakDates.value = currentSet
-            val computedStreak = maxOf(newStreak, computeActiveStreakFromDates(currentSet, _restDates.value))
+            val computedFromDates = computeActiveStreakFromDates(currentSet, _restDates.value)
+            val computedStreak = if (lastClaim != null && lastClaim != todayStr && newStreak == 1) {
+                1
+            } else {
+                maxOf(newStreak, computedFromDates)
+            }
             _userStreak.value = computedStreak
-            val newHighest = maxOf(_highestStreak.value, computedStreak)
+            val newHighest = maxOf(preservedHighest, computedStreak)
             _highestStreak.value = newHighest
-            prefs.edit()
-                .putStringSet("streak_dates_set", java.util.HashSet(currentSet))
-                .putInt("user_streak", computedStreak)
-                .putInt("user_highest_streak", newHighest)
-                .putString("last_streak_claim_date", todayStr)
-                .apply()
+            saveScopedStreakState(
+                uid = uid,
+                streak = computedStreak,
+                highest = newHighest,
+                dates = currentSet,
+                restDates = _restDates.value,
+                lastClaimDate = todayStr,
+                protectors = _streakProtectorCount.value
+            )
 
             com.example.widget.WidgetHelper.updateAllWidgets(context)
             syncUserDataToFirestore()
@@ -10107,23 +10478,29 @@ class AppRepository(private val context: Context) {
     }
 
     fun setUserStreak(streak: Int) {
+        val uid = getEffectiveUserId()
         val validStreak = streak.coerceAtLeast(1)
         _userStreak.value = validStreak
         val newHighest = maxOf(_highestStreak.value, validStreak)
         _highestStreak.value = newHighest
-        prefs.edit()
-            .putInt("user_streak", validStreak)
-            .putInt("user_highest_streak", newHighest)
-            .apply()
+        saveScopedStreakState(
+            uid = uid,
+            streak = validStreak,
+            highest = newHighest
+        )
         ensureHistoricalStreakDatesForHighest()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
         syncUserDataToFirestore()
     }
 
     fun setHighestStreak(streak: Int) {
+        val uid = getEffectiveUserId()
         val validStreak = streak.coerceAtLeast(1)
         _highestStreak.value = maxOf(_highestStreak.value, validStreak)
-        prefs.edit().putInt("user_highest_streak", _highestStreak.value).apply()
+        saveScopedStreakState(
+            uid = uid,
+            highest = _highestStreak.value
+        )
         ensureHistoricalStreakDatesForHighest()
         syncUserDataToFirestore()
     }

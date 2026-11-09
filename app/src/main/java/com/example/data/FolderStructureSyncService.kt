@@ -1353,8 +1353,152 @@ object FolderStructureSyncService {
     }
 
     /**
-     * Retrieves approved tests that belong to the specified folder strictly from the
-     * local memory/encrypted cache. Consumes 0 Firestore reads!
+     * Performs a targeted on-demand background query against Firestore `Source.SERVER` for the
+     * specified folder path / exam name / category, merges newly discovered approved tests into
+     * `inMemoryTestDocs` and `_cachedApprovedTestItems`, and returns the updated folder test list.
+     */
+    fun refreshFolderTestsFromServer(
+        db: FirebaseFirestore,
+        fullPath: String,
+        examName: String,
+        subExamName: String,
+        firestorePath: String = "",
+        folderId: String = "",
+        sectionType: String = "",
+        childFolderNames: Collection<String> = emptyList(),
+        onComplete: (List<TestItem>) -> Unit = {}
+    ) {
+        val normTargetPath = normalizeFullPath(fullPath)
+        if (normTargetPath.isBlank()) {
+            onComplete(emptyList())
+            return
+        }
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                val tasks = mutableListOf<com.google.android.gms.tasks.Task<com.google.firebase.firestore.QuerySnapshot>>()
+                val testsCol = db.collection("tests")
+                tasks.add(
+                    testsCol.whereEqualTo("folderPath", normTargetPath)
+                        .whereEqualTo("status", "APPROVED")
+                        .get(com.google.firebase.firestore.Source.SERVER)
+                )
+                if (fullPath.trim().isNotEmpty() && fullPath.trim() != normTargetPath) {
+                    tasks.add(
+                        testsCol.whereEqualTo("folderPath", fullPath.trim())
+                            .whereEqualTo("status", "APPROVED")
+                            .get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                }
+                val cleanExam = examName.trim()
+                if (cleanExam.isNotEmpty()) {
+                    tasks.add(
+                        testsCol.whereEqualTo("examName", cleanExam)
+                            .whereEqualTo("status", "APPROVED")
+                            .get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    tasks.add(
+                        testsCol.whereEqualTo("category", cleanExam)
+                            .whereEqualTo("status", "APPROVED")
+                            .get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                }
+                val cleanSubExam = subExamName.trim()
+                if (cleanSubExam.isNotEmpty() && !cleanSubExam.equals(cleanExam, ignoreCase = true)) {
+                    tasks.add(
+                        testsCol.whereEqualTo("subCategory", cleanSubExam)
+                            .whereEqualTo("status", "APPROVED")
+                            .get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                }
+
+                com.google.android.gms.tasks.Tasks.whenAllComplete(tasks)
+                    .addOnCompleteListener {
+                        serviceScope.launch(Dispatchers.Default) {
+                            try {
+                                val fetchedDocsById = LinkedHashMap<String, DocumentSnapshot>()
+                                for (t in tasks) {
+                                    if (t.isSuccessful) {
+                                        val snap = t.result
+                                        if (snap != null) {
+                                            for (doc in snap.documents) {
+                                                if (isDocApproved(doc)) {
+                                                    fetchedDocsById[doc.id] = doc
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (fetchedDocsById.isNotEmpty()) {
+                                    val mergedDocsMap = LinkedHashMap<String, DocumentSnapshot>()
+                                    inMemoryTestDocs.forEach { existing ->
+                                        if (isDocApproved(existing)) {
+                                            mergedDocsMap[existing.id] = existing
+                                        }
+                                    }
+                                    fetchedDocsById.forEach { (id, doc) ->
+                                        mergedDocsMap[id] = doc
+                                    }
+                                    inMemoryTestDocs = mergedDocsMap.values.toList()
+
+                                    val newlyParsed = fetchedDocsById.values.mapNotNull { doc ->
+                                        parseFirestoreTestItem(
+                                            doc = doc,
+                                            fallbackExamName = cleanExam.ifBlank { "General" },
+                                            fallbackSubExamName = cleanSubExam.ifBlank { cleanExam }
+                                        )
+                                    }
+                                    if (newlyParsed.isNotEmpty()) {
+                                        val mergedItemsMap = LinkedHashMap<String, TestItem>()
+                                        _cachedApprovedTestItems.value.forEach { item ->
+                                            mergedItemsMap[item.id] = item
+                                        }
+                                        newlyParsed.forEach { item ->
+                                            mergedItemsMap[item.id] = item
+                                        }
+                                        updateCachedTests(mergedItemsMap.values.toList())
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Failed merging targeted folder tests: ${e.message}")
+                            }
+
+                            val latestForFolder = getApprovedTestsForFullPathImmediate(
+                                fullPath = normTargetPath,
+                                examName = examName,
+                                subExamName = subExamName,
+                                firestorePath = firestorePath,
+                                folderId = folderId,
+                                sectionType = sectionType,
+                                childFolderNames = childFolderNames
+                            )
+                            withContext(Dispatchers.Main) {
+                                onComplete(latestForFolder)
+                            }
+                        }
+                    }
+            } catch (e: Exception) {
+                Log.w(TAG, "Targeted folder query error: ${e.message}")
+                val fallback = getApprovedTestsForFullPathImmediate(
+                    fullPath = normTargetPath,
+                    examName = examName,
+                    subExamName = subExamName,
+                    firestorePath = firestorePath,
+                    folderId = folderId,
+                    sectionType = sectionType,
+                    childFolderNames = childFolderNames
+                )
+                withContext(Dispatchers.Main) {
+                    onComplete(fallback)
+                }
+            }
+        }
+    }
+
+    /**
+     * Retrieves approved tests that belong to the specified folder from the
+     * local memory/encrypted cache immediately (0ms) and also performs a targeted
+     * background `Source.SERVER` query for the folder so any newly published tests appear seamlessly.
      */
     fun listenApprovedTestsForFullPath(
         db: FirebaseFirestore,
@@ -1373,7 +1517,7 @@ object FolderStructureSyncService {
             return ListenerRegistration { }
         }
 
-        // Emit synchronously if already available in memory
+        // 1. Emit synchronously if already available in memory
         val immediate = getApprovedTestsForFullPathImmediate(
             fullPath = normTargetPath,
             examName = examName,
@@ -1385,6 +1529,22 @@ object FolderStructureSyncService {
         )
         onResult(immediate)
 
+        // 2. Pillar 3: Targeted on-demand background folder query from Firestore Source.SERVER
+        refreshFolderTestsFromServer(
+            db = db,
+            fullPath = normTargetPath,
+            examName = examName,
+            subExamName = subExamName,
+            firestorePath = firestorePath,
+            folderId = folderId,
+            sectionType = sectionType,
+            childFolderNames = childFolderNames,
+            onComplete = { updatedFromServer ->
+                onResult(updatedFromServer)
+            }
+        )
+
+        // 3. Observe in-memory cache updates
         val job = serviceScope.launch(Dispatchers.Default) {
             _cachedApprovedTestItems.collect {
                 val updated = getApprovedTestsForFullPathImmediate(
