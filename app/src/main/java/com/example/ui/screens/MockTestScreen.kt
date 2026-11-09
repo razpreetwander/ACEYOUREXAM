@@ -83,7 +83,29 @@ fun MockTestScreen(
     var hasLoggedTestTime by rememberSaveable { mutableStateOf(false) }
     var testSessionStartMs by rememberSaveable { mutableLongStateOf(0L) }
 
-    val isTestEffectivelyStarted = testStarted || state.answers.isNotEmpty() || (config?.let { state.timeLeftSeconds < it.durationSeconds && state.timeLeftSeconds > 0 } ?: false)
+    val isTestEffectivelyStarted = testStarted || state.isPaused || state.answers.isNotEmpty() || (config?.let { state.timeLeftSeconds < it.durationSeconds && state.timeLeftSeconds > 0 } ?: false)
+
+    // Automatically pause the active test and save progress whenever the app is minimized or sent to the background
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val latestEffectivelyStarted by rememberUpdatedState(isTestEffectivelyStarted)
+    val latestCompleted by rememberUpdatedState(state.isCompleted)
+    val latestViewingSaved by rememberUpdatedState(state.isViewingSavedResult)
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
+                event == androidx.lifecycle.Lifecycle.Event.ON_STOP
+            ) {
+                if (latestEffectivelyStarted && !latestCompleted && !latestViewingSaved) {
+                    engine.pauseTest()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(isTestEffectivelyStarted) {
         if (isTestEffectivelyStarted && testSessionStartMs == 0L) {
@@ -432,6 +454,29 @@ fun MockTestScreen(
                 onClose = onClose
             )
         }
+        // Screen State 2.5: PAUSED TEST RESUME SUMMARY SCREEN (Shows Time Remaining, Attempted & Remaining Questions before entering questions)
+        else if (s.isPaused) {
+            PausedTestResumeSummaryScreen(
+                config = c,
+                state = s,
+                questions = activeQuestions,
+                formatTime = formatTime,
+                onSelectLanguage = { lang ->
+                    selectedPreLanguage = lang
+                    repository.setSelectedLanguage(lang)
+                    engine.setLanguage(lang)
+                },
+                onResumeTest = {
+                    engine.unpauseTest()
+                    testStarted = true
+                },
+                onRestartTest = {
+                    engine.restartTest(s.currentLanguage)
+                    testStarted = true
+                },
+                onClose = onClose
+            )
+        }
         // Screen State 3: ACTIVE TEST QUESTION SCREEN (Single language only, simple font)
         else {
             ActiveMockTestQuestionScreen(
@@ -450,6 +495,512 @@ fun MockTestScreen(
                     onClose()
                 }
             )
+        }
+    }
+}
+
+/**
+ * Screen 2.5: Paused Test Overview & Resume Summary Screen (All in English)
+ * Displayed whenever the user returns to a paused test or taps "Resume" on a test card.
+ * Shows Time Remaining, Attempted Questions, and Remaining Questions before jumping into the active question screen.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PausedTestResumeSummaryScreen(
+    config: MockTestConfig,
+    state: TestState,
+    questions: List<MockTestQuestion>,
+    formatTime: (Int) -> String,
+    onSelectLanguage: (String) -> Unit,
+    onResumeTest: () -> Unit,
+    onRestartTest: () -> Unit,
+    onClose: () -> Unit
+) {
+    val totalQuestions = questions.size.coerceAtLeast(1)
+    val attemptedCount = remember(questions, state.answers) {
+        questions.count { q ->
+            state.answers.containsKey(q.id) || state.answers.containsKey(q.baseId)
+        }
+    }
+    val remainingCount = (questions.size - attemptedCount).coerceAtLeast(0)
+    val markedForReviewCount = remember(questions, state.questionStatuses) {
+        questions.count { q ->
+            (state.questionStatuses[q.id] ?: state.questionStatuses[q.baseId]) == QuestionStatus.MARKED_FOR_REVIEW
+        }
+    }
+    val totalDurationSecs = config.durationSeconds.coerceAtLeast(1)
+    val timeRemainingSecs = state.timeLeftSeconds.coerceIn(0, totalDurationSecs)
+    val timeProgress = (timeRemainingSecs.toFloat() / totalDurationSecs.toFloat()).coerceIn(0f, 1f)
+
+    Scaffold(
+        containerColor = AceBackground,
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsTopHeight(WindowInsets.statusBars)
+                        .background(Color.Black)
+                )
+                Surface(
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onClose) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = AceTextDark)
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Resume Paused Test",
+                                fontFamily = FontFamily.Default,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = AceTextDark,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "Your progress and remaining time are safely saved",
+                                fontFamily = FontFamily.Default,
+                                fontSize = 12.sp,
+                                color = AceTextMuted
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFFEF3C7),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PauseCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFFD97706),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "PAUSED",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFB45309)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            Surface(
+                color = Color.White,
+                shadowElevation = 10.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onResumeTest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AceGreen)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Resume Test (Question #${(state.currentQuestionIndex + 1).coerceIn(1, totalQuestions)})",
+                            fontFamily = FontFamily.Default,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = Color.White
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onRestartTest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = AceTextDark,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Restart Test from Beginning",
+                            fontFamily = FontFamily.Default,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = AceTextDark
+                        )
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // 1. Test Title & Time Remaining Hero Card
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                shadowElevation = 4.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFE8F5E9)
+                        ) {
+                            Text(
+                                text = "MOCK TEST",
+                                fontFamily = FontFamily.Default,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F4739),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        if (config.subject.isNotBlank() && !config.subject.equals("General", ignoreCase = true)) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFE0E7FF)
+                            ) {
+                                Text(
+                                    text = config.subject,
+                                    fontFamily = FontFamily.Default,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF3730A3),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = config.title,
+                        fontFamily = FontFamily.Default,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 19.sp,
+                        color = AceTextDark
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Time Remaining Highlight Box
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFF0FDF4),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBBF7D0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Timer,
+                                        contentDescription = null,
+                                        tint = AceGreenDark,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Time Remaining",
+                                        fontFamily = FontFamily.Default,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = AceTextDark
+                                    )
+                                }
+                                Text(
+                                    text = "${formatTime(timeRemainingSecs)} Left",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp,
+                                    color = AceGreenDark
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            LinearProgressIndicator(
+                                progress = { timeProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = AceGreen,
+                                trackColor = Color(0xFFDCFCE7)
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = "Total Test Duration: ${formatTime(totalDurationSecs)}",
+                                fontFamily = FontFamily.Default,
+                                fontSize = 11.sp,
+                                color = AceTextMuted
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Questions Progress Summary Card (Attempted vs Remaining)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                shadowElevation = 4.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "Your Progress Overview",
+                        fontFamily = FontFamily.Default,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = AceTextDark
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Attempted Questions Box
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFECFDF5),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA7F3D0)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF059669),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "$attemptedCount",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 22.sp,
+                                    color = Color(0xFF047857)
+                                )
+                                Text(
+                                    text = "Attempted",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF065F46)
+                                )
+                            }
+                        }
+
+                        // Remaining Questions Box
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFFFFBEB),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PendingActions,
+                                    contentDescription = null,
+                                    tint = Color(0xFFD97706),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "$remainingCount",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 22.sp,
+                                    color = Color(0xFFB45309)
+                                )
+                                Text(
+                                    text = "Remaining",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF92400E)
+                                )
+                            }
+                        }
+
+                        // Total Questions Box
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Quiz,
+                                    contentDescription = null,
+                                    tint = Color(0xFF475569),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "${questions.size}",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 22.sp,
+                                    color = AceTextDark
+                                )
+                                Text(
+                                    text = "Total Qs",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF475569)
+                                )
+                            }
+                        }
+                    }
+
+                    if (markedForReviewCount > 0) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFF5F3FF))
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bookmark,
+                                contentDescription = null,
+                                tint = Color(0xFF7C3AED),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "$markedForReviewCount question(s) marked for review",
+                                fontFamily = FontFamily.Default,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = Color(0xFF6D28D9)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Language Selection Card (if multiple languages available)
+            if (config.languages.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Question Language",
+                            fontFamily = FontFamily.Default,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = AceTextDark
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            config.languages.forEach { lang ->
+                                val isSelected = com.example.util.LanguageUtils.matchesLanguage(lang, state.currentLanguage)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) AceGreen else Color(0xFFF1F5F9),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isSelected) AceGreen else Color(0xFFCBD5E1)
+                                    ),
+                                    modifier = Modifier.clickable { onSelectLanguage(lang) }
+                                ) {
+                                    Text(
+                                        text = lang,
+                                        fontFamily = FontFamily.Default,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = if (isSelected) Color.White else AceTextDark,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

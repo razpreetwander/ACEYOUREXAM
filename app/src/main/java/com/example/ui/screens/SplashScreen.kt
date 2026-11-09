@@ -26,19 +26,49 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(
+    isCatalogReady: Boolean = false,
     onSplashFinished: () -> Unit
 ) {
-    var targetProgress by remember { mutableFloatStateOf(0.25f) }
+    var targetProgress by remember { mutableFloatStateOf(0.08f) }
     val progress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "splash_progress"
     )
+    val latestCatalogReady by rememberUpdatedState(isCatalogReady)
+    var hasFinished by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        val startMs = System.currentTimeMillis()
+        val minSplashMs = 650L
+        val maxWaitMs = 2400L
+
+        // Smoothly fill the green progress line from the moment the app icon is tapped
+        // while live folders and tests sync from Firebase in the background
+        while (true) {
+            val elapsed = System.currentTimeMillis() - startMs
+            val ready = latestCatalogReady
+            if (ready && elapsed >= minSplashMs) {
+                break
+            }
+            if (elapsed >= maxWaitMs) {
+                break
+            }
+            val timeRatio = (elapsed.toFloat() / maxWaitMs.toFloat()).coerceIn(0f, 1f)
+            targetProgress = if (ready) {
+                0.92f
+            } else {
+                (0.12f + (timeRatio * 0.78f)).coerceAtMost(0.90f)
+            }
+            delay(50L)
+        }
+
         targetProgress = 1f
-        delay(350L)
-        onSplashFinished()
+        delay(180L)
+        if (!hasFinished) {
+            hasFinished = true
+            onSplashFinished()
+        }
     }
 
     Box(
@@ -46,8 +76,7 @@ fun SplashScreen(
             .fillMaxSize()
             .background(Color.White)
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .clickable { onSplashFinished() },
+            .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -104,7 +133,7 @@ fun SplashScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Loading desk...",
+                text = if (targetProgress >= 0.95f) "Ready!" else "Syncing live folders & tests...",
                 fontFamily = MinecraftFontFamily,
                 fontSize = 12.sp,
                 color = Color(0xFF64748B)

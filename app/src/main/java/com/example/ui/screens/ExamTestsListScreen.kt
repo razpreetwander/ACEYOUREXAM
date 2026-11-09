@@ -2283,15 +2283,29 @@ private fun TestsListView(
                     isItemExpired(tid, accessExpiryTimestamps, latestUserDocSnapshot)
                 }
 
+                val pausedVersion = repository?.testEngine?.pausedStateVersion?.collectAsState()?.value ?: 0
+                val isTestPaused = remember(test.id, test.alternateIds, pausedVersion) {
+                    repository?.testEngine?.hasPausedSession(test.id, test.alternateIds) == true
+                }
+
                 TestCard(
                     test = item,
                     onClick = {
                         if (isTestLockedForUser) {
                             paidTestToUnlock = test
+                        } else if (isTestPaused) {
+                            onAttemptTest(test.id)
                         } else if (item.isAttempted) {
                             onAttemptTest("${test.id}#view_result")
                         } else {
                             onAttemptTest(test.id)
+                        }
+                    },
+                    onViewResult = {
+                        if (isTestLockedForUser) {
+                            paidTestToUnlock = test
+                        } else {
+                            onAttemptTest("${test.id}#view_result")
                         }
                     },
                     onReattempt = {
@@ -2301,9 +2315,17 @@ private fun TestsListView(
                             onAttemptTest("${test.id}#reattempt")
                         }
                     },
+                    onResumeTest = {
+                        if (isTestLockedForUser) {
+                            paidTestToUnlock = test
+                        } else {
+                            onAttemptTest(test.id)
+                        }
+                    },
                     onLanguageChanged = { lang -> repository?.setSelectedLanguage(lang) },
                     isPurchased = isTestUnlockedByStudent,
                     isLocked = isTestLockedForUser,
+                    isPaused = isTestPaused,
                     isExpired = isTestExpired,
                     onLockedClick = { paidTestToUnlock = test },
                     onUnlockPaidTest = { paidTestToUnlock = test }
@@ -2314,16 +2336,19 @@ private fun TestsListView(
 }
 
 /**
- * Standard TestCard with Subject/Topic Badges, Time, Questions, Marks, and Start / Result / Re-attempt buttons
+ * Standard TestCard with Subject/Topic Badges, Time, Questions, Marks, and Start / Resume / Result / Re-attempt buttons
  */
 @Composable
 fun TestCard(
     test: TestItem,
     onClick: () -> Unit,
+    onViewResult: (() -> Unit)? = null,
     onReattempt: (() -> Unit)? = null,
+    onResumeTest: (() -> Unit)? = null,
     onLanguageChanged: ((String) -> Unit)? = null,
     isPurchased: Boolean = true,
     isLocked: Boolean = false,
+    isPaused: Boolean = false,
     isExpired: Boolean = false,
     onLockedClick: (() -> Unit)? = null,
     onUnlockPaidTest: (() -> Unit)? = null
@@ -2356,6 +2381,8 @@ fun TestCard(
             .clickable {
                 if (isLocked) {
                     onUnlockPaidTest?.invoke() ?: onLockedClick?.invoke() ?: onClick()
+                } else if (isPaused) {
+                    onResumeTest?.invoke() ?: onClick()
                 } else {
                     onClick()
                 }
@@ -2365,7 +2392,7 @@ fun TestCard(
         color = Color.White,
         border = androidx.compose.foundation.BorderStroke(
             1.5.dp,
-            if (isLocked) Color(0xFFFDE68A) else Color(0xFFC8DCD3)
+            if (isLocked) Color(0xFFFDE68A) else if (isPaused) Color(0xFFF59E0B) else Color(0xFFC8DCD3)
         )
     ) {
         Row(
@@ -2426,6 +2453,22 @@ fun TestCard(
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF166534),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    if (isPaused && !isLocked) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFFEF3C7),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                        ) {
+                            Text(
+                                text = "⏸ PAUSED",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFB45309),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
@@ -2648,6 +2691,73 @@ fun TestCard(
                                         color = Color.White
                                     )
                                 }
+                            }
+                        }
+                    }
+                } else if (isPaused) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 3.dp)
+                            .clickable {
+                                onResumeTest?.invoke() ?: onClick()
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .offset(y = 3.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF78350F))
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFD97706)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Resume",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (test.isAttempted) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF1F5F9),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            modifier = Modifier
+                                .width(112.dp)
+                                .height(30.dp)
+                                .clickable { onViewResult?.invoke() ?: onClick() }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Visibility, contentDescription = null, tint = AceTextDark, modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Result", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = AceTextDark, maxLines = 1)
                             }
                         }
                     }

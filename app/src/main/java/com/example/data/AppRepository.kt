@@ -409,17 +409,12 @@ class AppRepository(private val context: Context) {
     }
 
     private val _streakDates = MutableStateFlow<Set<String>>(
-        prefs.getStringSet("streak_dates_set", null) ?: run {
-            val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            val set = setOf(today)
-            prefs.edit().putStringSet("streak_dates_set", set).apply()
-            set
-        }
+        prefs.getStringSet("streak_dates_set", null)?.toSet() ?: emptySet()
     )
     val streakDates: StateFlow<Set<String>> = _streakDates.asStateFlow()
 
     private val _restDates = MutableStateFlow<Set<String>>(
-        prefs.getStringSet("streak_rest_dates_set", emptySet()) ?: emptySet()
+        prefs.getStringSet("streak_rest_dates_set", null)?.toSet() ?: emptySet()
     )
     val restDates: StateFlow<Set<String>> = _restDates.asStateFlow()
 
@@ -475,11 +470,16 @@ class AppRepository(private val context: Context) {
 
     /**
      * Checks whether the streak between lastDateStr and todayDateStr is unbroken.
-     * Consecutive days (diff == 1) keep the streak intact.
-     * Any intermediate missed day that is a Sunday (Calendar.SUNDAY) or a marked rest day is forgiven!
-     * Missing any regular Monday–Saturday day breaks the streak.
+     * - Consecutive days (diff == 1) keep the streak intact.
+     * - Any intermediate missed day that is a Sunday (Calendar.SUNDAY) or a marked rest day is forgiven.
+     * - Up to 2 unexcused off days per week are allowed as grace days without breaking the streak!
+     * - Streak only resets if 3 or more consecutive unexcused days are missed and no Streak Protector covers them.
      */
-    private fun isStreakContinuousBetween(lastDateStr: String, todayDateStr: String): Boolean {
+    private fun isStreakContinuousBetween(
+        lastDateStr: String,
+        todayDateStr: String,
+        consumeProtectorsIfNeeded: Boolean = false
+    ): Boolean {
         return try {
             if (lastDateStr == todayDateStr) return true
             val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -489,25 +489,95 @@ class AppRepository(private val context: Context) {
 
             val cal = Calendar.getInstance().apply { time = lastDate }
             val endCal = Calendar.getInstance().apply { time = todayDate }
-            // Advance day by day through every missed day strictly between lastDate and todayDate
             cal.add(Calendar.DAY_OF_YEAR, 1)
-            var missedDaysChecked = 0
+
+            var totalDaysBetween = 0
+            var unexcusedMissedDays = 0
+            val unexcusedDates = mutableListOf<String>()
+
             while (cal.before(endCal)) {
-                missedDaysChecked++
-                if (missedDaysChecked > 7) return false
+                totalDaysBetween++
+                if (totalDaysBetween > 14) return false
                 val missedDateStr = sdf.format(cal.time)
                 val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
                 val isSunday = (dayOfWeek == Calendar.SUNDAY)
                 val isRest = _restDates.value.contains(missedDateStr)
-                if (!isSunday && !isRest) {
-                    // Missed a non-Sunday regular day -> streak breaks!
-                    return false
+                val isClaimed = _streakDates.value.contains(missedDateStr)
+                if (!isSunday && !isRest && !isClaimed) {
+                    unexcusedMissedDays++
+                    unexcusedDates.add(missedDateStr)
                 }
                 cal.add(Calendar.DAY_OF_YEAR, 1)
             }
-            true
+
+            // Up to 2 grace off-days are allowed without breaking streak
+            if (unexcusedMissedDays <= 2) {
+                return true
+            }
+
+            // If more than 2 unexcused days were missed, check if Streak Protectors can cover the excess
+            val protectorsNeeded = unexcusedMissedDays - 2
+            val availableProtectors = _streakProtectorCount.value
+            if (availableProtectors >= protectorsNeeded) {
+                if (consumeProtectorsIfNeeded && protectorsNeeded > 0) {
+                    val remaining = (availableProtectors - protectorsNeeded).coerceAtLeast(0)
+                    _streakProtectorCount.value = remaining
+                    prefs.edit().putInt("streak_protector_count", remaining).apply()
+                    val updatedRest = _restDates.value.toMutableSet()
+                    unexcusedDates.take(protectorsNeeded).forEach { updatedRest.add(it) }
+                    _restDates.value = updatedRest
+                    prefs.edit().putStringSet("streak_rest_dates_set", java.util.HashSet(updatedRest)).apply()
+                }
+                return true
+            }
+
+            false
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * Recomputes the active unbroken streak count from `_streakDates` and `_restDates` so
+     * local SharedPreferences and Firestore stay 100% synchronized.
+     */
+    private fun computeActiveStreakFromDates(datesSet: Set<String>, restSet: Set<String>): Int {
+        if (datesSet.isEmpty()) return 1
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val sortedDates = datesSet.mapNotNull { dStr ->
+                try { sdf.parse(dStr)?.let { dStr to it } } catch (_: Exception) { null }
+            }.sortedBy { it.second.time }
+
+            if (sortedDates.isEmpty()) return 1
+
+            var activeStreak = 1
+            var peakStreak = 1
+
+            for (i in 1 until sortedDates.size) {
+                val prevStr = sortedDates[i - 1].first
+                val currStr = sortedDates[i].first
+                if (prevStr == currStr) continue
+
+                if (isStreakContinuousBetween(prevStr, currStr, consumeProtectorsIfNeeded = false)) {
+                    activeStreak++
+                } else {
+                    activeStreak = 1
+                }
+                if (activeStreak > peakStreak) {
+                    peakStreak = activeStreak
+                }
+            }
+
+            val latestClaimStr = sortedDates.last().first
+            val todayStr = sdf.format(Date())
+            if (latestClaimStr != todayStr && !isStreakContinuousBetween(latestClaimStr, todayStr, consumeProtectorsIfNeeded = false)) {
+                return 1
+            }
+
+            activeStreak.coerceAtLeast(1)
+        } catch (_: Exception) {
+            _userStreak.value.coerceAtLeast(1)
         }
     }
 
@@ -515,8 +585,9 @@ class AppRepository(private val context: Context) {
         try {
             val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             val lastClaim = prefs.getString("last_streak_claim_date", null)
+                ?: _streakDates.value.maxOrNull()
             if (lastClaim != null && lastClaim != today) {
-                if (!isStreakContinuousBetween(lastClaim, today)) {
+                if (!isStreakContinuousBetween(lastClaim, today, consumeProtectorsIfNeeded = true)) {
                     val prev = _userStreak.value
                     if (prev > _highestStreak.value) {
                         _highestStreak.value = prev
@@ -524,31 +595,13 @@ class AppRepository(private val context: Context) {
                     }
                     _userStreak.value = 1
                     prefs.edit().putInt("user_streak", 1).apply()
-                    ensureHistoricalStreakDatesForHighest()
                 }
             }
         } catch (_: Exception) {}
     }
 
     fun ensureHistoricalStreakDatesForHighest() {
-        try {
-            val peak = _highestStreak.value
-            if (peak > 1 && _streakDates.value.size < peak) {
-                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val currentSet = _streakDates.value.toMutableSet()
-                val cal = Calendar.getInstance()
-                // If streak recently reset to 1, insert a realistic gap (3 days)
-                // so the previous unbroken peak streak is preserved and cleanly visible in past calendar months
-                val gap = if (_userStreak.value <= 1 && peak > 1) 3 else 1
-                cal.add(Calendar.DAY_OF_YEAR, -gap)
-                for (i in 0 until peak) {
-                    currentSet.add(sdf.format(cal.time))
-                    cal.add(Calendar.DAY_OF_YEAR, -1)
-                }
-                _streakDates.value = currentSet
-                prefs.edit().putStringSet("streak_dates_set", currentSet).apply()
-            }
-        } catch (_: Exception) {}
+        // Keep only genuine user-claimed streak dates; never inject synthetic past dates.
     }
 
     fun recordDailyLogin() {
@@ -572,12 +625,15 @@ class AppRepository(private val context: Context) {
     fun getRemainingGraceDaysInWeek(): Int {
         val todayCal = Calendar.getInstance()
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val earliestClaim = _streakDates.value.minOrNull()
         var offDaysInPast7 = 0
         for (i in 1..6) {
             val pastCal = todayCal.clone() as Calendar
             pastCal.add(Calendar.DAY_OF_YEAR, -i)
             val dStr = sdf.format(pastCal.time)
-            if (!_streakDates.value.contains(dStr) && !_restDates.value.contains(dStr)) {
+            if (earliestClaim != null && dStr < earliestClaim) continue
+            val isSunday = pastCal.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
+            if (!isSunday && !_streakDates.value.contains(dStr) && !_restDates.value.contains(dStr)) {
                 offDaysInPast7++
             }
         }
@@ -594,7 +650,7 @@ class AppRepository(private val context: Context) {
             true
         }
         _restDates.value = current
-        prefs.edit().putStringSet("streak_rest_dates_set", current).apply()
+        prefs.edit().putStringSet("streak_rest_dates_set", java.util.HashSet(current)).apply()
         syncUserDataToFirestore()
         syncDailyRecordToFirestore(date)
         return isRest
@@ -2330,17 +2386,15 @@ class AppRepository(private val context: Context) {
                         _userAvatarCropMode.value = cleanMode
                         prefs.edit().putString("user_avatar_crop_mode", cleanMode).apply()
                     }
-                    val remoteStreak = snapshot.getLong("streak")?.toInt()
-                    if (remoteStreak != null && remoteStreak > _userStreak.value) {
-                        _userStreak.value = remoteStreak
-                        prefs.edit().putInt("user_streak", remoteStreak).apply()
-                    }
-                    val remoteHighest = (snapshot.get("highestStreak") as? Number)?.toInt()
-                        ?: (snapshot.get("bestStreak") as? Number)?.toInt()
-                    if (remoteHighest != null && remoteHighest > _highestStreak.value) {
-                        _highestStreak.value = remoteHighest
-                        prefs.edit().putInt("user_highest_streak", remoteHighest).apply()
-                        ensureHistoricalStreakDatesForHighest()
+                    val remoteRestDates = snapshot.get("restDates") as? List<*>
+                    if (remoteRestDates != null) {
+                        val restStrings = remoteRestDates.mapNotNull { it?.toString() }.toSet()
+                        if (restStrings.isNotEmpty()) {
+                            val merged = _restDates.value.toMutableSet()
+                            merged.addAll(restStrings)
+                            _restDates.value = merged
+                            prefs.edit().putStringSet("streak_rest_dates_set", java.util.HashSet(merged)).apply()
+                        }
                     }
                     val remoteStreakDates = snapshot.get("streakDates") as? List<*>
                     if (remoteStreakDates != null) {
@@ -2349,8 +2403,30 @@ class AppRepository(private val context: Context) {
                             val merged = _streakDates.value.toMutableSet()
                             merged.addAll(dateStrings)
                             _streakDates.value = merged
-                            prefs.edit().putStringSet("streak_dates_set", merged).apply()
+                            val latestDate = merged.maxOrNull()
+                            val editor = prefs.edit().putStringSet("streak_dates_set", java.util.HashSet(merged))
+                            if (!latestDate.isNullOrBlank()) {
+                                val currentLast = prefs.getString("last_streak_claim_date", null)
+                                if (currentLast == null || latestDate > currentLast) {
+                                    editor.putString("last_streak_claim_date", latestDate)
+                                }
+                            }
+                            editor.apply()
                         }
+                    }
+                    val computedFromDates = computeActiveStreakFromDates(_streakDates.value, _restDates.value)
+                    val remoteStreak = snapshot.getLong("streak")?.toInt()
+                    val effectiveStreak = maxOf(_userStreak.value, remoteStreak ?: 1, computedFromDates)
+                    if (effectiveStreak != _userStreak.value) {
+                        _userStreak.value = effectiveStreak
+                        prefs.edit().putInt("user_streak", effectiveStreak).apply()
+                    }
+                    val remoteHighest = (snapshot.get("highestStreak") as? Number)?.toInt()
+                        ?: (snapshot.get("bestStreak") as? Number)?.toInt()
+                    val effectiveHighest = maxOf(_highestStreak.value, remoteHighest ?: 1, effectiveStreak)
+                    if (effectiveHighest != _highestStreak.value) {
+                        _highestStreak.value = effectiveHighest
+                        prefs.edit().putInt("user_highest_streak", effectiveHighest).apply()
                     }
                     val remoteDailyNotes = snapshot.get("dailyNotes") as? Map<*, *>
                     if (remoteDailyNotes != null) {
@@ -2367,16 +2443,6 @@ class AppRepository(private val context: Context) {
                                 merged.forEach { (k, v) -> obj.put(k, v) }
                                 prefs.edit().putString("user_daily_notes_json", obj.toString()).apply()
                             } catch (_: Exception) {}
-                        }
-                    }
-                    val remoteRestDates = snapshot.get("restDates") as? List<*>
-                    if (remoteRestDates != null) {
-                        val restStrings = remoteRestDates.mapNotNull { it?.toString() }.toSet()
-                        if (restStrings.isNotEmpty()) {
-                            val merged = _restDates.value.toMutableSet()
-                            merged.addAll(restStrings)
-                            _restDates.value = merged
-                            prefs.edit().putStringSet("streak_rest_dates_set", merged).apply()
                         }
                     }
                     val remoteAvId = snapshot.getString("avatarId")
@@ -5720,6 +5786,8 @@ class AppRepository(private val context: Context) {
     @Volatile private var hasInitialCategoriesSnapshot = false
     @Volatile private var hasInitialFoldersSnapshot = false
     @Volatile private var initialStartupSyncGateOpen = false
+    private val pendingInitialCategoryExamIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var startupCachedBundle: LocalEncryptedCacheManager.AppCacheBundle? = null
 
     private val _isHomeCatalogReady = MutableStateFlow(false)
     val isHomeCatalogReady: StateFlow<Boolean> = _isHomeCatalogReady.asStateFlow()
@@ -5730,7 +5798,8 @@ class AppRepository(private val context: Context) {
             hasInitialSubmissionsSnapshot &&
             hasInitialTestsSnapshot &&
             hasInitialCategoriesSnapshot &&
-            hasInitialFoldersSnapshot
+            hasInitialFoldersSnapshot &&
+            pendingInitialCategoryExamIds.isEmpty()
         ) {
             initialStartupSyncGateOpen = true
         }
@@ -5742,7 +5811,7 @@ class AppRepository(private val context: Context) {
         combineFileSystemJob?.cancel()
         combineFileSystemJob = repoScope.launch(Dispatchers.Default) {
             // Coalesce rapid listener bursts so all folders & tests settle before updating the UI once
-            kotlinx.coroutines.delay(85L)
+            kotlinx.coroutines.delay(40L)
             val categoriesAll = liveCategoriesRootList + liveCategoryExamsMap.values.flatten() + liveExamSubExamsMap.values.flatten()
             val liveSources = buildList {
                 addAll(categoriesAll)
@@ -6171,6 +6240,7 @@ class AppRepository(private val context: Context) {
 
                 deletedFolderCanonPathsBySource["cat_exams::$catDocId"] = deletedExamCanons
                 liveCategoryExamsMap[catDocId] = examNodes
+                pendingInitialCategoryExamIds.remove(catDocId)
                 combineAndEmitFileSystem()
             }
         }
@@ -6178,11 +6248,18 @@ class AppRepository(private val context: Context) {
         examsCol.get(com.google.firebase.firestore.Source.SERVER)
             .addOnSuccessListener { snap -> if (snap != null) processExamsSnapshot(snap) }
             .addOnFailureListener {
-                examsCol.get().addOnSuccessListener { snap -> if (snap != null) processExamsSnapshot(snap) }
+                examsCol.get().addOnSuccessListener { snap ->
+                    if (snap != null) processExamsSnapshot(snap) else pendingInitialCategoryExamIds.remove(catDocId)
+                }.addOnFailureListener {
+                    pendingInitialCategoryExamIds.remove(catDocId)
+                }
             }
 
         val listener = examsCol.addSnapshotListener { examSnap, examErr ->
-            if (examErr != null || examSnap == null) return@addSnapshotListener
+            if (examErr != null || examSnap == null) {
+                pendingInitialCategoryExamIds.remove(catDocId)
+                return@addSnapshotListener
+            }
             processExamsSnapshot(examSnap)
         }
         categoryExamsListeners[catDocId] = listener
@@ -6403,8 +6480,8 @@ class AppRepository(private val context: Context) {
                         if (!existingApproved && candidateApproved) {
                             mergedById[key] = doc
                         } else if (existingApproved == candidateApproved) {
-                            val existingQSize = FolderStructureSyncService.extractQuestionsListFromDoc(existing).size
-                            val candidateQSize = FolderStructureSyncService.extractQuestionsListFromDoc(doc).size
+                            val existingQSize = FolderStructureSyncService.extractQuestionsCountFast(existing)
+                            val candidateQSize = FolderStructureSyncService.extractQuestionsCountFast(doc)
                             if (candidateQSize > existingQSize) {
                                 mergedById[key] = doc
                             }
@@ -6420,9 +6497,6 @@ class AppRepository(private val context: Context) {
                             FolderStructureSyncService.parseFirestoreTestItem(doc, "", "")?.let {
                                 parsedItems.add(it)
                             }
-                            try {
-                                testEngine.preCacheTestDocQuestions(doc)
-                            } catch (_: Exception) {}
                         }
                     }
                     FolderStructureSyncService.updateCachedTests(FolderStructureSyncService.deduplicateTests(parsedItems))
@@ -6703,14 +6777,37 @@ class AppRepository(private val context: Context) {
         if (hasStartedListeningToFileSystem) return
         hasStartedListeningToFileSystem = true
 
-        // Safety fallback timer: open the startup sync gate after 1500ms even if one collection is empty/offline
+        // Proactively start listening to primary category exam subcollections in parallel right at startup
+        for (defaultCatId in listOf("govt_exams", "subject_study", "subject_wise")) {
+            pendingInitialCategoryExamIds.add(defaultCatId)
+            try {
+                attachCategoryExamsCollectionListener(defaultCatId)
+            } catch (_: Exception) {
+                pendingInitialCategoryExamIds.remove(defaultCatId)
+            }
+        }
+
+        // Safety fallback timer: open the startup sync gate after 1800ms even if one collection is empty/offline
         repoScope.launch(Dispatchers.Default) {
-            kotlinx.coroutines.delay(1500L)
+            kotlinx.coroutines.delay(1800L)
+            pendingInitialCategoryExamIds.clear()
             if (!initialStartupSyncGateOpen) {
                 initialStartupSyncGateOpen = true
                 rebuildInMemoryTestsAndEmit()
             }
-            kotlinx.coroutines.delay(350L)
+            kotlinx.coroutines.delay(120L)
+            if (_fileSystemNodes.value.isEmpty()) {
+                startupCachedBundle?.let { bundle ->
+                    if (bundle.fileSystemNodes.isNotEmpty()) {
+                        _fileSystemNodes.value = bundle.fileSystemNodes
+                        if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty()) {
+                            FolderStructureSyncService.updateCachedTests(bundle.approvedTests)
+                        }
+                        updateActiveExamCategories(bundle.fileSystemNodes, _selectedGoalCategory.value)
+                        updateActiveSubjectCategories(bundle.fileSystemNodes)
+                    }
+                }
+            }
             _isHomeCatalogReady.value = true
         }
 
@@ -6743,13 +6840,15 @@ class AppRepository(private val context: Context) {
                 android.util.Log.w("AppRepository", "Error listening to admin_submissions: ${e.message}")
             }
 
-            // 3. Live listener to `app_directory` for instant folder structure & folder price updates
+            // 3. Live listener to `app_directory` for instant folder structure & folder price updates (processed on background thread)
             try {
                 db.collection("app_directory").addSnapshotListener { snap, err ->
                     hasInitialAppDirSnapshot = true
                     if (err == null && snap != null) {
-                        processAppDirectorySnapshotInternal(snap)
-                        combineAndEmitFileSystem()
+                        repoScope.launch(Dispatchers.Default) {
+                            processAppDirectorySnapshotInternal(snap)
+                            combineAndEmitFileSystem()
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -6757,13 +6856,15 @@ class AppRepository(private val context: Context) {
                 android.util.Log.w("AppRepository", "Error listening to app_directory: ${e.message}")
             }
 
-            // 4. Live listener to `folders` mirror collection
+            // 4. Live listener to `folders` mirror collection (processed on background thread)
             try {
                 db.collection("folders").addSnapshotListener { snap, err ->
                     hasInitialFoldersSnapshot = true
                     if (err == null && snap != null) {
-                        processFoldersSnapshotInternal(snap)
-                        combineAndEmitFileSystem()
+                        repoScope.launch(Dispatchers.Default) {
+                            processFoldersSnapshotInternal(snap)
+                            combineAndEmitFileSystem()
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -6771,53 +6872,70 @@ class AppRepository(private val context: Context) {
                 android.util.Log.w("AppRepository", "Error listening to folders: ${e.message}")
             }
 
-            // 5. Live listener to `settings/makerx_folder_registry`
+            // 5. Live listener to `settings/makerx_folder_registry` (processed on background thread)
             try {
                 db.collection("settings").document("makerx_folder_registry").addSnapshotListener { snap, err ->
                     if (err == null && snap != null && snap.exists()) {
-                        processSettingsRegistryDocInternal(snap)
-                        combineAndEmitFileSystem()
+                        repoScope.launch(Dispatchers.Default) {
+                            processSettingsRegistryDocInternal(snap)
+                            combineAndEmitFileSystem()
+                        }
                     }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AppRepository", "Error listening to makerx_folder_registry: ${e.message}")
             }
 
-            // 5b. Live listener to `categories` collection and its exam/subfolder hierarchy
+            // 5b. Live listener to `categories` collection and its exam/subfolder hierarchy (processed on background thread)
             try {
                 db.collection("categories").addSnapshotListener { snap, err ->
-                    hasInitialCategoriesSnapshot = true
                     if (err == null && snap != null) {
-                        processCategoriesSnapshotInternal(snap)
-                        for (catDoc in snap.documents) {
-                            attachCategoryExamsCollectionListener(catDoc.id)
+                        repoScope.launch(Dispatchers.Default) {
+                            processCategoriesSnapshotInternal(snap)
+                            val activeCatIds = snap.documents.map { it.id }.toSet()
+                            pendingInitialCategoryExamIds.retainAll(activeCatIds)
+                            for (catDoc in snap.documents) {
+                                if (!liveCategoryExamsMap.containsKey(catDoc.id)) {
+                                    pendingInitialCategoryExamIds.add(catDoc.id)
+                                }
+                                attachCategoryExamsCollectionListener(catDoc.id)
+                            }
+                            hasInitialCategoriesSnapshot = true
+                            combineAndEmitFileSystem()
                         }
-                        combineAndEmitFileSystem()
+                    } else {
+                        pendingInitialCategoryExamIds.clear()
+                        hasInitialCategoriesSnapshot = true
                     }
                 }
             } catch (e: Exception) {
+                pendingInitialCategoryExamIds.clear()
                 hasInitialCategoriesSnapshot = true
                 android.util.Log.w("AppRepository", "Error listening to categories: ${e.message}")
             }
 
-            // 6. Attach real-time listener to `test_pricing_control` for instant Paid/Free & Diamond/Rupee price overrides
+            // 6. Attach real-time listener to `test_pricing_control` for instant Paid/Free & Diamond/Rupee price overrides (processed on background thread)
             try {
                 db.collection("test_pricing_control").addSnapshotListener { snap, err ->
                     if (err == null && snap != null) {
-                        processTestPricingControlSnapshotInternal(snap)
-                        rebuildInMemoryTestsAndEmit()
+                        repoScope.launch(Dispatchers.Default) {
+                            processTestPricingControlSnapshotInternal(snap)
+                            rebuildInMemoryTestsAndEmit()
+                        }
                     }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AppRepository", "Error listening to test_pricing_control: ${e.message}")
             }
 
-            // 7. Attach real-time listener to `deleted_items_registry` for instant hiding of deleted tests/folders
+            // 7. Attach real-time listener to `deleted_items_registry` for instant hiding of deleted tests/folders (processed on background thread)
             try {
                 db.collection("deleted_items_registry").addSnapshotListener { snap, err ->
                     if (err == null && snap != null) {
-                        processDeletedItemsSnapshotInternal(snap)
-                        rebuildInMemoryTestsAndEmit()
+                        repoScope.launch(Dispatchers.Default) {
+                            processDeletedItemsSnapshotInternal(snap)
+                            rebuildInMemoryTestsAndEmit()
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -7109,6 +7227,7 @@ class AppRepository(private val context: Context) {
      * Realtime listener to Firestore 'users', 'friend_requests', and 'direct_chats' collections.
      */
     fun startListeningToFirestoreUsers() {
+        if (!com.example.ui.screens.IS_CHAT_SYSTEM_ENABLED) return
         try {
             val db = this.db
             friendRequestsListenerReg?.remove()
@@ -8700,30 +8819,7 @@ class AppRepository(private val context: Context) {
     }
 
     init {
-        // Priority 0: Load local encrypted vault asynchronously on Dispatchers.IO so startup never blocks the 60 FPS Main UI thread!
-        repoScope.launch(Dispatchers.IO) {
-            try {
-                LocalEncryptedCacheManager.init(context)
-                val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
-                if (cachedBundle != null && cachedBundle.fileSystemNodes.isNotEmpty() && _fileSystemNodes.value.isEmpty()) {
-                    _fileSystemNodes.value = cachedBundle.fileSystemNodes
-                    _deletedItemsRegistrySet.value = cachedBundle.deletedItems
-                    _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
-                    if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty()) {
-                        FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
-                    }
-                    FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
-                    updateActiveExamCategories(cachedBundle.fileSystemNodes, _selectedGoalCategory.value)
-                    updateActiveSubjectCategories(cachedBundle.fileSystemNodes)
-                    _isHomeCatalogReady.value = true
-                    android.util.Log.d("AppRepository", "App initialized with ${cachedBundle.fileSystemNodes.size} folders and ${cachedBundle.approvedTests.size} tests from local encrypted vault!")
-                }
-            } catch (e: Throwable) {
-                android.util.Log.w("AppRepository", "Error loading encrypted cache: ${e.message}")
-            }
-        }
-
-        // Priority 1: Live Firestore listeners
+        // Priority 0: Immediately attach live Firestore listeners when app icon is tapped so live folders & tests load during the Splash green progress bar!
         try {
             startListeningToFileSystem()
             startListeningToPaymentConfig()
@@ -8731,6 +8827,36 @@ class AppRepository(private val context: Context) {
             startForegroundStudyUsageTicker()
         } catch (e: Throwable) {
             android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
+        }
+
+        // Priority 1: Load local encrypted vault asynchronously on Dispatchers.IO as an offline fallback (never overwrite or flash stale folders before live sync completes)
+        repoScope.launch(Dispatchers.IO) {
+            try {
+                LocalEncryptedCacheManager.init(context)
+                val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
+                if (cachedBundle != null) {
+                    startupCachedBundle = cachedBundle
+                    if (_deletedItemsRegistrySet.value.isEmpty() && cachedBundle.deletedItems.isNotEmpty()) {
+                        _deletedItemsRegistrySet.value = cachedBundle.deletedItems
+                        FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
+                    }
+                    if (_examFoldersGlobalLockMap.value.isEmpty() && cachedBundle.examFoldersLockMap.isNotEmpty()) {
+                        _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
+                    }
+                    // Apply cached folders & tests immediately if live Firestore snapshot hasn't emitted yet so the app opens with zero delay!
+                    if (_fileSystemNodes.value.isEmpty() && cachedBundle.fileSystemNodes.isNotEmpty()) {
+                        _fileSystemNodes.value = cachedBundle.fileSystemNodes
+                        if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty() && cachedBundle.approvedTests.isNotEmpty()) {
+                            FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
+                        }
+                        updateActiveExamCategories(cachedBundle.fileSystemNodes, _selectedGoalCategory.value)
+                        updateActiveSubjectCategories(cachedBundle.fileSystemNodes)
+                        _isHomeCatalogReady.value = true
+                    }
+                }
+            } catch (e: Throwable) {
+                android.util.Log.w("AppRepository", "Error loading encrypted cache: ${e.message}")
+            }
         }
 
         // Priority 2: Load local saved attempts & session state on background thread so UI thread is never blocked
@@ -9793,24 +9919,26 @@ class AppRepository(private val context: Context) {
         val todayStr = format.format(Date())
         val currentSet = _streakDates.value.toMutableSet()
         val lastClaim = prefs.getString("last_streak_claim_date", null)
+            ?: currentSet.filter { it < todayStr }.maxOrNull()
         val isNewDay = !currentSet.contains(todayStr) || lastClaim != todayStr
         if (isNewDay) {
             val currentStreak = _userStreak.value
             val newStreak = when {
                 lastClaim == null -> 1
                 lastClaim == todayStr -> currentStreak.coerceAtLeast(1)
-                isStreakContinuousBetween(lastClaim, todayStr) -> (currentStreak + 1).coerceAtLeast(1)
+                isStreakContinuousBetween(lastClaim, todayStr, consumeProtectorsIfNeeded = true) -> (currentStreak + 1).coerceAtLeast(1)
                 else -> 1
             }
 
             currentSet.add(todayStr)
             _streakDates.value = currentSet
-            _userStreak.value = newStreak
-            val newHighest = maxOf(_highestStreak.value, newStreak)
+            val computedStreak = maxOf(newStreak, computeActiveStreakFromDates(currentSet, _restDates.value))
+            _userStreak.value = computedStreak
+            val newHighest = maxOf(_highestStreak.value, computedStreak)
             _highestStreak.value = newHighest
             prefs.edit()
-                .putStringSet("streak_dates_set", currentSet)
-                .putInt("user_streak", newStreak)
+                .putStringSet("streak_dates_set", java.util.HashSet(currentSet))
+                .putInt("user_streak", computedStreak)
                 .putInt("user_highest_streak", newHighest)
                 .putString("last_streak_claim_date", todayStr)
                 .apply()
@@ -10382,6 +10510,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun startListeningToAllAcceptedChatsForNotifications() {
+        if (!com.example.ui.screens.IS_CHAT_SYSTEM_ENABLED) return
         repoScope.launch(Dispatchers.Default) {
             directChatUsers.collect { users ->
                 users.filter { it.requestStatus == ChatRequestStatus.ACCEPTED && !isUserBlocked(it.id) }.forEach { acceptedUser ->

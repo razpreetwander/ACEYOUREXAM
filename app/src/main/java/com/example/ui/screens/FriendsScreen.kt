@@ -151,6 +151,8 @@ enum class ChatMainTab {
     REQUESTS
 }
 
+const val IS_CHAT_SYSTEM_ENABLED = false
+
 /**
  * WhatsApp-Inspired Stress-Free Student Chat & Peer Community:
  * - Search by Name, @Username, or UID (#8144)
@@ -169,6 +171,86 @@ fun FriendsScreen(
     onOpenProfile: (String) -> Unit = {},
     onActiveChatChanged: (Boolean) -> Unit = {}
 ) {
+    if (!IS_CHAT_SYSTEM_ENABLED) {
+        LaunchedEffect(Unit) {
+            onActiveChatChanged(false)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFFFDFBF7))
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = Color.White,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.5.dp, Color(0xFFE2E8F0)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFECFDF5),
+                        border = BorderStroke(2.dp, Color(0xFFA7F3D0)),
+                        modifier = Modifier.size(84.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Forum,
+                                contentDescription = "Coming Soon",
+                                tint = Color(0xFF059669),
+                                modifier = Modifier.size(42.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFFFEF3C7),
+                        border = BorderStroke(1.dp, Color(0xFFFDE68A))
+                    ) {
+                        Text(
+                            text = "COMING SOON",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFB45309),
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(
+                        text = "Student Chat & Study Community",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF0F172A),
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "We are upgrading the Student Chat & Peer Discussion system for an even faster and smoother study experience. This feature will be available soon!",
+                        fontSize = 14.sp,
+                        color = Color(0xFF64748B),
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current

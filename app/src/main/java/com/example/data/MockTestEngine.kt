@@ -176,6 +176,44 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
     private val _activeQuestions = MutableStateFlow<List<MockTestQuestion>>(emptyList())
     val activeQuestions: StateFlow<List<MockTestQuestion>> = _activeQuestions.asStateFlow()
 
+    private val _pausedStateVersion = MutableStateFlow(0)
+    val pausedStateVersion: StateFlow<Int> = _pausedStateVersion.asStateFlow()
+
+    fun hasPausedSession(testId: String, alternateIds: List<String> = emptyList()): Boolean {
+        val candidates = (listOf(testId) + alternateIds)
+            .flatMap { raw ->
+                val clean = raw.trim().removePrefix("firestore_")
+                listOf(raw.trim(), clean, "firestore_$clean")
+            }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        val currentSt = _testState.value
+        if (currentSt.isPaused && !currentSt.isCompleted && currentSt.testId.isNotBlank()) {
+            val currentClean = currentSt.testId.removePrefix("firestore_")
+            if (candidates.any { it.equals(currentSt.testId, ignoreCase = true) || it.equals(currentClean, ignoreCase = true) }) {
+                return true
+            }
+        }
+
+        for (cand in candidates) {
+            val jsonStr = prefs.getString("paused_test_$cand", null)
+            if (!jsonStr.isNullOrBlank()) return true
+        }
+
+        val globalPaused = prefs.getString("paused_test", null)
+        if (!globalPaused.isNullOrBlank()) {
+            try {
+                val savedId = JSONObject(globalPaused).optString("testId", "")
+                val savedClean = savedId.removePrefix("firestore_")
+                if (savedId.isNotBlank() && candidates.any { it.equals(savedId, ignoreCase = true) || it.equals(savedClean, ignoreCase = true) }) {
+                    return true
+                }
+            } catch (_: Exception) {}
+        }
+        return false
+    }
+
     fun loadTestAndResumeOrStart(testId: String, initialLanguage: String? = null, repository: AppRepository? = null) {
         val isReattemptRequested = testId.contains("#reattempt")
         val isViewResultRequested = testId.contains("#view_result")
@@ -645,7 +683,10 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         val filtered = config.getQuestionsForLanguage(chosenLang)
         _activeQuestions.value = filtered
 
-        val pausedJsonStr = prefs.getString("paused_test_${config.testId}", null) 
+        val cleanConfigId = config.testId.removePrefix("firestore_")
+        val pausedJsonStr = prefs.getString("paused_test_${config.testId}", null)
+            ?: prefs.getString("paused_test_$cleanConfigId", null)
+            ?: prefs.getString("paused_test_firestore_$cleanConfigId", null)
             ?: prefs.getString("paused_test", null)
         var resumedState: TestState? = null
 
@@ -680,7 +721,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                         currentQuestionIndex = json.optInt("currentIndex", 0).coerceIn(0, (filtered.size - 1).coerceAtLeast(0)),
                         answers = answersMap,
                         questionStatuses = statusesMap,
-                        isPaused = false,
+                        isPaused = true,
                         isCompleted = false,
                         currentLanguage = validSavedLang
                     )
@@ -1650,7 +1691,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
 
     fun pauseTest() {
         val st = _testState.value
-        if (st.testId.isBlank()) return
+        if (st.testId.isBlank() || st.isCompleted) return
         _testState.value = st.copy(isPaused = true)
 
         val json = JSONObject()
@@ -1668,15 +1709,27 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         json.put("statuses", statusesJson)
 
         val jsonStr = json.toString()
+        val cleanId = st.testId.removePrefix("firestore_")
         prefs.edit()
             .putString("paused_test", jsonStr)
             .putString("paused_test_${st.testId}", jsonStr)
+            .putString("paused_test_$cleanId", jsonStr)
+            .putString("paused_test_firestore_$cleanId", jsonStr)
             .apply()
+        _pausedStateVersion.value += 1
     }
 
     fun unpauseTest() {
-        _testState.value = _testState.value.copy(isPaused = false)
-        prefs.edit().remove("paused_test").apply()
+        val st = _testState.value
+        val cleanId = st.testId.removePrefix("firestore_")
+        _testState.value = st.copy(isPaused = false)
+        prefs.edit()
+            .remove("paused_test")
+            .remove("paused_test_${st.testId}")
+            .remove("paused_test_$cleanId")
+            .remove("paused_test_firestore_$cleanId")
+            .apply()
+        _pausedStateVersion.value += 1
     }
 
     fun selectOption(questionId: String, optionIndex: Int) {
@@ -1822,7 +1875,14 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             restoredTimeSpentSeconds = null,
             isSuspectedCheat = isSuspectedCheat
         )
-        prefs.edit().remove("paused_test").remove("paused_test_${_testState.value.testId}").apply()
+        val cleanId = _testState.value.testId.removePrefix("firestore_")
+        prefs.edit()
+            .remove("paused_test")
+            .remove("paused_test_${_testState.value.testId}")
+            .remove("paused_test_$cleanId")
+            .remove("paused_test_firestore_$cleanId")
+            .apply()
+        _pausedStateVersion.value += 1
     }
 
     fun restartTest(selectedLanguage: String? = null) {
@@ -1862,7 +1922,14 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             restoredTimeSpentSeconds = null,
             isSuspectedCheat = false
         )
-        prefs.edit().remove("paused_test").remove("paused_test_${config.testId}").apply()
+        val cleanId = config.testId.removePrefix("firestore_")
+        prefs.edit()
+            .remove("paused_test")
+            .remove("paused_test_${config.testId}")
+            .remove("paused_test_$cleanId")
+            .remove("paused_test_firestore_$cleanId")
+            .apply()
+        _pausedStateVersion.value += 1
     }
 
     data class TestEvaluation(

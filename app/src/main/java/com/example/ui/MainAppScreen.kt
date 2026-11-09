@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -74,8 +75,10 @@ fun MainAppScreen(
     val isPasskeyVerified by repository.isPasskeyVerified.collectAsState()
     val hasPasskey = repository.hasPasskey()
 
-    // Start at SPLASH screen
-    var currentRoute by remember {
+    val isHomeCatalogReady by repository.isHomeCatalogReady.collectAsState()
+
+    // Start at SPLASH screen (saved across backgrounding/recreation so minimizing never resets route)
+    var currentRoute by rememberSaveable {
         mutableStateOf(ScreenRoute.SPLASH)
     }
     val routeBackStack = remember { mutableStateListOf<ScreenRoute>() }
@@ -115,18 +118,18 @@ fun MainAppScreen(
         }
     }
 
-    var currentTab by remember {
+    var currentTab by rememberSaveable {
         mutableStateOf(
             if (initialDestination == "focus") AppTab.FOCUS else AppTab.HOME
         )
     }
-    var activeTestId by remember { mutableStateOf("UPSC Prelims Mock 2026") }
-    var activeExamName by remember { mutableStateOf("UPSC") }
-    var activeExamIcon by remember { mutableStateOf("upsc") }
-    var activeProfileUserId by remember { mutableStateOf<String?>(null) }
-    var activeChatUserIdFromProfile by remember { mutableStateOf<String?>(null) }
-    var isDirectChatOpen by remember { mutableStateOf(false) }
-    var isSubjectModeActive by remember { mutableStateOf(false) }
+    var activeTestId by rememberSaveable { mutableStateOf("UPSC Prelims Mock 2026") }
+    var activeExamName by rememberSaveable { mutableStateOf("UPSC") }
+    var activeExamIcon by rememberSaveable { mutableStateOf("upsc") }
+    var activeProfileUserId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeChatUserIdFromProfile by rememberSaveable { mutableStateOf<String?>(null) }
+    var isDirectChatOpen by rememberSaveable { mutableStateOf(false) }
+    var isSubjectModeActive by rememberSaveable { mutableStateOf(false) }
     var showStreakCalendarDialog by remember { mutableStateOf(false) }
 
     // Drawer item dialogs state
@@ -254,6 +257,7 @@ fun MainAppScreen(
         when (currentRoute) {
             ScreenRoute.SPLASH -> {
                 SplashScreen(
+                    isCatalogReady = isHomeCatalogReady,
                     onSplashFinished = {
                         routeBackStack.clear()
                         if (accessControlState.isBlockedFromApp()) {

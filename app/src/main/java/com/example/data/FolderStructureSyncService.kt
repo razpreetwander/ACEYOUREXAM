@@ -1252,11 +1252,26 @@ object FolderStructureSyncService {
             explicitFirestorePath = firestorePath
         )
 
-        val currentDocs = inMemoryTestDocs
         val currentItems = _cachedApprovedTestItems.value
+        val currentDocs = inMemoryTestDocs
         val matchingTests = mutableListOf<TestItem>()
 
-        if (currentDocs.isNotEmpty()) {
+        if (currentItems.isNotEmpty()) {
+            for (item in currentItems) {
+                val tid = item.id.trim()
+                if (tid.isNotBlank() && (tid in liveDeletedRegistryIds || tid.lowercase(Locale.ROOT) in liveDeletedRegistryIds)) continue
+                if (doesCachedTestBelongToFolder(
+                        item = item,
+                        targetFullPath = normTargetPath,
+                        candidateFirestorePaths = candidateFirestorePaths,
+                        targetFolderId = folderId,
+                        childFolderNames = childFolderNames
+                    )
+                ) {
+                    matchingTests.add(item)
+                }
+            }
+        } else if (currentDocs.isNotEmpty()) {
             for (doc in currentDocs) {
                 if (!isDocApproved(doc)) continue
                 if (doesTestBelongToFolder(
@@ -1270,21 +1285,6 @@ object FolderStructureSyncService {
                     parseFirestoreTestItem(doc, examName, subExamName)?.let {
                         matchingTests.add(it)
                     }
-                }
-            }
-        } else {
-            for (item in currentItems) {
-                val tid = item.id.trim()
-                if (tid.isNotBlank() && (tid in liveDeletedRegistryIds || tid.lowercase(Locale.ROOT) in liveDeletedRegistryIds)) continue
-                if (doesCachedTestBelongToFolder(
-                        item = item,
-                        targetFullPath = normTargetPath,
-                        candidateFirestorePaths = candidateFirestorePaths,
-                        targetFolderId = folderId,
-                        childFolderNames = childFolderNames
-                    )
-                ) {
-                    matchingTests.add(item)
                 }
             }
         }
@@ -1334,7 +1334,7 @@ object FolderStructureSyncService {
         )
         onResult(immediate)
 
-        val job = serviceScope.launch {
+        val job = serviceScope.launch(Dispatchers.Default) {
             _cachedApprovedTestItems.collect {
                 val updated = getApprovedTestsForFullPathImmediate(
                     fullPath = normTargetPath,
@@ -1605,6 +1605,31 @@ object FolderStructureSyncService {
         // Matches generic patterns like "SSC TEST", "UPSC TEST", "BANKING TEST", "COMPETITIVE TEST"
         if (clean.uppercase(Locale.ROOT).matches(Regex("^[A-Z0-9_\\s]{2,15}\\s+TEST$"))) return true
         return false
+    }
+
+    private val fastQuestionCountCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /**
+     * Fast, non-blocking helper to determine question count for a document without re-parsing
+     * large 100-question JSON strings repeatedly.
+     */
+    fun extractQuestionsCountFast(doc: DocumentSnapshot): Int {
+        val qCountFromField = doc.getSafePositiveLong("totalQuestions", "questionCount", "questionsCount", "numQuestions")?.toInt()
+        if (qCountFromField != null && qCountFromField > 0) return qCountFromField
+
+        val rawList = doc.get("questions") as? List<*>
+            ?: doc.get("questionList") as? List<*>
+            ?: doc.get("items") as? List<*>
+        if (!rawList.isNullOrEmpty()) return rawList.size
+
+        val cacheKey = "${doc.id}_${doc.getLong("updatedAt") ?: doc.getLong("timestamp") ?: 0L}"
+        fastQuestionCountCache[cacheKey]?.let { return it }
+
+        val count = extractQuestionsListFromDoc(doc).size
+        if (count > 0) {
+            fastQuestionCountCache[cacheKey] = count
+        }
+        return count
     }
 
     /**

@@ -468,6 +468,7 @@ fun SubjectWiseHierarchyScreen(
                                 testItems = liveTests,
                                 savedAttempts = savedAttempts,
                                 isLoading = isLoadingTests,
+                                repository = repository,
                                 onAttemptTest = onAttemptTest
                             )
                         }
@@ -478,6 +479,7 @@ fun SubjectWiseHierarchyScreen(
                         testItems = liveTests,
                         savedAttempts = savedAttempts,
                         isLoading = isLoadingTests,
+                        repository = repository,
                         onAttemptTest = onAttemptTest
                     )
                 }
@@ -763,8 +765,10 @@ private fun SubjectTestsListView(
     testItems: List<TestItem>,
     savedAttempts: List<TestAttemptRecord>,
     isLoading: Boolean,
+    repository: AppRepository? = null,
     onAttemptTest: (String) -> Unit
 ) {
+    val pausedVersion = repository?.testEngine?.pausedStateVersion?.collectAsState()?.value ?: 0
     if (isLoading && testItems.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = AceGreenPrimary)
@@ -834,6 +838,9 @@ private fun SubjectTestsListView(
                     att.totalQuestions > 0 &&
                     (att.testId == test.id || att.testId in test.alternateIds)
             }
+            val isTestPaused = remember(test.id, test.alternateIds, pausedVersion) {
+                repository?.testEngine?.hasPausedSession(test.id, test.alternateIds) == true
+            }
             val item = if (attempt != null) {
                 test.copy(
                     isAttempted = true,
@@ -848,13 +855,18 @@ private fun SubjectTestsListView(
             TestCard(
                 test = item,
                 onClick = {
-                    if (item.isAttempted) {
+                    if (isTestPaused) {
+                        onAttemptTest(test.id)
+                    } else if (item.isAttempted) {
                         onAttemptTest("${test.id}#view_result")
                     } else {
                         onAttemptTest(test.id)
                     }
                 },
-                onReattempt = { onAttemptTest("${test.id}#reattempt") }
+                onViewResult = { onAttemptTest("${test.id}#view_result") },
+                onReattempt = { onAttemptTest("${test.id}#reattempt") },
+                onResumeTest = { onAttemptTest(test.id) },
+                isPaused = isTestPaused
             )
         }
     }
