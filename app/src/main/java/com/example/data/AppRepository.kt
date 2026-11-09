@@ -55,7 +55,10 @@ class AppRepository(private val context: Context) {
     private var activeMonitoredUid: String = ""
 
     private val _isGuestMode = MutableStateFlow(
-        prefs.getBoolean("is_guest_mode", !com.example.util.GoogleAuthHelper.isLoggedIn)
+        run {
+            com.example.util.GoogleAuthHelper.initSession(context)
+            prefs.getBoolean("is_guest_mode", !com.example.util.GoogleAuthHelper.isLoggedIn)
+        }
     )
     val isGuestMode: StateFlow<Boolean> = _isGuestMode.asStateFlow()
 
@@ -274,7 +277,9 @@ class AppRepository(private val context: Context) {
     fun setSelectedGoalCategory(section: MainExamSection) {
         _selectedGoalCategory.value = section
         prefs.edit().putString("selected_goal_category", section.name).apply()
-        updateActiveExamCategories(_fileSystemNodes.value, section)
+        repoScope.launch(Dispatchers.Default) {
+            updateActiveExamCategories(_fileSystemNodes.value, section)
+        }
     }
 
     // Selected Widgets on Home Screen (motivation, timer, daily_challenge, rank_history)
@@ -2761,10 +2766,10 @@ class AppRepository(private val context: Context) {
                         "passkey" to _passkey.value,
                         "targetExam" to _userGoal.value,
                         "streak" to maxOf(1, _userStreak.value),
-                        "diamonds" to _userDiamonds.value,
-                        "diamondsExact" to _userDiamondsExact.value,
+                        "diamonds" to 0,
+                        "diamondsExact" to 0.0,
                         "diamondsV3Reset" to true,
-                        "diamondsUpdatedAt" to prefs.getLong("diamonds_updated_at_ms", System.currentTimeMillis()),
+                        "diamondsUpdatedAt" to System.currentTimeMillis(),
                         "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
                         "todayStudyMinutes" to _todayStudyMinutes.value,
                         "subjectMinutes" to _subjectMinutesMap.value,
@@ -2775,6 +2780,14 @@ class AppRepository(private val context: Context) {
                         "createdAt" to Timestamp.now(),
                         "updatedAt" to System.currentTimeMillis()
                     )
+                    _userDiamondsExact.value = 0.0
+                    _userDiamonds.value = 0
+                    prefs.edit()
+                        .putInt("user_diamonds", 0)
+                        .putFloat("user_diamonds_exact", 0f)
+                        .putLong("diamonds_updated_at_ms", System.currentTimeMillis())
+                        .apply()
+                    com.example.widget.WidgetHelper.updateAllWidgets(context)
                     db.collection("users").document(uid).set(userDoc, SetOptions.merge())
                     db.collection("students").document(uid).set(userDoc, SetOptions.merge())
                 }
@@ -2921,10 +2934,10 @@ class AppRepository(private val context: Context) {
                         "passkey" to _passkey.value,
                         "targetExam" to _userGoal.value,
                         "streak" to maxOf(1, _userStreak.value),
-                        "diamonds" to _userDiamonds.value,
-                        "diamondsExact" to _userDiamondsExact.value,
+                        "diamonds" to 0,
+                        "diamondsExact" to 0.0,
                         "diamondsV3Reset" to true,
-                        "diamondsUpdatedAt" to prefs.getLong("diamonds_updated_at_ms", System.currentTimeMillis()),
+                        "diamondsUpdatedAt" to System.currentTimeMillis(),
                         "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
                         "todayStudyMinutes" to _todayStudyMinutes.value,
                         "subjectMinutes" to _subjectMinutesMap.value,
@@ -2935,6 +2948,14 @@ class AppRepository(private val context: Context) {
                         "createdAt" to Timestamp.now(),
                         "updatedAt" to System.currentTimeMillis()
                     )
+                    _userDiamondsExact.value = 0.0
+                    _userDiamonds.value = 0
+                    prefs.edit()
+                        .putInt("user_diamonds", 0)
+                        .putFloat("user_diamonds_exact", 0f)
+                        .putLong("diamonds_updated_at_ms", System.currentTimeMillis())
+                        .apply()
+                    com.example.widget.WidgetHelper.updateAllWidgets(context)
                     db.collection("users").document(uid).set(userDoc, SetOptions.merge())
                     db.collection("students").document(uid).set(userDoc, SetOptions.merge())
                 }
@@ -2956,17 +2977,24 @@ class AppRepository(private val context: Context) {
 
     /**
      * Marks session as logged out so UI navigates directly to the Sign-In screen without asking for a passkey.
+     * Ensures any prior diamond balance is cleared so next or new user begins at 0 diamonds.
      */
     fun onUserLoggedOut() {
         setUserOnlineStatus(false)
         userDataListenerReg?.remove()
         userDataListenerReg = null
         _isGuestMode.value = true
+        _userDiamondsExact.value = 0.0
+        _userDiamonds.value = 0
         prefs.edit()
             .putBoolean("is_guest_mode", true)
             .putBoolean("passkey_verified", true)
+            .putInt("user_diamonds", 0)
+            .putFloat("user_diamonds_exact", 0f)
+            .putLong("diamonds_updated_at_ms", 0L)
             .apply()
         _isPasskeyVerified.value = true
+        com.example.widget.WidgetHelper.updateAllWidgets(context)
     }
 
     fun loginWithUsernameAndPasskey(
@@ -5781,7 +5809,6 @@ class AppRepository(private val context: Context) {
     private var combineFileSystemJob: kotlinx.coroutines.Job? = null
     private var saveEncryptedCacheJob: kotlinx.coroutines.Job? = null
     @Volatile private var hasInitialAppDirSnapshot = false
-    @Volatile private var hasInitialSubmissionsSnapshot = false
     @Volatile private var hasInitialTestsSnapshot = false
     @Volatile private var hasInitialCategoriesSnapshot = false
     @Volatile private var hasInitialFoldersSnapshot = false
@@ -5795,7 +5822,6 @@ class AppRepository(private val context: Context) {
     private fun checkAndOpenStartupSyncGate(): Boolean {
         if (!initialStartupSyncGateOpen &&
             hasInitialAppDirSnapshot &&
-            hasInitialSubmissionsSnapshot &&
             hasInitialTestsSnapshot &&
             hasInitialCategoriesSnapshot &&
             hasInitialFoldersSnapshot &&
@@ -5810,8 +5836,8 @@ class AppRepository(private val context: Context) {
         if (!checkAndOpenStartupSyncGate()) return
         combineFileSystemJob?.cancel()
         combineFileSystemJob = repoScope.launch(Dispatchers.Default) {
-            // Coalesce rapid listener bursts so all folders & tests settle before updating the UI once
-            kotlinx.coroutines.delay(40L)
+            // Debounce catalog rebuilding by 200ms so rapid Firestore snapshot updates settle before rebuilding in-memory tree nodes
+            kotlinx.coroutines.delay(200L)
             val categoriesAll = liveCategoriesRootList + liveCategoryExamsMap.values.flatten() + liveExamSubExamsMap.values.flatten()
             val liveSources = buildList {
                 addAll(categoriesAll)
@@ -5820,15 +5846,17 @@ class AppRepository(private val context: Context) {
                 addAll(makerxRegistrySettingsNodes)
                 addAll(foldersCollectionDocsList)
             }
-            val testReconstructed = testReconstructedNodesFromTests + testReconstructedNodesFromSubmissions
-            val allApprovedTestSummaries = approvedTestsFromTestsCol + approvedTestsFromSubmissionsCol
-            val finalNodes = buildCompleteAppDirectoryNodes(
-                rawNodes = liveSources,
-                approvedTests = allApprovedTestSummaries,
-                testReconstructedNodes = testReconstructed
-            )
-            // Never overwrite a populated catalog with an empty intermediate state
-            if (finalNodes.isNotEmpty() || _fileSystemNodes.value.isEmpty()) {
+            val testReconstructed = testReconstructedNodesFromTests
+            val allApprovedTestSummaries = approvedTestsFromTestsCol
+            val finalNodes = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                buildCompleteAppDirectoryNodes(
+                    rawNodes = liveSources,
+                    approvedTests = allApprovedTestSummaries,
+                    testReconstructedNodes = testReconstructed
+                )
+            }
+            // Never overwrite a populated catalog with an empty intermediate state, and only emit when the tree actually changes to prevent full-screen recomposition bursts
+            if ((finalNodes.isNotEmpty() || _fileSystemNodes.value.isEmpty()) && finalNodes != _fileSystemNodes.value) {
                 _fileSystemNodes.value = finalNodes
                 updateActiveExamCategories(finalNodes, _selectedGoalCategory.value)
                 updateActiveSubjectCategories(finalNodes)
@@ -6423,68 +6451,46 @@ class AppRepository(private val context: Context) {
     }
 
     private var liveTestsCollectionDocs: List<com.google.firebase.firestore.DocumentSnapshot> = emptyList()
-    private var liveSubmissionsCollectionDocs: List<com.google.firebase.firestore.DocumentSnapshot> = emptyList()
     private var rebuildTestsJob: kotlinx.coroutines.Job? = null
 
-    private fun processTestsForFoldersInternal(snapshot: com.google.firebase.firestore.QuerySnapshot, isSubmissionsCol: Boolean) {
-        if (isSubmissionsCol) {
-            liveSubmissionsCollectionDocs = snapshot.documents
-        } else {
-            liveTestsCollectionDocs = snapshot.documents
-        }
-        val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(snapshot.documents)
-        if (isSubmissionsCol) {
-            testReconstructedNodesFromSubmissions = nodes
-            approvedTestsFromSubmissionsCol = summaries
-        } else {
-            testReconstructedNodesFromTests = nodes
-            approvedTestsFromTestsCol = summaries
-        }
+    private fun processTestsForFoldersInternal(snapshot: com.google.firebase.firestore.QuerySnapshot) {
+        val approvedDocs = snapshot.documents.filter { FolderStructureSyncService.isDocApproved(it) }
+        liveTestsCollectionDocs = approvedDocs
+        val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(approvedDocs)
+        testReconstructedNodesFromTests = nodes
+        approvedTestsFromTestsCol = summaries
     }
 
     private fun rebuildInMemoryTestsAndEmit() {
         rebuildTestsJob?.cancel()
         rebuildTestsJob = repoScope.launch(Dispatchers.Default) {
             try {
-                val testsDocs = liveTestsCollectionDocs
-                val subsDocs = liveSubmissionsCollectionDocs
-                if (testsDocs.isNotEmpty()) {
-                    val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(testsDocs)
+                // Strictly filter to only APPROVED and non-deleted tests from the 'tests' collection
+                val approvedTestsDocs = liveTestsCollectionDocs.filter { FolderStructureSyncService.isDocApproved(it) }
+                if (approvedTestsDocs.isNotEmpty()) {
+                    val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(approvedTestsDocs)
                     testReconstructedNodesFromTests = nodes
                     approvedTestsFromTestsCol = summaries
                 } else {
                     testReconstructedNodesFromTests = emptyList()
                     approvedTestsFromTestsCol = emptyList()
                 }
-                if (subsDocs.isNotEmpty()) {
-                    val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(subsDocs)
-                    testReconstructedNodesFromSubmissions = nodes
-                    approvedTestsFromSubmissionsCol = summaries
-                } else {
-                    testReconstructedNodesFromSubmissions = emptyList()
-                    approvedTestsFromSubmissionsCol = emptyList()
-                }
+                testReconstructedNodesFromSubmissions = emptyList()
+                approvedTestsFromSubmissionsCol = emptyList()
 
-                // Merge and deduplicate by test.id = doc.getString("id") ?: doc.id
-                // (preferring approved documents and whichever document has more inline questions)
+                // Deduplicate by test.id = doc.getString("id") ?: doc.id
                 val mergedById = LinkedHashMap<String, com.google.firebase.firestore.DocumentSnapshot>()
-                for (doc in (testsDocs + subsDocs)) {
+                for (doc in approvedTestsDocs) {
                     val key = (doc.getString("id") ?: doc.getString("testId") ?: doc.id).trim().lowercase(java.util.Locale.ROOT)
                     if (key.isBlank()) continue
                     val existing = mergedById[key]
                     if (existing == null) {
                         mergedById[key] = doc
                     } else {
-                        val existingApproved = FolderStructureSyncService.isDocApproved(existing)
-                        val candidateApproved = FolderStructureSyncService.isDocApproved(doc)
-                        if (!existingApproved && candidateApproved) {
+                        val existingQSize = FolderStructureSyncService.extractQuestionsCountFast(existing)
+                        val candidateQSize = FolderStructureSyncService.extractQuestionsCountFast(doc)
+                        if (candidateQSize > existingQSize) {
                             mergedById[key] = doc
-                        } else if (existingApproved == candidateApproved) {
-                            val existingQSize = FolderStructureSyncService.extractQuestionsCountFast(existing)
-                            val candidateQSize = FolderStructureSyncService.extractQuestionsCountFast(doc)
-                            if (candidateQSize > existingQSize) {
-                                mergedById[key] = doc
-                            }
                         }
                     }
                 }
@@ -6655,30 +6661,19 @@ class AppRepository(private val context: Context) {
                     android.util.Log.w("AppRepository", "Error fetching folders: ${e.message}")
                 }
 
-                // 4. Fetch tests & admin_submissions
+                // 4. Fetch publicly approved tests from 'tests' collection only
                 val allTestDocs = mutableListOf<com.google.firebase.firestore.DocumentSnapshot>()
                 try {
                     val testsSnap = com.google.android.gms.tasks.Tasks.await(
                         db.collection("tests").get(com.google.firebase.firestore.Source.SERVER)
                     )
                     if (testsSnap != null) {
-                        allTestDocs.addAll(testsSnap.documents)
-                        processTestsForFoldersInternal(testsSnap, isSubmissionsCol = false)
+                        val approvedDocs = testsSnap.documents.filter { FolderStructureSyncService.isDocApproved(it) }
+                        allTestDocs.addAll(approvedDocs)
+                        processTestsForFoldersInternal(testsSnap)
                     }
                 } catch (e: Exception) {
                     android.util.Log.w("AppRepository", "Error fetching tests: ${e.message}")
-                }
-
-                try {
-                    val subsSnap = com.google.android.gms.tasks.Tasks.await(
-                        db.collection("admin_submissions").get(com.google.firebase.firestore.Source.SERVER)
-                    )
-                    if (subsSnap != null) {
-                        allTestDocs.addAll(subsSnap.documents)
-                        processTestsForFoldersInternal(subsSnap, isSubmissionsCol = true)
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.w("AppRepository", "Error fetching admin_submissions: ${e.message}")
                 }
 
                 FolderStructureSyncService.inMemoryTestDocs = allTestDocs
@@ -6812,32 +6807,20 @@ class AppRepository(private val context: Context) {
         }
 
         try {
-            // 1. Live listener to `tests` collection so every approved test & price/diamond update shows immediately
+            // 1. Live listener to `tests` collection ONLY (students never stream `admin_submissions`)
             try {
                 db.collection("tests").addSnapshotListener { snap, err ->
                     hasInitialTestsSnapshot = true
                     if (err == null && snap != null) {
-                        liveTestsCollectionDocs = snap.documents
-                        rebuildInMemoryTestsAndEmit()
+                        repoScope.launch(Dispatchers.Default) {
+                            liveTestsCollectionDocs = snap.documents.filter { FolderStructureSyncService.isDocApproved(it) }
+                            rebuildInMemoryTestsAndEmit()
+                        }
                     }
                 }
             } catch (e: Exception) {
                 hasInitialTestsSnapshot = true
                 android.util.Log.w("AppRepository", "Error listening to tests: ${e.message}")
-            }
-
-            // 2. Live listener to `admin_submissions` collection (merged & deduplicated with `tests`)
-            try {
-                db.collection("admin_submissions").addSnapshotListener { snap, err ->
-                    hasInitialSubmissionsSnapshot = true
-                    if (err == null && snap != null) {
-                        liveSubmissionsCollectionDocs = snap.documents
-                        rebuildInMemoryTestsAndEmit()
-                    }
-                }
-            } catch (e: Exception) {
-                hasInitialSubmissionsSnapshot = true
-                android.util.Log.w("AppRepository", "Error listening to admin_submissions: ${e.message}")
             }
 
             // 3. Live listener to `app_directory` for instant folder structure & folder price updates (processed on background thread)
@@ -8819,43 +8802,47 @@ class AppRepository(private val context: Context) {
     }
 
     init {
-        // Priority 0: Immediately attach live Firestore listeners when app icon is tapped so live folders & tests load during the Splash green progress bar!
+        // Priority 0 (Testbook-Style Instant Cache-First Startup):
+        // Populate _fileSystemNodes and test catalog from LocalEncryptedCacheManager BEFORE making any network calls,
+        // and set _isHomeCatalogReady.value = true immediately so SplashScreen finishes in 600ms without freezing or waiting on network round-trips.
         try {
-            startListeningToFileSystem()
-            startListeningToPaymentConfig()
-            startListeningToStudyRewardConfig()
-            startForegroundStudyUsageTicker()
+            LocalEncryptedCacheManager.init(context)
+            val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
+            if (cachedBundle != null) {
+                startupCachedBundle = cachedBundle
+                if (_deletedItemsRegistrySet.value.isEmpty() && cachedBundle.deletedItems.isNotEmpty()) {
+                    _deletedItemsRegistrySet.value = cachedBundle.deletedItems
+                    FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
+                }
+                if (_examFoldersGlobalLockMap.value.isEmpty() && cachedBundle.examFoldersLockMap.isNotEmpty()) {
+                    _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
+                }
+                if (cachedBundle.fileSystemNodes.isNotEmpty()) {
+                    _fileSystemNodes.value = cachedBundle.fileSystemNodes
+                    updateActiveExamCategories(cachedBundle.fileSystemNodes, _selectedGoalCategory.value)
+                    updateActiveSubjectCategories(cachedBundle.fileSystemNodes)
+                }
+                if (cachedBundle.approvedTests.isNotEmpty()) {
+                    FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
+                }
+            }
         } catch (e: Throwable) {
-            android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
+            android.util.Log.w("AppRepository", "Error loading encrypted cache on startup: ${e.message}")
+        } finally {
+            _isHomeCatalogReady.value = true
         }
 
-        // Priority 1: Load local encrypted vault asynchronously on Dispatchers.IO as an offline fallback (never overwrite or flash stale folders before live sync completes)
+        // Priority 1: Run background server synchronization asynchronously on Dispatchers.IO so the UI thread stays 100% free at 60 FPS
         repoScope.launch(Dispatchers.IO) {
             try {
-                LocalEncryptedCacheManager.init(context)
-                val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
-                if (cachedBundle != null) {
-                    startupCachedBundle = cachedBundle
-                    if (_deletedItemsRegistrySet.value.isEmpty() && cachedBundle.deletedItems.isNotEmpty()) {
-                        _deletedItemsRegistrySet.value = cachedBundle.deletedItems
-                        FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
-                    }
-                    if (_examFoldersGlobalLockMap.value.isEmpty() && cachedBundle.examFoldersLockMap.isNotEmpty()) {
-                        _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
-                    }
-                    // Apply cached folders & tests immediately if live Firestore snapshot hasn't emitted yet so the app opens with zero delay!
-                    if (_fileSystemNodes.value.isEmpty() && cachedBundle.fileSystemNodes.isNotEmpty()) {
-                        _fileSystemNodes.value = cachedBundle.fileSystemNodes
-                        if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty() && cachedBundle.approvedTests.isNotEmpty()) {
-                            FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
-                        }
-                        updateActiveExamCategories(cachedBundle.fileSystemNodes, _selectedGoalCategory.value)
-                        updateActiveSubjectCategories(cachedBundle.fileSystemNodes)
-                        _isHomeCatalogReady.value = true
-                    }
-                }
+                startListeningToFileSystem()
+                startListeningToPaymentConfig()
+                startListeningToStudyRewardConfig()
+                startForegroundStudyUsageTicker()
+                registerOfflineAttemptSyncNetworkObserver()
+                flushPendingOfflineTestAttempts()
             } catch (e: Throwable) {
-                android.util.Log.w("AppRepository", "Error loading encrypted cache: ${e.message}")
+                android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
             }
         }
 
@@ -9618,11 +9605,17 @@ class AppRepository(private val context: Context) {
             .apply()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
 
-        // Real-time Firestore sync: do NOT push suspicious attempts to the public All-India leaderboard / 'leaderboard' collection
+        // Offline-Resilient Firestore Sync:
+        // Queue attempt in local encrypted storage first, and push to Firestore 'user_attempts' and 'leaderboard'
+        // immediately if online or automatically as soon as network connectivity is restored.
         try {
             val uid = getEffectiveUserId()
             val answersStringMap = HashMap<String, Int>()
-            enrichedRecord.userAnswers.forEach { (k, v) -> answersStringMap[k] = v }
+            val answersJsonObj = org.json.JSONObject()
+            enrichedRecord.userAnswers.forEach { (k, v) ->
+                answersStringMap[k] = v
+                answersJsonObj.put(k, v)
+            }
 
             val attemptMap = hashMapOf<String, Any>(
                 "attemptId" to enrichedRecord.attemptId,
@@ -9662,20 +9655,54 @@ class AppRepository(private val context: Context) {
             )
 
             if (!isSuspectedCheat) {
-                db.collection("users").document(uid)
-                    .collection("test_attempts").document(enrichedRecord.attemptId)
-                    .set(attemptMap, SetOptions.merge())
+                val offlineQueueJson = org.json.JSONObject().apply {
+                    put("attemptId", enrichedRecord.attemptId)
+                    put("userId", uid)
+                    put("testId", enrichedRecord.testId)
+                    put("testTitle", enrichedRecord.testTitle)
+                    put("subject", enrichedRecord.subject)
+                    put("topic", enrichedRecord.topic)
+                    put("attemptNumber", enrichedRecord.attemptNumber)
+                    put("timestamp", enrichedRecord.timestamp)
+                    put("dateFormatted", enrichedRecord.dateFormatted)
+                    put("score", enrichedRecord.score)
+                    put("finalScore", enrichedRecord.score)
+                    put("totalMarks", enrichedRecord.maxMarks)
+                    put("maxMarks", enrichedRecord.maxMarks)
+                    put("percentage", enrichedRecord.percentage)
+                    put("accuracy", enrichedRecord.accuracyPercentage)
+                    put("accuracyPercentage", enrichedRecord.accuracyPercentage)
+                    put("totalQuestions", enrichedRecord.totalQuestions)
+                    put("attemptedCount", attemptedQuestionsCount)
+                    put("correctCount", enrichedRecord.correctCount)
+                    put("wrongCount", enrichedRecord.incorrectCount)
+                    put("incorrectCount", enrichedRecord.incorrectCount)
+                    put("unattemptedCount", unattemptedQuestionsCount)
+                    put("pointsEarned", earnedPoints)
+                    put("points", earnedPoints)
+                    put("positiveScore", enrichedRecord.positiveScore)
+                    put("negativePenalty", enrichedRecord.negativePenalty)
+                    put("timeTakenSeconds", enrichedRecord.timeSpentSeconds)
+                    put("timeSpentSeconds", enrichedRecord.timeSpentSeconds)
+                    put("language", enrichedRecord.language)
+                    put("marksPerCorrect", enrichedRecord.marksPerCorrect)
+                    put("positiveMarks", enrichedRecord.marksPerCorrect)
+                    put("negativeMarks", enrichedRecord.negativeMarks)
+                    put("isSuspectedCheat", isSuspectedCheat)
+                    put("userAnswers", answersJsonObj)
+                }
+                LocalEncryptedCacheManager.enqueuePendingOfflineAttempt(offlineQueueJson)
 
-                db.collection("user_attempts").document(enrichedRecord.attemptId)
-                    .set(attemptMap, SetOptions.merge())
-
-                db.collection("leaderboard").document(enrichedRecord.attemptId)
-                    .set(attemptMap, SetOptions.merge())
+                if (isDeviceOnline()) {
+                    pushAttemptMapToFirestore(enrichedRecord.attemptId, uid, attemptMap, isSuspectedCheat)
+                }
             }
 
-            syncUserDataToFirestore()
+            if (isDeviceOnline()) {
+                syncUserDataToFirestore()
+            }
         } catch (e: Exception) {
-            android.util.Log.w("AppRepository", "Failed to sync test attempt: ${e.message}")
+            android.util.Log.w("AppRepository", "Queued test attempt for offline sync: ${e.message}")
         }
 
         // Note: Active foreground study time is already tracked second-by-second by startForegroundStudyUsageTicker()
@@ -9687,6 +9714,134 @@ class AppRepository(private val context: Context) {
             "🎉 Test Progress Saved! (+$earnedPoints Pts)",
             "You scored ${enrichedRecord.scoreFormatted}/${enrichedRecord.maxMarksFormatted} Marks (${enrichedRecord.percentageFormatted}%) in ${enrichedRecord.testTitle}!"
         )
+    }
+
+    private fun isDeviceOnline(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun pushAttemptMapToFirestore(
+        attemptId: String,
+        uid: String,
+        attemptMap: Map<String, Any>,
+        isSuspectedCheat: Boolean
+    ) {
+        if (isSuspectedCheat || attemptId.isBlank()) {
+            LocalEncryptedCacheManager.removePendingOfflineAttempt(attemptId)
+            return
+        }
+        val effectiveUid = uid.ifBlank { getEffectiveUserId() }
+        db.collection("users").document(effectiveUid)
+            .collection("test_attempts").document(attemptId)
+            .set(attemptMap, SetOptions.merge())
+
+        val userAttemptsTask = db.collection("user_attempts").document(attemptId)
+            .set(attemptMap, SetOptions.merge())
+
+        val leaderboardTask = db.collection("leaderboard").document(attemptId)
+            .set(attemptMap, SetOptions.merge())
+
+        com.google.android.gms.tasks.Tasks.whenAllComplete(userAttemptsTask, leaderboardTask)
+            .addOnSuccessListener { tasks ->
+                if (tasks.all { it.isSuccessful }) {
+                    LocalEncryptedCacheManager.removePendingOfflineAttempt(attemptId)
+                }
+            }
+    }
+
+    fun flushPendingOfflineTestAttempts() {
+        repoScope.launch(Dispatchers.IO) {
+            try {
+                if (!isDeviceOnline()) return@launch
+                val pendingList = LocalEncryptedCacheManager.getPendingOfflineAttempts()
+                if (pendingList.isEmpty()) return@launch
+                val currentUid = getEffectiveUserId()
+                for (json in pendingList) {
+                    val attemptId = json.optString("attemptId").trim()
+                    if (attemptId.isBlank()) continue
+                    val isCheat = json.optBoolean("isSuspectedCheat", false)
+                    if (isCheat) {
+                        LocalEncryptedCacheManager.removePendingOfflineAttempt(attemptId)
+                        continue
+                    }
+                    val uid = json.optString("userId").trim().ifBlank { currentUid }
+                    val answersMap = HashMap<String, Int>()
+                    val ansObj = json.optJSONObject("userAnswers")
+                    if (ansObj != null) {
+                        val keys = ansObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            answersMap[k] = ansObj.optInt(k, 0)
+                        }
+                    }
+                    val attemptMap = hashMapOf<String, Any>(
+                        "attemptId" to attemptId,
+                        "userId" to uid,
+                        "testId" to json.optString("testId"),
+                        "testTitle" to json.optString("testTitle"),
+                        "subject" to json.optString("subject"),
+                        "topic" to json.optString("topic"),
+                        "attemptNumber" to json.optInt("attemptNumber", 1),
+                        "timestamp" to json.optLong("timestamp", System.currentTimeMillis()),
+                        "dateFormatted" to json.optString("dateFormatted"),
+                        "score" to json.optDouble("score", 0.0),
+                        "finalScore" to json.optDouble("finalScore", 0.0),
+                        "totalMarks" to json.optDouble("totalMarks", 100.0),
+                        "maxMarks" to json.optDouble("maxMarks", 100.0),
+                        "percentage" to json.optDouble("percentage", 0.0),
+                        "accuracy" to json.optInt("accuracy", 0),
+                        "accuracyPercentage" to json.optInt("accuracyPercentage", 0),
+                        "totalQuestions" to json.optInt("totalQuestions", 0),
+                        "attemptedCount" to json.optInt("attemptedCount", 0),
+                        "correctCount" to json.optInt("correctCount", 0),
+                        "wrongCount" to json.optInt("wrongCount", 0),
+                        "incorrectCount" to json.optInt("incorrectCount", 0),
+                        "unattemptedCount" to json.optInt("unattemptedCount", 0),
+                        "pointsEarned" to json.optInt("pointsEarned", 0),
+                        "points" to json.optInt("points", 0),
+                        "positiveScore" to json.optDouble("positiveScore", 0.0),
+                        "negativePenalty" to json.optDouble("negativePenalty", 0.0),
+                        "timeTakenSeconds" to json.optInt("timeTakenSeconds", 0),
+                        "timeSpentSeconds" to json.optInt("timeSpentSeconds", 0),
+                        "language" to json.optString("language", "English"),
+                        "marksPerCorrect" to json.optDouble("marksPerCorrect", 1.0),
+                        "positiveMarks" to json.optDouble("positiveMarks", 1.0),
+                        "negativeMarks" to json.optDouble("negativeMarks", 0.0),
+                        "isSuspectedCheat" to false,
+                        "userAnswers" to answersMap
+                    )
+                    pushAttemptMapToFirestore(attemptId, uid, attemptMap, false)
+                }
+                syncUserDataToFirestore()
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error flushing offline test attempts: ${e.message}")
+            }
+        }
+    }
+
+    private var isOfflineSyncNetworkObserverRegistered = false
+
+    private fun registerOfflineAttemptSyncNetworkObserver() {
+        if (isOfflineSyncNetworkObserverRegistered) return
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    super.onAvailable(network)
+                    flushPendingOfflineTestAttempts()
+                }
+            })
+            isOfflineSyncNetworkObserverRegistered = true
+        } catch (e: Exception) {
+            android.util.Log.w("AppRepository", "Could not register network callback: ${e.message}")
+        }
     }
 
     fun fetchTestAttemptsFromFirestore() {

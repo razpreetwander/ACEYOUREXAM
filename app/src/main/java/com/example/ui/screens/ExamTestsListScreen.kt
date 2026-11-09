@@ -51,8 +51,11 @@ data class TestItem(
     val duration: String,
     val durationMinutes: Int = 60,
     val timeLimitMinutes: Int = durationMinutes,
+    val durationSeconds: Int = durationMinutes * 60,
     val questions: Int = 100,
     val totalQuestions: Int = questions,
+    val examName: String = "",
+    val status: String = "APPROVED",
     val isAttempted: Boolean = false,
     val isLocked: Boolean = false,
     val type: String = "Mock Test",
@@ -1928,6 +1931,33 @@ private fun TestsListView(
         }
     }
 
+    // Lazy Pagination: Load first 25 tests initially, and load the next batch of 25 when the student scrolls near the bottom
+    val pageSize = 25
+    var visibleTestCount by remember(title, subtitle, selectedFilter, paidOnlyMode) {
+        mutableIntStateOf(pageSize)
+    }
+    val paginatedTests = remember(filteredTests, visibleTestCount) {
+        if (filteredTests.size <= visibleTestCount) filteredTests else filteredTests.take(visibleTestCount)
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val shouldLoadNextPage by remember(filteredTests.size, visibleTestCount) {
+        derivedStateOf {
+            if (visibleTestCount >= filteredTests.size) {
+                false
+            } else {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisibleIdx = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                totalItems > 0 && lastVisibleIdx >= (totalItems - 4).coerceAtLeast(0)
+            }
+        }
+    }
+    LaunchedEffect(shouldLoadNextPage, filteredTests.size) {
+        if (shouldLoadNextPage && visibleTestCount < filteredTests.size) {
+            visibleTestCount = (visibleTestCount + pageSize).coerceAtMost(filteredTests.size)
+        }
+    }
+
     val lockedTestsForStudent = remember(tests, subtitle, unlockedFolderIds, purchasedTestIds, isAllUnlocked, revokedTestIds, revokedFolderIds, accessExpiryTimestamps, latestUserDocSnapshot) {
         tests.filter { t ->
             t.hasAnyLockPrice && !isTestEntitledForUser(
@@ -2119,6 +2149,7 @@ private fun TestsListView(
         }
     } else {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -2243,7 +2274,7 @@ private fun TestsListView(
                 }
             }
 
-            items(filteredTests, key = { it.id }) { test ->
+            items(paginatedTests, key = { it.id }) { test ->
                 val attempt = savedAttempts.firstOrNull { att ->
                     att.testId.isNotBlank() &&
                         att.totalQuestions > 0 &&

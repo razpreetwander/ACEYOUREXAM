@@ -68,20 +68,47 @@ fun MainAppScreen(
     initialDestination: String? = null
 ) {
     val context = LocalContext.current
-    var isDrawerOpen by remember { mutableStateOf(false) }
-    val currentUser by com.example.util.GoogleAuthHelper.currentUserState.collectAsState()
-    val isGuest by repository.isGuestMode.collectAsState()
-    val onboardingCompleted by repository.onboardingCompleted.collectAsState()
-    val isPasskeyVerified by repository.isPasskeyVerified.collectAsState()
-    val hasPasskey = repository.hasPasskey()
-
-    val isHomeCatalogReady by repository.isHomeCatalogReady.collectAsState()
+    remember(context) {
+        com.example.util.GoogleAuthHelper.initSession(context)
+        true
+    }
 
     // Start at SPLASH screen (saved across backgrounding/recreation so minimizing never resets route)
     var currentRoute by rememberSaveable {
         mutableStateOf(ScreenRoute.SPLASH)
     }
     val routeBackStack = remember { mutableStateListOf<ScreenRoute>() }
+
+    val isHomeCatalogReady by repository.isHomeCatalogReady.collectAsState()
+    val accessControlState by repository.accessControlState.collectAsState()
+    val onboardingCompleted by repository.onboardingCompleted.collectAsState()
+    val isGuest by repository.isGuestMode.collectAsState()
+
+    // Keep SplashScreen 100% isolated so heavy Main Screen state & composables are never composed underneath SplashScreen
+    if (currentRoute == ScreenRoute.SPLASH) {
+        SplashScreen(
+            isCatalogReady = isHomeCatalogReady,
+            onSplashFinished = {
+                routeBackStack.clear()
+                if (accessControlState.isBlockedFromApp()) {
+                    com.example.util.GoogleAuthHelper.forceSignOutPreservingBlockState(context, repository)
+                    currentRoute = ScreenRoute.SIGN_IN
+                } else if (!onboardingCompleted && !com.example.util.GoogleAuthHelper.isLoggedIn) {
+                    currentRoute = ScreenRoute.SIGN_IN
+                } else if (!com.example.util.GoogleAuthHelper.isLoggedIn && isGuest) {
+                    currentRoute = ScreenRoute.SIGN_IN
+                } else {
+                    currentRoute = ScreenRoute.MAIN
+                }
+            }
+        )
+        return
+    }
+
+    var isDrawerOpen by remember { mutableStateOf(false) }
+    val currentUser by com.example.util.GoogleAuthHelper.currentUserState.collectAsState()
+    val isPasskeyVerified by repository.isPasskeyVerified.collectAsState()
+    val hasPasskey = repository.hasPasskey()
 
     val navigateTo: (ScreenRoute) -> Unit = { targetRoute ->
         if (targetRoute != currentRoute) {
@@ -103,20 +130,19 @@ fun MainAppScreen(
         }
     }
 
-    // Global auth observer: when user logs out, immediately take them to the Login Page (SIGN_IN)
-    val signedInEmail by com.example.util.GoogleAuthHelper.signedInEmailState.collectAsState()
-    LaunchedEffect(currentUser, signedInEmail, isGuest, onboardingCompleted, currentRoute) {
-        val isLoggedOut = isGuest && currentUser == null && signedInEmail.isNullOrBlank() && !com.example.util.GoogleAuthHelper.isLoggedIn
-        if (isLoggedOut &&
-            currentRoute != ScreenRoute.SPLASH &&
-            currentRoute != ScreenRoute.SIGN_IN &&
-            currentRoute != ScreenRoute.ONBOARDING
-        ) {
+    // Only navigate to SIGN_IN when the user EXPLICITLY clicks "Logout" (never on network timeouts or route changes)
+    val explicitLogoutCounter by com.example.util.GoogleAuthHelper.explicitLogoutCounter.collectAsState()
+    var lastHandledLogoutCount by rememberSaveable { mutableStateOf(explicitLogoutCounter) }
+    LaunchedEffect(explicitLogoutCounter) {
+        if (explicitLogoutCounter > lastHandledLogoutCount) {
+            lastHandledLogoutCount = explicitLogoutCounter
             isDrawerOpen = false
             routeBackStack.clear()
             currentRoute = ScreenRoute.SIGN_IN
         }
     }
+
+    val signedInEmail by com.example.util.GoogleAuthHelper.signedInEmailState.collectAsState()
 
     var currentTab by rememberSaveable {
         mutableStateOf(
@@ -139,7 +165,6 @@ fun MainAppScreen(
     var showNotificationSettingsDialog by remember { mutableStateOf(false) }
     var showLegalDialogType by remember { mutableStateOf<String?>(null) }
 
-    val accessControlState by repository.accessControlState.collectAsState()
     val userHandle by repository.userHandle.collectAsState()
     var showAdminBlockDialog by remember { mutableStateOf(false) }
 
@@ -178,13 +203,12 @@ fun MainAppScreen(
         }
     }
 
-    // Immediate real-time Auto-Logout whenever Admin Deletes, Permanently Bans, or Temp-Blocks the user
+    // Immediate real-time Auto-Logout ONLY when a verified Admin server response Deletes, Permanently Bans, or Temp-Blocks the user
     LaunchedEffect(
         accessControlState.isDeleted,
         accessControlState.isBanned,
         accessControlState.isTempBlocked,
-        accessControlState.suspensionUntilMillis,
-        currentRoute
+        accessControlState.suspensionUntilMillis
     ) {
         if (accessControlState.isBlockedFromApp()) {
             showAdminBlockDialog = true
@@ -221,7 +245,7 @@ fun MainAppScreen(
         }
     }
 
-    // Startup Permissions launcher (Notifications + Contacts)
+    // Startup Permissions launcher (Notifications) — requested only after Splash & Auth complete
     val startupPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -234,46 +258,30 @@ fun MainAppScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        NotificationHelper.initChannels(context)
-        val permsNeeded = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                permsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
+    var hasCheckedPermissions by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute == ScreenRoute.MAIN && !hasCheckedPermissions) {
+            hasCheckedPermissions = true
+            NotificationHelper.initChannels(context)
+            val permsNeeded = mutableListOf<String>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    permsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
-        }
-        if (permsNeeded.isNotEmpty()) {
-            startupPermissionsLauncher.launch(permsNeeded.toTypedArray())
+            if (permsNeeded.isNotEmpty()) {
+                startupPermissionsLauncher.launch(permsNeeded.toTypedArray())
+            }
         }
     }
 
-    // Determine whether we are past the auth/splash screens so MAIN can stay alive underneath overlays
-    val isAuthOrSplashRoute = currentRoute == ScreenRoute.SPLASH ||
-        currentRoute == ScreenRoute.SIGN_IN ||
+    // Determine whether we are on an auth/onboarding screen so MAIN is only composed after login/onboarding
+    val isAuthRoute = currentRoute == ScreenRoute.SIGN_IN ||
         currentRoute == ScreenRoute.ENTER_PASSKEY_LOGIN ||
         currentRoute == ScreenRoute.ONBOARDING
 
-    if (isAuthOrSplashRoute) {
+    if (isAuthRoute) {
         when (currentRoute) {
-            ScreenRoute.SPLASH -> {
-                SplashScreen(
-                    isCatalogReady = isHomeCatalogReady,
-                    onSplashFinished = {
-                        routeBackStack.clear()
-                        if (accessControlState.isBlockedFromApp()) {
-                            com.example.util.GoogleAuthHelper.forceSignOutPreservingBlockState(context, repository)
-                            currentRoute = ScreenRoute.SIGN_IN
-                        } else if (!onboardingCompleted) {
-                            currentRoute = ScreenRoute.SIGN_IN
-                        } else if (!com.example.util.GoogleAuthHelper.isLoggedIn && isGuest) {
-                            currentRoute = ScreenRoute.SIGN_IN
-                        } else {
-                            currentRoute = ScreenRoute.MAIN
-                        }
-                    }
-                )
-            }
-
             ScreenRoute.ENTER_PASSKEY_LOGIN -> {
                 PasskeyUnlockScreen(
                     repository = repository,
@@ -309,6 +317,7 @@ fun MainAppScreen(
                 OnboardingFlow(
                     repository = repository,
                     onOnboardingComplete = {
+                        repository.setIsGuestMode(false)
                         repository.setOnboardingCompleted(true)
                         routeBackStack.clear()
                         currentRoute = ScreenRoute.MAIN

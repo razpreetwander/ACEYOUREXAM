@@ -40,11 +40,11 @@ fun SplashScreen(
 
     LaunchedEffect(Unit) {
         val startMs = System.currentTimeMillis()
-        val minSplashMs = 650L
-        val maxWaitMs = 2400L
+        val minSplashMs = 420L
+        val maxWaitMs = 600L
 
-        // Smoothly fill the green progress line from the moment the app icon is tapped
-        // while live folders and tests sync from Firebase in the background
+        // Smoothly fill the green progress line in 600ms (420ms + 180ms completion transition)
+        // with instant Cache-First catalog readiness while background server sync runs on Dispatchers.IO
         while (true) {
             val elapsed = System.currentTimeMillis() - startMs
             val ready = latestCatalogReady
@@ -54,13 +54,9 @@ fun SplashScreen(
             if (elapsed >= maxWaitMs) {
                 break
             }
-            val timeRatio = (elapsed.toFloat() / maxWaitMs.toFloat()).coerceIn(0f, 1f)
-            targetProgress = if (ready) {
-                0.92f
-            } else {
-                (0.12f + (timeRatio * 0.78f)).coerceAtMost(0.90f)
-            }
-            delay(50L)
+            val timeRatio = (elapsed.toFloat() / minSplashMs.toFloat()).coerceIn(0f, 1f)
+            targetProgress = (0.18f + (timeRatio * 0.74f)).coerceAtMost(0.92f)
+            delay(35L)
         }
 
         targetProgress = 1f

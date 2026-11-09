@@ -214,6 +214,43 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         return false
     }
 
+    private val inMemoryLoadedConfigs = java.util.concurrent.ConcurrentHashMap<String, MockTestConfig>()
+
+    private fun cacheLoadedConfig(config: MockTestConfig, vararg extraKeys: String) {
+        if (config.questions.isEmpty()) return
+        val keys = buildSet {
+            if (config.testId.isNotBlank()) {
+                add(config.testId.trim())
+                add(config.testId.trim().lowercase())
+                add(config.testId.trim().removePrefix("firestore_"))
+                add(config.testId.trim().removePrefix("firestore_").lowercase())
+            }
+            if (config.title.isNotBlank()) {
+                add(config.title.trim())
+                add(config.title.trim().lowercase())
+            }
+            extraKeys.forEach { k ->
+                val clean = k.trim()
+                if (clean.isNotBlank()) {
+                    add(clean)
+                    add(clean.lowercase())
+                }
+            }
+        }
+        for (k in keys) {
+            inMemoryLoadedConfigs[k] = config
+        }
+        try {
+            LocalEncryptedCacheManager.saveCachedMockTestConfig(config.testId, config)
+            extraKeys.forEach { altKey ->
+                val cleanAlt = altKey.trim()
+                if (cleanAlt.isNotBlank() && cleanAlt != config.testId) {
+                    LocalEncryptedCacheManager.saveCachedMockTestConfig(cleanAlt, config)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     fun loadTestAndResumeOrStart(testId: String, initialLanguage: String? = null, repository: AppRepository? = null) {
         val isReattemptRequested = testId.contains("#reattempt")
         val isViewResultRequested = testId.contains("#view_result")
@@ -234,26 +271,12 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             return
         }
 
-        _testConfig.value = null
-
-        val db = try {
-            val dbId = context.applicationContext.getString(com.example.R.string.firestore_database_id)
-            if (dbId.isNotBlank() && dbId != "(default)") {
-                com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
-            } else {
-                com.google.firebase.firestore.FirebaseFirestore.getInstance()
-            }
-        } catch (_: Exception) {
-            com.google.firebase.firestore.FirebaseFirestore.getInstance()
-        }
-
-        fun processDoc(doc: DocumentSnapshot) {
-            handleFetchedTestDoc(doc, initialLanguage)
+        fun applyPostLoadMode(resolvedTestId: String) {
             if (isReattemptRequested) {
                 restartTest(initialLanguage)
             } else if (isViewResultRequested && repository != null) {
                 val latestAttempt = repository.getLatestAttempt(cleanRawKey)
-                    ?: repository.getLatestAttempt(doc.id)
+                    ?: repository.getLatestAttempt(resolvedTestId)
                     ?: repository.getLatestAttempt(cleanKey)
                 if (latestAttempt != null) {
                     val questions = _activeQuestions.value
@@ -261,7 +284,6 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                     latestAttempt.userAnswers.forEach { (k, v) ->
                         restoredAnswers[k] = v
                     }
-                    // Also map by index if keys were stored as "q1", "0", etc.
                     questions.forEachIndexed { idx, q ->
                         val ans = restoredAnswers[q.id]
                             ?: restoredAnswers[q.baseId]
@@ -279,7 +301,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                         restoredStatuses[q.baseId] = restoredStatuses[q.id] ?: QuestionStatus.NOT_VISITED
                     }
                     _testState.value = TestState(
-                        testId = doc.id,
+                        testId = resolvedTestId,
                         timeLeftSeconds = 0,
                         currentQuestionIndex = 0,
                         answers = restoredAnswers,
@@ -294,7 +316,82 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             }
         }
 
-        // 0a. Check in-memory test documents loaded during startup sync FIRST (0 Firestore reads + full metadata & exact languages!)
+        // 0a. Instant RAM Cache Check: once a test is loaded in memory, start in 0ms!
+        val ramCachedConfig = inMemoryLoadedConfigs[cleanKey]
+            ?: inMemoryLoadedConfigs[cleanKey.lowercase()]
+            ?: inMemoryLoadedConfigs[cleanRawKey]
+            ?: inMemoryLoadedConfigs[cleanRawKey.lowercase()]
+        if (ramCachedConfig != null && ramCachedConfig.questions.isNotEmpty()) {
+            resumeOrStart(ramCachedConfig, initialLanguage)
+            applyPostLoadMode(ramCachedConfig.testId)
+            return
+        }
+
+        // 0b. Instant Local Encrypted Disk Cache Check: if cached on disk, start instantly with 0ms delay & 100% offline!
+        val diskCachedConfig = LocalEncryptedCacheManager.getCachedMockTestConfig(cleanKey)
+            ?: LocalEncryptedCacheManager.getCachedMockTestConfig(cleanRawKey)
+        if (diskCachedConfig != null && diskCachedConfig.questions.isNotEmpty()) {
+            cacheLoadedConfig(diskCachedConfig, cleanKey, cleanRawKey)
+            resumeOrStart(diskCachedConfig, initialLanguage)
+            applyPostLoadMode(diskCachedConfig.testId)
+            return
+        }
+
+        val cachedQs = LocalEncryptedCacheManager.getCachedMockQuestions(cleanKey)
+            ?: LocalEncryptedCacheManager.getCachedMockQuestions(cleanRawKey)
+        if (cachedQs != null && cachedQs.isNotEmpty()) {
+            val cachedMeta = FolderStructureSyncService.cachedApprovedTestItems.value.firstOrNull {
+                it.id.equals(cleanKey, ignoreCase = true) ||
+                    it.id.equals(cleanRawKey, ignoreCase = true) ||
+                    it.alternateIds.any { alt -> alt.equals(cleanKey, ignoreCase = true) }
+            }
+            val detectedLangs = resolveSupportedLanguages(cachedQs, null)
+            val posMarks = cachedMeta?.positiveMarks?.takeIf { it > 0.0 } ?: 2.0
+            val negMarks = cachedMeta?.negativeMarks ?: 0.5
+            val durationSecs = cachedMeta?.durationSeconds?.takeIf { it > 0 }
+                ?: ((cachedMeta?.timeLimitMinutes?.takeIf { it > 0 } ?: 60) * 60)
+            val cachedConfig = MockTestConfig(
+                testId = cleanKey,
+                title = cachedMeta?.title?.ifBlank { null } ?: cleanRawKey.ifBlank { cleanKey },
+                durationSeconds = durationSecs,
+                languages = detectedLangs,
+                marksPerCorrect = posMarks,
+                totalMarks = cachedMeta?.totalMarks?.takeIf { it > 0.0 } ?: (cachedQs.size * posMarks),
+                negativeMarks = negMarks,
+                hasNegativeMarking = cachedMeta?.hasNegativeMarking ?: (negMarks > 0.0),
+                questions = cachedQs,
+                totalQuestionsCount = cachedMeta?.totalQuestions?.takeIf { it > 0 } ?: cachedQs.size,
+                subject = cachedMeta?.subject?.ifBlank { "General" } ?: "General",
+                topic = cachedMeta?.topic.orEmpty(),
+                folderPath = cachedMeta?.folderPath.orEmpty(),
+                folderFirestorePath = cachedMeta?.folderFirestorePath.orEmpty()
+            )
+            cacheLoadedConfig(cachedConfig, cleanKey, cleanRawKey)
+            resumeOrStart(cachedConfig, initialLanguage)
+            applyPostLoadMode(cleanKey)
+            return
+        }
+
+        _testConfig.value = null
+
+        val db = try {
+            val dbId = context.applicationContext.getString(com.example.R.string.firestore_database_id)
+            if (dbId.isNotBlank() && dbId != "(default)") {
+                com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+            } else {
+                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            }
+        } catch (_: Exception) {
+            com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        }
+
+        fun processDoc(doc: DocumentSnapshot) {
+            handleFetchedTestDoc(doc, initialLanguage, cleanKey, cleanRawKey) { resolvedId ->
+                applyPostLoadMode(resolvedId)
+            }
+        }
+
+        // 0c. Check in-memory test documents loaded from 'tests' collection
         val inMemDoc = FolderStructureSyncService.inMemoryTestDocs.firstOrNull { d ->
             (d.id.equals(cleanKey, ignoreCase = true) ||
              d.id.equals(cleanRawKey, ignoreCase = true) ||
@@ -305,117 +402,77 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             FolderStructureSyncService.isDocApproved(d)
         }
         if (inMemDoc != null) {
-            android.util.Log.d("MockTestEngine", "Found test $cleanKey in inMemoryTestDocs (0 Firestore reads!)")
             processDoc(inMemDoc)
             return
         }
 
-        // 0b. Instant Encrypted Cache Check: 0 Firestore reads!
-        val cachedQs = LocalEncryptedCacheManager.getCachedMockQuestions(cleanKey)
-            ?: LocalEncryptedCacheManager.getCachedMockQuestions(cleanRawKey)
-        if (cachedQs != null && cachedQs.isNotEmpty()) {
-            android.util.Log.d("MockTestEngine", "Loaded ${cachedQs.size} questions directly from LocalEncryptedCache for test: $cleanKey (0 Firestore reads!)")
-            val cachedMeta = FolderStructureSyncService.cachedApprovedTestItems.value.firstOrNull {
-                it.id.equals(cleanKey, ignoreCase = true) ||
-                    it.id.equals(cleanRawKey, ignoreCase = true) ||
-                    it.alternateIds.any { alt -> alt.equals(cleanKey, ignoreCase = true) }
+        // 1. Primary: Fetch strictly from publicly approved 'tests' collection by document ID (Source.CACHE first, fallback to Source.SERVER)
+        FolderStructureSyncService.fetchTestDocCacheFirst(db, cleanKey) { doc ->
+            if (doc != null) {
+                processDoc(doc)
+            } else {
+                queryApprovedTestById(db, cleanKey, cleanRawKey, ::processDoc)
             }
-            val detectedLangs = resolveSupportedLanguages(cachedQs, null)
-            val posMarks = cachedMeta?.positiveMarks?.takeIf { it > 0.0 } ?: 2.0
-            val negMarks = cachedMeta?.negativeMarks ?: 0.5
-            val durationSecs = (cachedMeta?.timeLimitMinutes?.takeIf { it > 0 } ?: 60) * 60
-            val cachedConfig = MockTestConfig(
-                testId = cleanKey,
-                title = cachedMeta?.title?.ifBlank { null } ?: cleanRawKey.ifBlank { cleanKey },
-                durationSeconds = durationSecs,
-                languages = detectedLangs,
-                marksPerCorrect = posMarks,
-                totalMarks = cachedMeta?.totalMarks?.takeIf { it > 0.0 } ?: (cachedQs.size * posMarks),
-                negativeMarks = negMarks,
-                hasNegativeMarking = cachedMeta?.hasNegativeMarking ?: (negMarks > 0.0),
-                questions = cachedQs
-            )
-            resumeOrStart(cachedConfig, initialLanguage)
-            return
         }
-
-        // 1. Primary: Fetch strictly from 'admin_submissions' collection by document ID first (1 targeted read)
-        db.collection("admin_submissions").document(cleanKey).get()
-            .addOnSuccessListener { doc ->
-                if (doc.exists() && FolderStructureSyncService.isDocApproved(doc)) {
-                    processDoc(doc)
-                } else {
-                    queryApprovedAdminSubmission(db, cleanKey, cleanRawKey, ::processDoc)
-                }
-            }
-            .addOnFailureListener {
-                queryApprovedAdminSubmission(db, cleanKey, cleanRawKey, ::processDoc)
-            }
     }
 
-    private fun queryApprovedAdminSubmission(
+    private fun queryApprovedTestById(
         db: com.google.firebase.firestore.FirebaseFirestore,
         cleanKey: String,
         rawKey: String,
         onFoundDoc: (DocumentSnapshot) -> Unit
     ) {
-        val candidateFields = listOf("id", "documentId", "submissionId", "testId", "title", "testTitle", "paperName")
+        val candidateFields = listOf("id", "testId", "documentId", "title", "testTitle")
         fun tryNextField(index: Int) {
             if (index >= candidateFields.size) {
-                // Try targeted 1-doc read from 'tests' collection before fallback
-                db.collection("tests").document(cleanKey).get()
-                    .addOnSuccessListener { tDoc ->
-                        if (tDoc != null && tDoc.exists() && FolderStructureSyncService.isDocApproved(tDoc)) {
-                            onFoundDoc(tDoc)
-                        } else {
-                            val inMem = FolderStructureSyncService.inMemoryTestDocs.firstOrNull { d ->
-                                FolderStructureSyncService.isDocApproved(d) && (
-                                    d.id.equals(cleanKey, ignoreCase = true) ||
-                                    d.id.equals(rawKey, ignoreCase = true)
-                                )
-                            }
-                            if (inMem != null) {
-                                onFoundDoc(inMem)
-                            } else {
-                                val fallbackQs = generateSampleQuestions(rawKey, "General")
-                                val emptyConfig = MockTestConfig(
-                                    testId = rawKey,
-                                    title = rawKey,
-                                    durationSeconds = 60 * 60,
-                                    languages = listOf("English", "Hindi"),
-                                    questions = fallbackQs
-                                )
-                                resumeOrStart(emptyConfig, null)
-                            }
-                        }
-                    }
-                    .addOnFailureListener {
-                        val fallbackQs = generateSampleQuestions(rawKey, "General")
-                        val emptyConfig = MockTestConfig(
-                            testId = rawKey,
-                            title = rawKey,
-                            durationSeconds = 60 * 60,
-                            languages = listOf("English", "Hindi"),
-                            questions = fallbackQs
-                        )
-                        resumeOrStart(emptyConfig, null)
-                    }
+                val fallbackQs = generateSampleQuestions(rawKey, "General")
+                val emptyConfig = MockTestConfig(
+                    testId = rawKey,
+                    title = rawKey,
+                    durationSeconds = 60 * 60,
+                    languages = listOf("English", "Hindi"),
+                    questions = fallbackQs
+                )
+                resumeOrStart(emptyConfig, null)
                 return
             }
 
             val field = candidateFields[index]
-            val lookupVal = if (field in listOf("id", "documentId", "submissionId", "testId")) cleanKey else rawKey
-            db.collection("admin_submissions").whereEqualTo(field, lookupVal).get()
-                .addOnSuccessListener { snap ->
-                    val approvedDoc = snap.documents.firstOrNull { FolderStructureSyncService.isDocApproved(it) }
-                    if (approvedDoc != null) {
-                        onFoundDoc(approvedDoc)
+            val lookupVal = if (field in listOf("id", "testId", "documentId")) cleanKey else rawKey
+            val query = db.collection("tests").whereEqualTo(field, lookupVal)
+            query.get(com.google.firebase.firestore.Source.CACHE)
+                .addOnSuccessListener { cacheSnap ->
+                    val cachedApproved = cacheSnap?.documents?.firstOrNull { FolderStructureSyncService.isDocApproved(it) }
+                    if (cachedApproved != null) {
+                        onFoundDoc(cachedApproved)
                     } else {
-                        tryNextField(index + 1)
+                        query.get(com.google.firebase.firestore.Source.SERVER)
+                            .addOnSuccessListener { serverSnap ->
+                                val serverApproved = serverSnap?.documents?.firstOrNull { FolderStructureSyncService.isDocApproved(it) }
+                                if (serverApproved != null) {
+                                    onFoundDoc(serverApproved)
+                                } else {
+                                    tryNextField(index + 1)
+                                }
+                            }
+                            .addOnFailureListener {
+                                tryNextField(index + 1)
+                            }
                     }
                 }
                 .addOnFailureListener {
-                    tryNextField(index + 1)
+                    query.get(com.google.firebase.firestore.Source.SERVER)
+                        .addOnSuccessListener { serverSnap ->
+                            val serverApproved = serverSnap?.documents?.firstOrNull { FolderStructureSyncService.isDocApproved(it) }
+                            if (serverApproved != null) {
+                                onFoundDoc(serverApproved)
+                            } else {
+                                tryNextField(index + 1)
+                            }
+                        }
+                        .addOnFailureListener {
+                            tryNextField(index + 1)
+                        }
                 }
         }
 
@@ -446,26 +503,28 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
     }
 
     /**
-     * Pre-parses and caches Firestore test questions into local encrypted vault on app startup
+     * Pre-parses and caches Firestore test questions into local encrypted vault on demand
      * so tapping any test loads in 0 ms without waiting.
      */
     fun preCacheTestDocQuestions(doc: DocumentSnapshot) {
         try {
             val config = parseFirestoreDoc(doc)
             if (config != null && config.questions.isNotEmpty()) {
-                LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, config.questions)
-                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, config.questions)
-                val explicitId = doc.getString("id") ?: doc.getString("testId") ?: doc.getString("documentId")
-                if (!explicitId.isNullOrBlank()) {
-                    LocalEncryptedCacheManager.saveCachedMockQuestions(explicitId, config.questions)
-                }
+                val explicitId = doc.getString("id") ?: doc.getString("testId") ?: doc.getString("documentId") ?: ""
+                cacheLoadedConfig(config, doc.id, explicitId)
             }
         } catch (e: Exception) {
             android.util.Log.e("MockTestEngine", "Error pre-caching test doc ${doc.id}: ${e.message}")
         }
     }
 
-    private fun handleFetchedTestDoc(doc: DocumentSnapshot, initialLanguage: String?) {
+    private fun handleFetchedTestDoc(
+        doc: DocumentSnapshot,
+        initialLanguage: String?,
+        cleanKey: String = "",
+        cleanRawKey: String = "",
+        onPostLoad: (String) -> Unit = {}
+    ) {
         val config = try {
             parseFirestoreDoc(doc)
         } catch (e: Exception) {
@@ -477,48 +536,48 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             val expectedTotal = config.totalQuestionsCount
             val hasFullInlineQuestions = config.questions.isNotEmpty() && config.questions.size >= expectedTotal
             if (hasFullInlineQuestions) {
-                LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, config.questions)
-                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, config.questions)
+                // Legacy format: root document contains full inline questions array
+                cacheLoadedConfig(config, doc.id, cleanKey, cleanRawKey)
                 resumeOrStart(config, initialLanguage)
+                onPostLoad(doc.id)
             } else {
-                // If inline questions are empty OR fewer than totalQuestions (e.g., 3 preview questions out of 100),
-                // check subcollection "questions" and the alternate collection (`tests` / `admin_submissions`) for full questions!
-                fun checkAlternateCollectionOrFinish(bestSoFar: MockTestConfig) {
-                    val isFromTests = doc.reference.path.startsWith("tests/")
-                    val altColName = if (isFromTests) "admin_submissions" else "tests"
-                    val altDocId = (doc.getString("submissionId") ?: doc.getString("originalDocId") ?: doc.getString("testId") ?: doc.getString("id") ?: doc.id).trim()
+                // Dual-Storage Structure Support (Backward Compatibility):
+                // If root `questions` is empty or incomplete, fetch `tests/{testId}/content/data` first,
+                // then fall back to `tests/{testId}/questions` subcollection or alternate `tests` document ID.
+                fun checkAlternateTestsDocOrFinish(bestSoFar: MockTestConfig) {
+                    val altDocId = (doc.getString("originalDocId") ?: doc.getString("testId") ?: doc.getString("id") ?: "").trim()
                     val db = doc.reference.firestore
-                    db.collection(altColName).document(altDocId).get()
-                        .addOnSuccessListener { altDoc ->
-                            val altConfig = if (altDoc != null && altDoc.exists()) parseFirestoreDoc(altDoc) else null
-                            if (altConfig != null && altConfig.questions.size > bestSoFar.questions.size) {
-                                LocalEncryptedCacheManager.saveCachedMockQuestions(altConfig.testId, altConfig.questions)
-                                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, altConfig.questions)
+                    if (altDocId.isNotEmpty() && altDocId != doc.id) {
+                        FolderStructureSyncService.fetchTestDocCacheFirst(db, altDocId) { altDoc ->
+                            val altConfig = if (altDoc != null) parseFirestoreDoc(altDoc) else null
+                            if (altDoc != null && altConfig != null && altConfig.questions.size > bestSoFar.questions.size) {
+                                cacheLoadedConfig(altConfig, doc.id, altDoc.id, cleanKey, cleanRawKey)
                                 resumeOrStart(altConfig, initialLanguage)
+                                onPostLoad(altDoc.id)
                             } else if (bestSoFar.questions.isNotEmpty()) {
-                                LocalEncryptedCacheManager.saveCachedMockQuestions(bestSoFar.testId, bestSoFar.questions)
-                                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, bestSoFar.questions)
+                                cacheLoadedConfig(bestSoFar, doc.id, cleanKey, cleanRawKey)
                                 resumeOrStart(bestSoFar, initialLanguage)
+                                onPostLoad(doc.id)
                             } else {
                                 val fallbackQs = generateSampleQuestions(bestSoFar.title, bestSoFar.subject)
                                 resumeOrStart(bestSoFar.copy(questions = fallbackQs), initialLanguage)
+                                onPostLoad(doc.id)
                             }
                         }
-                        .addOnFailureListener {
-                            if (bestSoFar.questions.isNotEmpty()) {
-                                LocalEncryptedCacheManager.saveCachedMockQuestions(bestSoFar.testId, bestSoFar.questions)
-                                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, bestSoFar.questions)
-                                resumeOrStart(bestSoFar, initialLanguage)
-                            } else {
-                                val fallbackQs = generateSampleQuestions(bestSoFar.title, bestSoFar.subject)
-                                resumeOrStart(bestSoFar.copy(questions = fallbackQs), initialLanguage)
-                            }
-                        }
+                    } else if (bestSoFar.questions.isNotEmpty()) {
+                        cacheLoadedConfig(bestSoFar, doc.id, cleanKey, cleanRawKey)
+                        resumeOrStart(bestSoFar, initialLanguage)
+                        onPostLoad(doc.id)
+                    } else {
+                        val fallbackQs = generateSampleQuestions(bestSoFar.title, bestSoFar.subject)
+                        resumeOrStart(bestSoFar.copy(questions = fallbackQs), initialLanguage)
+                        onPostLoad(doc.id)
+                    }
                 }
 
-                doc.reference.collection("questions").get()
-                    .addOnSuccessListener { subSnap ->
-                        if (subSnap != null && subSnap.size() > config.questions.size) {
+                fun queryQuestionsSubcollection(baseConfig: MockTestConfig) {
+                    fun handleQuestionsSubSnap(subSnap: com.google.firebase.firestore.QuerySnapshot?) {
+                        if (subSnap != null && subSnap.size() > baseConfig.questions.size) {
                             val subQuestions = subSnap.documents.mapIndexed { idx, qDoc ->
                                 parseSingleQuestionMap(qDoc.data ?: emptyMap<String, Any>(), idx)
                             }.let { list ->
@@ -527,24 +586,109 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                                 } else list
                             }
                             val subLanguages = resolveSupportedLanguages(subQuestions, doc)
-                            val updatedConfig = config.copy(
+                            val updatedConfig = baseConfig.copy(
                                 questions = subQuestions,
                                 languages = subLanguages,
                                 totalQuestionsCount = maxOf(expectedTotal, subQuestions.size)
                             )
                             if (subQuestions.size >= expectedTotal) {
-                                LocalEncryptedCacheManager.saveCachedMockQuestions(config.testId, subQuestions)
-                                LocalEncryptedCacheManager.saveCachedMockQuestions(doc.id, subQuestions)
+                                cacheLoadedConfig(updatedConfig, doc.id, cleanKey, cleanRawKey)
                                 resumeOrStart(updatedConfig, initialLanguage)
+                                onPostLoad(doc.id)
                             } else {
-                                checkAlternateCollectionOrFinish(updatedConfig)
+                                checkAlternateTestsDocOrFinish(updatedConfig)
                             }
                         } else {
-                            checkAlternateCollectionOrFinish(config)
+                            checkAlternateTestsDocOrFinish(baseConfig)
+                        }
+                    }
+
+                    val questionsCol = doc.reference.collection("questions")
+                    questionsCol.get(com.google.firebase.firestore.Source.CACHE)
+                        .addOnSuccessListener { cacheSnap ->
+                            if (cacheSnap != null && cacheSnap.size() >= expectedTotal && cacheSnap.size() > baseConfig.questions.size) {
+                                handleQuestionsSubSnap(cacheSnap)
+                            } else {
+                                questionsCol.get(com.google.firebase.firestore.Source.SERVER)
+                                    .addOnSuccessListener { serverSnap ->
+                                        handleQuestionsSubSnap(serverSnap ?: cacheSnap)
+                                    }
+                                    .addOnFailureListener {
+                                        handleQuestionsSubSnap(cacheSnap)
+                                    }
+                            }
+                        }
+                        .addOnFailureListener {
+                            questionsCol.get(com.google.firebase.firestore.Source.SERVER)
+                                .addOnSuccessListener { serverSnap ->
+                                    handleQuestionsSubSnap(serverSnap)
+                                }
+                                .addOnFailureListener {
+                                    checkAlternateTestsDocOrFinish(baseConfig)
+                                }
+                        }
+                }
+
+                fun applyContentDataDocAndContinue(contentDoc: DocumentSnapshot?) {
+                    if (contentDoc != null && contentDoc.exists()) {
+                        val (contentQs, discoveredLangs) = extractQuestionsFromSnapshot(contentDoc, config.subject)
+                        if (contentQs.size > config.questions.size) {
+                            val resolvedLangs = resolveSupportedLanguages(contentQs, doc, discoveredLangs)
+                            val mergedConfig = config.copy(
+                                questions = contentQs,
+                                languages = resolvedLangs,
+                                totalQuestionsCount = maxOf(expectedTotal, contentQs.size)
+                            )
+                            if (contentQs.size >= expectedTotal || contentQs.isNotEmpty()) {
+                                cacheLoadedConfig(mergedConfig, doc.id, cleanKey, cleanRawKey)
+                                resumeOrStart(mergedConfig, initialLanguage)
+                                onPostLoad(doc.id)
+                                return
+                            }
+                            queryQuestionsSubcollection(mergedConfig)
+                            return
+                        }
+                    }
+                    queryQuestionsSubcollection(config)
+                }
+
+                // Step 1 of Dual-Storage: Check `tests/{testId}/content/data` (Source.CACHE first, then Source.SERVER)
+                val contentDataRef = doc.reference.collection("content").document("data")
+                contentDataRef.get(com.google.firebase.firestore.Source.CACHE)
+                    .addOnSuccessListener { cacheContentDoc ->
+                        if (cacheContentDoc != null && cacheContentDoc.exists()) {
+                            val (cachedContentQs, _) = extractQuestionsFromSnapshot(cacheContentDoc, config.subject)
+                            if (cachedContentQs.isNotEmpty() && cachedContentQs.size >= expectedTotal) {
+                                applyContentDataDocAndContinue(cacheContentDoc)
+                            } else {
+                                contentDataRef.get(com.google.firebase.firestore.Source.SERVER)
+                                    .addOnSuccessListener { serverContentDoc ->
+                                        applyContentDataDocAndContinue(
+                                            if (serverContentDoc != null && serverContentDoc.exists()) serverContentDoc else cacheContentDoc
+                                        )
+                                    }
+                                    .addOnFailureListener {
+                                        applyContentDataDocAndContinue(cacheContentDoc)
+                                    }
+                            }
+                        } else {
+                            contentDataRef.get(com.google.firebase.firestore.Source.SERVER)
+                                .addOnSuccessListener { serverContentDoc ->
+                                    applyContentDataDocAndContinue(serverContentDoc)
+                                }
+                                .addOnFailureListener {
+                                    applyContentDataDocAndContinue(null)
+                                }
                         }
                     }
                     .addOnFailureListener {
-                        checkAlternateCollectionOrFinish(config)
+                        contentDataRef.get(com.google.firebase.firestore.Source.SERVER)
+                            .addOnSuccessListener { serverContentDoc ->
+                                applyContentDataDocAndContinue(serverContentDoc)
+                            }
+                            .addOnFailureListener {
+                                applyContentDataDocAndContinue(null)
+                            }
                     }
             }
         } else {
@@ -759,7 +903,170 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
     }
 
     /**
-     * Parses Firestore `admin_submissions` document supporting:
+     * Extracts and orders questions from any Firestore DocumentSnapshot (either the legacy root `tests/{testId}`
+     * document or the dedicated `tests/{testId}/content/data` subcollection document).
+     */
+    private fun extractQuestionsFromSnapshot(
+        sourceDoc: DocumentSnapshot,
+        fallbackSubject: String = ""
+    ): Pair<List<MockTestQuestion>, Set<String>> {
+        val parsedQuestions = mutableListOf<MockTestQuestion>()
+        val discoveredLanguages = mutableSetOf<String>()
+
+        val rootKeys = listOf(
+            "questions_en" to LanguageUtils.ENGLISH,
+            "questions_english" to LanguageUtils.ENGLISH,
+            "questionsEn" to LanguageUtils.ENGLISH,
+            "questions_hi" to LanguageUtils.HINDI,
+            "questions_hindi" to LanguageUtils.HINDI,
+            "questionsHi" to LanguageUtils.HINDI,
+            "questions_pa" to LanguageUtils.PUNJABI,
+            "questions_punjabi" to LanguageUtils.PUNJABI,
+            "questionsPa" to LanguageUtils.PUNJABI,
+            "questions_mr" to LanguageUtils.MARATHI,
+            "questions_marathi" to LanguageUtils.MARATHI,
+            "questionsMr" to LanguageUtils.MARATHI,
+            "questions_bn" to LanguageUtils.BENGALI,
+            "questions_bengali" to LanguageUtils.BENGALI,
+            "questionsBn" to LanguageUtils.BENGALI,
+            "questions_gu" to LanguageUtils.GUJARATI,
+            "questions_gujarati" to LanguageUtils.GUJARATI,
+            "questionsGu" to LanguageUtils.GUJARATI,
+            "questions_ta" to LanguageUtils.TAMIL,
+            "questions_tamil" to LanguageUtils.TAMIL,
+            "questionsTa" to LanguageUtils.TAMIL,
+            "questions_te" to LanguageUtils.TELUGU,
+            "questions_telugu" to LanguageUtils.TELUGU,
+            "questionsTe" to LanguageUtils.TELUGU,
+            "questions_kn" to LanguageUtils.KANNADA,
+            "questions_kannada" to LanguageUtils.KANNADA,
+            "questionsKn" to LanguageUtils.KANNADA,
+            "questions_ml" to LanguageUtils.MALAYALAM,
+            "questions_malayalam" to LanguageUtils.MALAYALAM,
+            "questionsMl" to LanguageUtils.MALAYALAM,
+            "questions_or" to LanguageUtils.ODIA,
+            "questions_od" to LanguageUtils.ODIA,
+            "questions_odia" to LanguageUtils.ODIA,
+            "questionsOr" to LanguageUtils.ODIA,
+            "questions_ur" to LanguageUtils.URDU,
+            "questions_urdu" to LanguageUtils.URDU,
+            "questionsUr" to LanguageUtils.URDU,
+            "questions_as" to LanguageUtils.ASSAMESE,
+            "questions_assamese" to LanguageUtils.ASSAMESE,
+            "questionsAs" to LanguageUtils.ASSAMESE,
+            "questions_sa" to LanguageUtils.SANSKRIT,
+            "questions_sanskrit" to LanguageUtils.SANSKRIT,
+            "questionsSa" to LanguageUtils.SANSKRIT
+        )
+
+        val candidateLists = mutableListOf<List<MockTestQuestion>>()
+
+        val rootLanguageQuestions = mutableListOf<MockTestQuestion>()
+        for ((key, langName) in rootKeys) {
+            val list = sourceDoc.get(key) as? List<*>
+            if (!list.isNullOrEmpty()) {
+                list.forEachIndexed { idx, qObj ->
+                    if (qObj is Map<*, *>) {
+                        val parsed = parseSingleQuestionMap(qObj, idx, specificLang = langName)
+                        rootLanguageQuestions.add(parsed)
+                        discoveredLanguages.addAll(parsed.textByLang.keys)
+                    }
+                }
+            }
+        }
+        if (rootLanguageQuestions.isNotEmpty()) {
+            candidateLists.add(rootLanguageQuestions)
+        }
+
+        val questionsRawTop = sourceDoc.get("questions")
+        if (questionsRawTop is Map<*, *>) {
+            val mapLanguageQuestions = mutableListOf<MockTestQuestion>()
+            questionsRawTop.forEach { (langKey, listObj) ->
+                val langName = LanguageUtils.normalizeLanguage(langKey?.toString())
+                discoveredLanguages.add(langName)
+                if (listObj is List<*>) {
+                    listObj.forEachIndexed { idx, qObj ->
+                        if (qObj is Map<*, *>) {
+                            val parsed = parseSingleQuestionMap(qObj, idx, specificLang = langName)
+                            mapLanguageQuestions.add(parsed)
+                            discoveredLanguages.addAll(parsed.textByLang.keys)
+                        }
+                    }
+                }
+            }
+            if (mapLanguageQuestions.isNotEmpty()) {
+                candidateLists.add(mapLanguageQuestions)
+            }
+        }
+
+        val questionFieldKeys = listOf(
+            "questions", "questionsJson", "questions_json",
+            "questionList", "testQuestions", "questionsList", "mcqs", "data", "items"
+        )
+
+        for (fieldKey in questionFieldKeys) {
+            val questionsRaw = sourceDoc.get(fieldKey)
+            if (questionsRaw is List<*> && questionsRaw.isNotEmpty()) {
+                val listQuestions = mutableListOf<MockTestQuestion>()
+                questionsRaw.forEachIndexed { idx, qObj ->
+                    if (qObj is Map<*, *>) {
+                        val parsed = parseSingleQuestionMap(qObj, idx, specificLang = null)
+                        listQuestions.add(parsed)
+                        discoveredLanguages.addAll(parsed.textByLang.keys)
+                    }
+                }
+                if (listQuestions.isNotEmpty()) {
+                    candidateLists.add(listQuestions)
+                }
+            } else if (questionsRaw is String && questionsRaw.trim().startsWith("[")) {
+                try {
+                    val jsonArr = org.json.JSONArray(questionsRaw.trim())
+                    val jsonQuestions = mutableListOf<MockTestQuestion>()
+                    for (i in 0 until jsonArr.length()) {
+                        val obj = jsonArr.optJSONObject(i) ?: continue
+                        @Suppress("UNCHECKED_CAST")
+                        val map = (jsonValueToKotlin(obj) as? Map<String, Any?>) ?: continue
+                        val parsed = parseSingleQuestionMap(map, i, specificLang = null)
+                        jsonQuestions.add(parsed)
+                        discoveredLanguages.addAll(parsed.textByLang.keys)
+                    }
+                    if (jsonQuestions.isNotEmpty()) {
+                        candidateLists.add(jsonQuestions)
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        val bestQuestions = candidateLists.maxByOrNull { list ->
+            val uniqueCount = list.map { it.baseId }.distinct().size
+            uniqueCount * 10000 + list.size
+        }.orEmpty()
+        parsedQuestions.addAll(bestQuestions)
+
+        val defaultFallbackSection = fallbackSubject.split(",").firstOrNull()?.trim().orEmpty().ifBlank { fallbackSubject }
+        val sanitizedQuestions = if (defaultFallbackSection.isNotBlank()) {
+            parsedQuestions.map { q ->
+                if (q.subject.isBlank() || q.subject.equals("General", ignoreCase = true) || q.subject.equals("Pass", ignoreCase = true)) {
+                    q.copy(subject = defaultFallbackSection)
+                } else q
+            }
+        } else {
+            parsedQuestions
+        }
+
+        val orderedQuestions = if (sanitizedQuestions.any { it.questionNumber > 0 }) {
+            sanitizedQuestions.sortedWith(
+                compareBy<MockTestQuestion> { if (it.questionNumber > 0) it.questionNumber else Int.MAX_VALUE }
+            )
+        } else {
+            sanitizedQuestions
+        }
+
+        return Pair(orderedQuestions, discoveredLanguages)
+    }
+
+    /**
+     * Parses Firestore `tests` document supporting:
      * 1) Root questions arrays by language (questions_en, questions_hi, questionsEn, etc.)
      * 2) Root questions Map ({ "en": [...], "hi": [...] })
      * 3) `questions` array of objects (`questionNumber`, `questionText`, `options`, `correctAnswer`, `explanation`, `section`)
@@ -1752,6 +2059,39 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         }
 
         _testState.value = st.copy(answers = newAnswers, questionStatuses = newStatuses)
+        saveActiveProgressCheckpointLocally()
+    }
+
+    /**
+     * Continuously checkpoints active test state locally in SharedPreferences without marking isPaused = true,
+     * ensuring 100% offline resiliency even if network fluctuates or the process is killed mid-test.
+     */
+    private fun saveActiveProgressCheckpointLocally() {
+        val st = _testState.value
+        if (st.testId.isBlank() || st.isCompleted || st.isViewingSavedResult) return
+        try {
+            val json = JSONObject()
+            json.put("testId", st.testId)
+            json.put("timeLeftSeconds", st.timeLeftSeconds)
+            json.put("currentIndex", st.currentQuestionIndex)
+            json.put("language", st.currentLanguage)
+
+            val answersJson = JSONObject()
+            st.answers.forEach { (k, v) -> answersJson.put(k, v) }
+            json.put("answers", answersJson)
+
+            val statusesJson = JSONObject()
+            st.questionStatuses.forEach { (k, v) -> statusesJson.put(k, v.name) }
+            json.put("statuses", statusesJson)
+
+            val jsonStr = json.toString()
+            val cleanId = st.testId.removePrefix("firestore_")
+            prefs.edit()
+                .putString("paused_test_${st.testId}", jsonStr)
+                .putString("paused_test_$cleanId", jsonStr)
+                .putString("paused_test_firestore_$cleanId", jsonStr)
+                .apply()
+        } catch (_: Exception) {}
     }
 
     fun clearResponse(questionId: String) {

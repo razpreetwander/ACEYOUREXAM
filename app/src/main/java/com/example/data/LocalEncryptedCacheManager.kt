@@ -31,6 +31,7 @@ object LocalEncryptedCacheManager {
     private const val CACHE_DIR_NAME = "encrypted_vault"
     private const val APP_DATA_CACHE_FILE = "encrypted_app_data.bin"
     private const val QUESTIONS_CACHE_FILE = "encrypted_test_questions.bin"
+    private const val OFFLINE_ATTEMPTS_QUEUE_FILE = "pending_offline_attempts.bin"
     private const val PREFS_NAME = "encrypted_cache_metadata"
     private const val KEY_LAST_SYNC_TIMESTAMP = "last_sync_timestamp"
     private const val KEY_LAST_SYNC_LOCAL_MILLIS = "last_sync_local_millis"
@@ -207,20 +208,24 @@ object LocalEncryptedCacheManager {
             }
             root.put("fileSystemNodes", nodesArr)
 
-            // 5. Approved Tests
+            // 5. Approved Tests (Lightweight Catalog Metadata Only)
             val testsArr = JSONArray()
             for (t in bundle.approvedTests) {
                 val tObj = JSONObject()
                 tObj.put("id", t.id)
                 tObj.put("title", t.title)
+                tObj.put("examName", t.examName)
                 tObj.put("duration", t.duration)
                 tObj.put("durationMinutes", t.durationMinutes)
+                tObj.put("durationSeconds", t.durationSeconds)
                 tObj.put("questions", t.questions)
+                tObj.put("totalQuestions", t.totalQuestions)
                 tObj.put("positiveMarks", t.positiveMarks)
                 tObj.put("negativeMarks", t.negativeMarks)
                 tObj.put("totalMarks", t.totalMarks)
                 tObj.put("subject", t.subject)
                 tObj.put("topic", t.topic)
+                tObj.put("status", t.status)
                 tObj.put("categoryType", t.categoryType.name)
                 tObj.put("folderName", t.folderName)
                 tObj.put("folderPath", t.folderPath)
@@ -409,18 +414,24 @@ object LocalEncryptedCacheManager {
                         for (j in 0 until dArr.length()) dIds.add(dArr.optString(j))
                     }
 
+                    val durMins = tObj.optInt("durationMinutes", 60)
+                    val qTotal = tObj.optInt("totalQuestions", tObj.optInt("questions", 100))
                     testsList.add(
                         TestItem(
                             id = tObj.optString("id"),
                             title = tObj.optString("title"),
-                            duration = tObj.optString("duration", "60 Mins"),
-                            durationMinutes = tObj.optInt("durationMinutes", 60),
-                            questions = tObj.optInt("questions", 100),
+                            examName = tObj.optString("examName", tObj.optString("folderName")),
+                            duration = tObj.optString("duration", "$durMins Mins"),
+                            durationMinutes = durMins,
+                            durationSeconds = tObj.optInt("durationSeconds", durMins * 60),
+                            questions = qTotal,
+                            totalQuestions = qTotal,
                             positiveMarks = tObj.optDouble("positiveMarks", 1.0),
                             negativeMarks = tObj.optDouble("negativeMarks", 0.0),
                             totalMarks = tObj.optDouble("totalMarks", 100.0),
                             subject = tObj.optString("subject"),
                             topic = tObj.optString("topic"),
+                            status = tObj.optString("status", "APPROVED"),
                             categoryType = catType,
                             folderName = tObj.optString("folderName"),
                             folderPath = tObj.optString("folderPath"),
@@ -596,4 +607,144 @@ object LocalEncryptedCacheManager {
             saveCachedQuestions(testId, arr.toString())
         } catch (_: Exception) {}
     }
+
+    /**
+     * Saves the complete MockTestConfig payload (metadata + full questions array) into the encrypted vault
+     * so subsequent test attempts or solution reviews open 100% offline with 0ms delay.
+     */
+    fun saveCachedMockTestConfig(testId: String, config: MockTestConfig) {
+        if (testId.isBlank() || config.questions.isEmpty()) return
+        try {
+            saveCachedMockQuestions(testId, config.questions)
+            val meta = JSONObject()
+            meta.put("testId", config.testId)
+            meta.put("title", config.title)
+            meta.put("durationSeconds", config.durationSeconds)
+            meta.put("marksPerCorrect", config.marksPerCorrect)
+            meta.put("negativeMarks", config.negativeMarks)
+            meta.put("hasNegativeMarking", config.hasNegativeMarking)
+            meta.put("totalMarks", config.totalMarks)
+            meta.put("totalQuestionsCount", config.totalQuestionsCount)
+            meta.put("testType", config.testType)
+            meta.put("subject", config.subject)
+            meta.put("topic", config.topic)
+            meta.put("folderPath", config.folderPath)
+            meta.put("folderFirestorePath", config.folderFirestorePath)
+            val langsArr = JSONArray()
+            config.languages.forEach { langsArr.put(it) }
+            meta.put("languages", langsArr)
+
+            val enc = encrypt(meta.toString().toByteArray(StandardCharsets.UTF_8)) ?: return
+            val safeKey = testId.trim().lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9_-]"), "_")
+            val file = File(getVaultDir(), "test_cfg_v${CACHE_SCHEMA_VERSION}_$safeKey.bin")
+            FileOutputStream(file).use { it.write(enc) }
+        } catch (_: Exception) {}
+    }
+
+    fun getCachedMockTestConfig(testId: String): MockTestConfig? {
+        if (testId.isBlank()) return null
+        val questions = getCachedMockQuestions(testId) ?: return null
+        if (questions.isEmpty()) return null
+        return try {
+            val safeKey = testId.trim().lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9_-]"), "_")
+            val file = File(getVaultDir(), "test_cfg_v${CACHE_SCHEMA_VERSION}_$safeKey.bin")
+            if (!file.exists()) return null
+            val enc = FileInputStream(file).use { it.readBytes() }
+            val dec = decrypt(enc) ?: return null
+            val meta = JSONObject(String(dec, StandardCharsets.UTF_8))
+            val langsArr = meta.optJSONArray("languages")
+            val langs = mutableListOf<String>()
+            if (langsArr != null) {
+                for (i in 0 until langsArr.length()) {
+                    val l = langsArr.optString(i)
+                    if (l.isNotBlank()) langs.add(l)
+                }
+            }
+            val posMarks = meta.optDouble("marksPerCorrect", 1.0)
+            val negMarks = meta.optDouble("negativeMarks", 0.0)
+            MockTestConfig(
+                testId = meta.optString("testId", testId),
+                title = meta.optString("title", testId),
+                durationSeconds = meta.optInt("durationSeconds", 3600),
+                languages = if (langs.isNotEmpty()) langs else listOf("English", "Hindi"),
+                questions = questions,
+                marksPerCorrect = posMarks,
+                negativeMarks = negMarks,
+                hasNegativeMarking = meta.optBoolean("hasNegativeMarking", negMarks > 0.0),
+                totalMarks = meta.optDouble("totalMarks", questions.size * posMarks),
+                totalQuestionsCount = meta.optInt("totalQuestionsCount", questions.size),
+                testType = meta.optString("testType", "Mock Test"),
+                subject = meta.optString("subject", "General"),
+                topic = meta.optString("topic", ""),
+                folderPath = meta.optString("folderPath", ""),
+                folderFirestorePath = meta.optString("folderFirestorePath", "")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Encrypted Offline Queue for Test Attempts:
+     * When a student submits a test while offline (or during transient network loss),
+     * the attempt payload is encrypted on disk and automatically pushed to Firestore
+     * `user_attempts` and `leaderboard` as soon as network connectivity is restored.
+     */
+    @Synchronized
+    fun enqueuePendingOfflineAttempt(attemptJson: JSONObject) {
+        val attemptId = attemptJson.optString("attemptId").trim()
+        if (attemptId.isBlank()) return
+        try {
+            val currentList = getPendingOfflineAttempts().toMutableList()
+            currentList.removeAll { it.optString("attemptId").trim() == attemptId }
+            currentList.add(attemptJson)
+            writePendingOfflineAttemptsInternal(currentList)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to enqueue offline attempt: ${e.message}")
+        }
+    }
+
+    @Synchronized
+    fun getPendingOfflineAttempts(): List<JSONObject> {
+        val file = File(getVaultDir(), OFFLINE_ATTEMPTS_QUEUE_FILE)
+        if (!file.exists() || file.length() < 16L) return emptyList()
+        return try {
+            val enc = FileInputStream(file).use { it.readBytes() }
+            val dec = decrypt(enc) ?: return emptyList()
+            val arr = JSONArray(String(dec, StandardCharsets.UTF_8))
+            val result = ArrayList<JSONObject>(arr.length())
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { result.add(it) }
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    @Synchronized
+    fun removePendingOfflineAttempt(attemptId: String) {
+        val cleanId = attemptId.trim()
+        if (cleanId.isBlank()) return
+        try {
+            val currentList = getPendingOfflineAttempts().toMutableList()
+            val removed = currentList.removeAll { it.optString("attemptId").trim() == cleanId }
+            if (removed) {
+                writePendingOfflineAttemptsInternal(currentList)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun writePendingOfflineAttemptsInternal(list: List<JSONObject>) {
+        val file = File(getVaultDir(), OFFLINE_ATTEMPTS_QUEUE_FILE)
+        if (list.isEmpty()) {
+            if (file.exists()) file.delete()
+            return
+        }
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        val enc = encrypt(arr.toString().toByteArray(StandardCharsets.UTF_8)) ?: return
+        FileOutputStream(file).use { it.write(enc) }
+    }
 }
+

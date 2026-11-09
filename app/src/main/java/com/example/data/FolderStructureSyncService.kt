@@ -38,7 +38,58 @@ object FolderStructureSyncService {
     val cachedApprovedTestItems: kotlinx.coroutines.flow.StateFlow<List<TestItem>> = _cachedApprovedTestItems
 
     fun updateCachedTests(tests: List<TestItem>) {
-        _cachedApprovedTestItems.value = tests
+        if (_cachedApprovedTestItems.value != tests) {
+            _cachedApprovedTestItems.value = tests
+        }
+    }
+
+    /**
+     * Queries a single approved test document strictly from the public `tests` collection,
+     * trying Firestore's local disk cache (`Source.CACHE`) first for 0ms latency and falling
+     * back to `Source.SERVER` if not yet cached locally.
+     */
+    fun fetchTestDocCacheFirst(
+        db: FirebaseFirestore,
+        testId: String,
+        onResult: (DocumentSnapshot?) -> Unit
+    ) {
+        val cleanId = testId.trim()
+        if (cleanId.isEmpty()) {
+            onResult(null)
+            return
+        }
+        val docRef = db.collection("tests").document(cleanId)
+        docRef.get(com.google.firebase.firestore.Source.CACHE)
+            .addOnSuccessListener { cacheDoc ->
+                if (cacheDoc != null && cacheDoc.exists() && isDocApproved(cacheDoc)) {
+                    onResult(cacheDoc)
+                } else {
+                    docRef.get(com.google.firebase.firestore.Source.SERVER)
+                        .addOnSuccessListener { serverDoc ->
+                            if (serverDoc != null && serverDoc.exists() && isDocApproved(serverDoc)) {
+                                onResult(serverDoc)
+                            } else {
+                                onResult(null)
+                            }
+                        }
+                        .addOnFailureListener {
+                            onResult(null)
+                        }
+                }
+            }
+            .addOnFailureListener {
+                docRef.get(com.google.firebase.firestore.Source.SERVER)
+                    .addOnSuccessListener { serverDoc ->
+                        if (serverDoc != null && serverDoc.exists() && isDocApproved(serverDoc)) {
+                            onResult(serverDoc)
+                        } else {
+                            onResult(null)
+                        }
+                    }
+                    .addOnFailureListener {
+                        onResult(null)
+                    }
+            }
     }
 
     val KNOWN_COMPETITIVE_EXAM_SLUGS = setOf(
@@ -1610,8 +1661,8 @@ object FolderStructureSyncService {
     private val fastQuestionCountCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     /**
-     * Fast, non-blocking helper to determine question count for a document without re-parsing
-     * large 100-question JSON strings repeatedly.
+     * Fast, non-blocking helper to determine question count for a document from lightweight metadata
+     * without parsing full question arrays during catalog browsing.
      */
     fun extractQuestionsCountFast(doc: DocumentSnapshot): Int {
         val qCountFromField = doc.getSafePositiveLong("totalQuestions", "questionCount", "questionsCount", "numQuestions")?.toInt()
@@ -1622,18 +1673,12 @@ object FolderStructureSyncService {
             ?: doc.get("items") as? List<*>
         if (!rawList.isNullOrEmpty()) return rawList.size
 
-        val cacheKey = "${doc.id}_${doc.getLong("updatedAt") ?: doc.getLong("timestamp") ?: 0L}"
-        fastQuestionCountCache[cacheKey]?.let { return it }
-
-        val count = extractQuestionsListFromDoc(doc).size
-        if (count > 0) {
-            fastQuestionCountCache[cacheKey] = count
-        }
-        return count
+        return 100
     }
 
     /**
-     * Helper to extract the list of question maps from `questions`, `questionList`, `items`, or `questionsJson`.
+     * Helper to extract the list of question maps from `questions`, `questionList`, `items`, or `questionsJson`
+     * strictly when an active test is opened on demand in MockTestEngine.
      */
     fun extractQuestionsListFromDoc(doc: DocumentSnapshot): List<Map<*, *>> {
         val rawList = doc.get("questions") as? List<*>
@@ -1703,10 +1748,9 @@ object FolderStructureSyncService {
             }
         }
 
-        // Fallback: inspect questions array for subject/section
-        val effectiveQList = if (!qArray.isNullOrEmpty()) qArray else extractQuestionsListFromDoc(doc)
-        if (effectiveQList.isNotEmpty()) {
-            val questionSubjects = effectiveQList.mapNotNull { qItem ->
+        // Only inspect qArray if explicitly passed in by on-demand test loading (never parse questions arrays during catalog browsing)
+        if (!qArray.isNullOrEmpty()) {
+            val questionSubjects = qArray.mapNotNull { qItem ->
                 val map = qItem as? Map<*, *> ?: return@mapNotNull null
                 val s = (map["section"] as? String ?: map["sectionName"] as? String ?: map["subject"] as? String ?: map["subjectName"] as? String)?.trim().orEmpty()
                 s.takeIf { !isMeaninglessLabel(it, fallbackExamName, fallbackSubExamName) }
@@ -1737,9 +1781,9 @@ object FolderStructureSyncService {
             }
         }
 
-        val effectiveQList = if (!qArray.isNullOrEmpty()) qArray else extractQuestionsListFromDoc(doc)
-        if (effectiveQList.isNotEmpty()) {
-            for (qItem in effectiveQList) {
+        // Only inspect qArray if explicitly passed in by on-demand test loading (never parse questions arrays during catalog browsing)
+        if (!qArray.isNullOrEmpty()) {
+            for (qItem in qArray) {
                 val map = qItem as? Map<*, *> ?: continue
                 val t = (map["topic"] as? String ?: map["topicName"] as? String ?: map["chapter"] as? String)?.trim().orEmpty()
                 if (t.isNotEmpty() &&
@@ -1802,11 +1846,9 @@ object FolderStructureSyncService {
     }
 
     /**
-     * Parses a Firestore test document from `admin_submissions` or `tests` into a `TestItem` including
-     * `title` (`testTitle` / `paperName`), `subject` / `sections`, `totalQuestions` / `questionCount`,
-     * `durationFormatted` / `timeLimitMinutes`, `positiveMarks` and `negativeMarks`, plus Free Demo
-     * and Batch Bundle Pricing fields (`isDemo`, `isFreeDemo`, `isBatchBundle`, `bundlePrice`, `bundleDiamondPrice`,
-     * `bundleFolderId`, `bundleFolderPath`, `bundleTestIds`, `demoTestIds`).
+     * Parses ONLY lightweight Test Catalog Metadata from `tests` into a `TestItem`:
+     * `(id, title, examName, totalQuestions, totalMarks, durationSeconds, positiveMarks, negativeMarks, isFreeDemo, price, status)`.
+     * Never loads or parses full question arrays while browsing folders or categories.
      */
     fun parseFirestoreTestItem(
         doc: DocumentSnapshot,
@@ -1815,28 +1857,15 @@ object FolderStructureSyncService {
     ): TestItem? {
         val qCountFromField = doc.getSafePositiveLong("totalQuestions", "questionCount", "questionsCount", "numQuestions")?.toInt()
         val fastRawQuestionsList = doc.get("questions") as? List<*>
-        val fastQCount = when {
+        val qCount = when {
             qCountFromField != null && qCountFromField > 0 -> qCountFromField
             fastRawQuestionsList != null && fastRawQuestionsList.isNotEmpty() -> fastRawQuestionsList.size
-            else -> null
+            else -> 100
         }
-
-        val hasDirectSubject = !doc.getString("subject").isNullOrBlank() ||
-            !doc.getString("subjectName").isNullOrBlank() ||
-            !doc.getString("examName").isNullOrBlank() ||
-            !doc.getString("exam").isNullOrBlank()
-
-        // Only parse heavy questionsJson if question count or subject cannot be determined from top-level fields
-        val extractedQuestions = if (fastQCount != null && hasDirectSubject) {
-            emptyList()
-        } else {
-            extractQuestionsListFromDoc(doc)
-        }
-        val qCount = fastQCount ?: extractedQuestions.size.coerceAtLeast(1)
 
         val testNumber = (doc.getSafeLong("testNumber", "setNumber", "paperNumber", "order", "sortOrder") ?: 0L).toInt()
-        val cleanSubject = extractSubjectFromDoc(doc, extractedQuestions, fallbackExamName, fallbackSubExamName)
-        val cleanTopic = extractTopicFromDoc(doc, extractedQuestions, cleanSubject, fallbackExamName, fallbackSubExamName)
+        val cleanSubject = extractSubjectFromDoc(doc, null, fallbackExamName, fallbackSubExamName)
+        val cleanTopic = extractTopicFromDoc(doc, null, cleanSubject, fallbackExamName, fallbackSubExamName)
         val title = resolveProperTestTitle(
             doc = doc,
             cleanSubject = cleanSubject,
@@ -1848,14 +1877,18 @@ object FolderStructureSyncService {
         if (title.isBlank()) return null
 
         val durationFormattedRaw = (doc.getString("durationFormatted") ?: "").trim()
+        val explicitDurationSecs = doc.getSafePositiveLong("durationSeconds")?.toInt()
         val timeLimitMinsFromNum = doc.getSafeLong("timeLimitMinutes", "durationMinutes", "duration", "timeLimit", "time")?.toInt()
         val timeLimitMins = if (timeLimitMinsFromNum != null && timeLimitMinsFromNum > 0) {
             timeLimitMinsFromNum
+        } else if (explicitDurationSecs != null && explicitDurationSecs > 0) {
+            (explicitDurationSecs / 60).coerceAtLeast(1)
         } else if (durationFormattedRaw.isNotEmpty()) {
             Regex("(\\d+)").find(durationFormattedRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 60
         } else {
             60
         }
+        val durationSecs = explicitDurationSecs?.takeIf { it > 0 } ?: (timeLimitMins * 60)
 
         val durationDisplay = if (durationFormattedRaw.isNotEmpty()) {
             durationFormattedRaw
@@ -1889,6 +1922,19 @@ object FolderStructureSyncService {
                 ?: doc.getString("subCategory")
                 ?: fallbackSubExamName
             ).trim().takeIf { !it.equals("Pass", ignoreCase = true) }.orEmpty()
+
+        val resolvedExamName = (
+            doc.getString("examName")
+                ?: doc.getString("exam")
+                ?: doc.getString("category")
+                ?: folderName.ifBlank { fallbackExamName }
+            ).trim().takeIf { !it.equals("Pass", ignoreCase = true) }.orEmpty()
+
+        val resolvedStatus = (
+            doc.getString("status")
+                ?: doc.getString("approvalStatus")
+                ?: "APPROVED"
+            ).trim().uppercase(Locale.ROOT).ifBlank { "APPROVED" }
 
         val resolvedFormat = resolveTestFormatSlug(doc, includeTitleAndTypeFallback = true)
         val typeStr = (doc.getString("folderType") ?: doc.getString("testFormat") ?: doc.getString("testType") ?: doc.getString("type") ?: folderName)
@@ -1977,7 +2023,6 @@ object FolderStructureSyncService {
             ?: (if (rawFolderId.isNotBlank()) livePricingControlMap[rawFolderId.lowercase(Locale.ROOT)] else null)
             ?: (if (rawFolderId.isNotBlank()) livePricingControlMap["folder_${rawFolderId.lowercase(Locale.ROOT)}"] else null)
 
-        // Check if the test document itself (or its test-specific pricing doc) explicitly marks this test as FREE / DEMO / UNLOCKED
         val docExplicitFreeFlag = doc.getSafeBoolean("isFree", "free", "isDemo", "isFreeDemo", "freeDemo", "demo") == true ||
             doc.getSafeBoolean("isLocked", "locked", "isPaid", "paid") == false ||
             doc.getString("paymentMode")?.trim()?.equals("FREE", ignoreCase = true) == true ||
@@ -1991,7 +2036,6 @@ object FolderStructureSyncService {
                 pDoc.getString("paymentMode")?.trim()?.equals("FREE", ignoreCase = true) == true
         } ?: false
 
-        // Only fall back to folderPricingDoc if this test is NOT explicitly marked free on its own document
         val pricingDoc = testSpecificPricingDoc ?: if (docExplicitFreeFlag) null else folderPricingDoc
 
         val pricingPriceVal = pricingDoc?.getSafePositiveDouble(
@@ -2036,7 +2080,6 @@ object FolderStructureSyncService {
             ?: pricingDoc?.getSafeBoolean("isDemo", "isFreeDemo", "freeDemo", "demo", "isFree", "free")
         val isFreeDemo = !isPaidForStudent || explicitIsDemo == true || docExplicitFreeFlag || testPricingExplicitFreeFlag || isIdInDemoList
 
-        // Batch Bundle pricing fields
         val isBatchBundle = !isFreeDemo && (doc.getSafeBoolean("isBatchBundle", "isBundle", "batchBundle") == true || bundleTestIds.isNotEmpty())
         val rawBundlePrice = (
             pricingDoc?.getSafePositiveDouble("bundlePrice", "price", "rupeePrice", "priceInRupees")
@@ -2074,9 +2117,12 @@ object FolderStructureSyncService {
         return TestItem(
             id = primaryId,
             title = title,
+            examName = resolvedExamName,
+            status = resolvedStatus,
             duration = durationDisplay,
             durationMinutes = timeLimitMins,
             timeLimitMinutes = timeLimitMins,
+            durationSeconds = durationSecs,
             questions = qCount,
             totalQuestions = qCount,
             isAttempted = false,

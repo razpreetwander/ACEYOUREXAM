@@ -73,19 +73,30 @@ object GoogleAuthHelper {
     private val _isSigningIn = MutableStateFlow(false)
     val isSigningIn: StateFlow<Boolean> = _isSigningIn.asStateFlow()
 
+    // Increments ONLY when the user explicitly clicks "Logout"
+    private val _explicitLogoutCounter = MutableStateFlow(0L)
+    val explicitLogoutCounter: StateFlow<Long> = _explicitLogoutCounter.asStateFlow()
+
     init {
         try {
             val user = auth?.currentUser
-            _currentUserState.value = user
-            if (user?.email != null) {
-                _signedInEmailState.value = user.email
+            if (user != null) {
+                _currentUserState.value = user
+                if (!user.email.isNullOrBlank()) {
+                    _signedInEmailState.value = user.email
+                }
             }
             auth?.addAuthStateListener { firebaseAuth ->
                 val current = firebaseAuth.currentUser
-                _currentUserState.value = current
-                if (current?.email != null) {
-                    _signedInEmailState.value = current.email
+                if (current != null) {
+                    _currentUserState.value = current
+                    if (!current.email.isNullOrBlank()) {
+                        _signedInEmailState.value = current.email
+                    }
                 }
+                // Note: If current == null due to network drop or token refresh timeout,
+                // do NOT clear _signedInEmailState or kick the user out! Session is only
+                // cleared on explicit signOut() or verified server block.
             }
         } catch (e: Throwable) {
             Log.w(TAG, "FirebaseAuth listener setup error: ${e.message}")
@@ -96,8 +107,13 @@ object GoogleAuthHelper {
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val savedEmail = prefs.getString(KEY_GOOGLE_EMAIL, null)
+                ?: prefs.getString("user_email", null)
+                ?: prefs.getString("last_access_control_email", null)
             val fbEmail = auth?.currentUser?.email
-            _signedInEmailState.value = fbEmail ?: savedEmail
+            val resolvedEmail = fbEmail?.takeIf { it.isNotBlank() } ?: savedEmail?.takeIf { it.isNotBlank() }
+            if (!resolvedEmail.isNullOrBlank()) {
+                _signedInEmailState.value = resolvedEmail
+            }
         } catch (_: Throwable) {}
     }
 
@@ -430,11 +446,13 @@ object GoogleAuthHelper {
                 }
                 _currentUserState.value = null
                 _signedInEmailState.value = null
+                _explicitLogoutCounter.value += 1L
                 repository?.onUserLoggedOut()
                 Toast.makeText(context, "Logged out successfully.", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Log.e(TAG, "Error during sign-out: ${e.message}", e)
                 _signedInEmailState.value = null
+                _explicitLogoutCounter.value += 1L
                 repository?.onUserLoggedOut()
             } finally {
                 onComplete()
