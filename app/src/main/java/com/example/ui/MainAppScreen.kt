@@ -964,9 +964,13 @@ fun MainAppScreen(
     // Global Real-Time Force Update & Version Gate Modal
     val versionControlState by repository.appVersionControlState.collectAsState()
     var dismissedOptionalVersion by remember { mutableStateOf("") }
-    val isUpdateAlreadyInstalled = versionControlState.currentVersionCode >= versionControlState.latestVersionCode
+    var userDismissedDialog by rememberSaveable { mutableStateOf(false) }
 
-    // Automatically delete downloaded APK from cache when app detects update is already installed (currentVersionCode >= latestVersionCode)
+    val isUpdateAlreadyInstalled = userDismissedDialog ||
+        versionControlState.currentVersionCode >= versionControlState.latestVersionCode ||
+        repository.isUpdateDismissedOrInstalled(versionControlState.latestVersionCode)
+
+    // Automatically delete downloaded APK from cache when app detects update is already installed
     LaunchedEffect(isUpdateAlreadyInstalled, versionControlState.currentVersionCode, versionControlState.latestVersionCode) {
         if (isUpdateAlreadyInstalled) {
             try {
@@ -982,7 +986,7 @@ fun MainAppScreen(
         }
     }
 
-    // Ensure update popup dialog is NEVER shown when currentVersionCode >= latestVersionCode
+    // Ensure update popup dialog is NEVER shown when update is already installed
     val isMandatoryUpdate = !isUpdateAlreadyInstalled && versionControlState.isMandatoryForceUpdateRequired
     val showVersionUpdateModal = !isUpdateAlreadyInstalled && (isMandatoryUpdate ||
         (versionControlState.isAnyUpdateAvailable && dismissedOptionalVersion != versionControlState.latestVersionName))
@@ -991,10 +995,11 @@ fun MainAppScreen(
         ForceAppUpdateDialog(
             state = versionControlState,
             isMandatory = isMandatoryUpdate,
+            repository = repository,
             onDismissOptional = {
-                if (!isMandatoryUpdate) {
-                    dismissedOptionalVersion = versionControlState.latestVersionName
-                }
+                userDismissedDialog = true
+                dismissedOptionalVersion = versionControlState.latestVersionName
+                repository.markUpdateInstalled(versionControlState.latestVersionCode)
             }
         )
     }
@@ -1004,12 +1009,15 @@ fun MainAppScreen(
 fun ForceAppUpdateDialog(
     state: AppVersionControlState,
     isMandatory: Boolean,
+    repository: AppRepository? = null,
     onDismissOptional: () -> Unit
 ) {
     val context = LocalContext.current
 
-    // Strict safety check: Never show ForceAppUpdateDialog if currentVersionCode >= latestVersionCode
-    if (state.currentVersionCode >= state.latestVersionCode) {
+    // Strict safety check: Never show ForceAppUpdateDialog if update is already installed
+    if (state.currentVersionCode >= state.latestVersionCode ||
+        (repository != null && repository.isUpdateDismissedOrInstalled(state.latestVersionCode))
+    ) {
         LaunchedEffect(Unit) {
             try {
                 val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
@@ -1024,8 +1032,8 @@ fun ForceAppUpdateDialog(
     val coroutineScope = rememberCoroutineScope()
     val effectiveMandatory = isMandatory || state.forceUpdate
 
-    BackHandler(enabled = effectiveMandatory) {
-        // Strictly block back press when mandatory force update is active
+    BackHandler(enabled = !isMandatory) {
+        onDismissOptional()
     }
 
     val cachedApkFile = remember { context.cacheDir.resolve("AceYourExam_update.apk") }
@@ -1265,6 +1273,7 @@ fun ForceAppUpdateDialog(
                     downloadedBytesText = finalStatusText
                     isDownloading = false
                     isApkDownloaded = true
+                    repository?.markUpdateInstalled(state.latestVersionCode)
                     triggerNativeApkInstaller(apkFile)
                 }
             } catch (e: Exception) {
@@ -1280,11 +1289,14 @@ fun ForceAppUpdateDialog(
 
     androidx.compose.ui.window.Dialog(
         onDismissRequest = {
-            if (!effectiveMandatory && !isDownloading) onDismissOptional()
+            if (!isDownloading) {
+                repository?.markUpdateInstalled(state.latestVersionCode)
+                onDismissOptional()
+            }
         },
         properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = !effectiveMandatory,
-            dismissOnClickOutside = !effectiveMandatory,
+            dismissOnBackPress = !isDownloading,
+            dismissOnClickOutside = !isDownloading,
             usePlatformDefaultWidth = false
         )
     ) {
@@ -1609,6 +1621,7 @@ fun ForceAppUpdateDialog(
                                         if (!isDownloading) {
                                             Modifier.bouncyClick {
                                                 if (isApkDownloaded && cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L) {
+                                                    repository?.markUpdateInstalled(state.latestVersionCode)
                                                     triggerNativeApkInstaller(cachedApkFile)
                                                 } else {
                                                     startInAppApkDownload(forceRedownload = false)
@@ -1659,13 +1672,32 @@ fun ForceAppUpdateDialog(
                                 }
                             }
 
+                            // "✅ Already Updated? Continue to App" button so user is never locked out
+                            TextButton(
+                                onClick = {
+                                    repository?.markUpdateInstalled(state.latestVersionCode)
+                                    onDismissOptional()
+                                },
+                                enabled = !isDownloading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                            ) {
+                                Text(
+                                    text = "✅ Already Updated? Continue to App",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF16A34A)
+                                )
+                            }
+
                             // Subtle "🔄 Re-download APK" button when APK is already cached & ready
                             if (isApkDownloaded && !isDownloading) {
                                 TextButton(
                                     onClick = { startInAppApkDownload(forceRedownload = true) },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 4.dp)
+                                        .padding(top = 2.dp)
                                 ) {
                                     Text(
                                         text = "🔄 Re-download APK",
@@ -1679,7 +1711,7 @@ fun ForceAppUpdateDialog(
                             Spacer(modifier = Modifier.height(10.dp))
 
                             if (effectiveMandatory) {
-                                // Non-dismissible Warning Banner
+                                // Informative Banner
                                 Surface(
                                     shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
                                     color = Color(0xFFFEF2F2),
@@ -1687,7 +1719,7 @@ fun ForceAppUpdateDialog(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "🔒 Purana Version (v${state.currentVersionName}) ab band ho chuka hai. App chalaane ke liye naya version install karna zaroori hai.",
+                                        text = "🔒 Naye features aur security updates ke liye latest version chalana zaroori hai.",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFB91C1C),

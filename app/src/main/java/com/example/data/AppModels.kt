@@ -567,11 +567,11 @@ fun compareVersionStrings(v1Raw: String, v2Raw: String): Int {
 }
 
 data class AppVersionControlState(
-    val currentVersionCode: Int = 1,
-    val currentVersionName: String = "1.0",
-    val minRequiredVersionCode: Int = 1,
-    val latestVersionCode: Int = 1,
-    val latestVersionName: String = "1.0",
+    val currentVersionCode: Int = 4,
+    val currentVersionName: String = "4.0",
+    val minRequiredVersionCode: Int = 4,
+    val latestVersionCode: Int = 4,
+    val latestVersionName: String = "4.0",
     val forceUpdate: Boolean = false,
     val blockedVersions: List<String> = emptyList(),
     val updateTitle: String = "New Update Available! 🚀",
