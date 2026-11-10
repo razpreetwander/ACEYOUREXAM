@@ -5,6 +5,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build Debug APK and AAB
@@ -36,7 +39,9 @@ jobs:
             cp .env.example .env
           fi
 
-          if [ ! -f debug.keystore ]; then
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
             keytool -genkey -v -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -56,6 +61,12 @@ jobs:
       - name: Build Debug AAB
         run: ./gradlew bundleDebug --stacktrace
 
+      - name: Prepare Public Release Assets
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/*.apk release-assets/AceYourExam.apk
+          cp app/build/outputs/apk/debug/*.apk release-assets/AceYourExam-debug.apk
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -67,3 +78,18 @@ jobs:
         with:
           name: AceYourExam-debug-aab
           path: app/build/outputs/bundle/debug/*.aab
+
+      - name: Publish Public Direct-Download Release
+        uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: latest
+          name: "AceYourExam Public Latest Release"
+          body: "Direct public download link for in-app updates. Download AceYourExam.apk below."
+          files: |
+            release-assets/AceYourExam.apk
+            release-assets/AceYourExam-debug.apk
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
