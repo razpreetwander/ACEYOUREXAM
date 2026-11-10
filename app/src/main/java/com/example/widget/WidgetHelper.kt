@@ -42,7 +42,20 @@ object WidgetHelper {
             "streak_count_$activeUid",
             prefs.getInt("${activeUid}_streak_count", prefs.getInt("user_streak", 1))
         ).coerceAtLeast(1)
-        val diamonds = prefs.getInt("user_diamonds", 0)
+        val isGuest = prefs.getBoolean("is_guest_mode", true)
+        val activeEmail = (prefs.getString("google_signed_in_email", null)
+            ?: prefs.getString("user_email", null)
+            ?: prefs.getString("last_access_control_email", null)
+            ?: "").trim().lowercase(Locale.ROOT)
+        val diamonds = if (isGuest) {
+            prefs.getInt("user_diamonds", 0)
+        } else {
+            val byEmail = if (activeEmail.isNotBlank() && activeEmail.contains("@")) {
+                prefs.getInt("diamonds_int_email_$activeEmail", -1)
+            } else -1
+            val byUid = prefs.getInt("diamonds_int_uid_$activeUid", -1)
+            maxOf(0, byEmail, byUid, prefs.getInt("user_diamonds", 0))
+        }
         val todayFocusMinutes = prefs.getInt("today_focus_minutes", 45)
         val isTodayCompleted = prefs.getBoolean("today_checked_in", true)
 

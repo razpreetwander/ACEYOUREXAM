@@ -116,6 +116,9 @@ class AppRepository(private val context: Context) {
             .apply()
         if (uidChanged) {
             reloadScopedStreakForUid(newUid)
+            if (!isRestoringUserSession) {
+                reloadScopedDiamondsForAccount(uid = newUid, email = resolveCurrentEmailKey("", newUid))
+            }
         }
     }
 
@@ -883,11 +886,23 @@ class AppRepository(private val context: Context) {
                 .putFloat("user_diamonds_exact", 0f)
                 .putStringSet("unlocked_dino_char_ids", emptySet())
                 .putInt("user_char_id", 0)
-                .putLong("diamonds_updated_at_ms", System.currentTimeMillis())
+                .putLong("diamonds_updated_at_ms", 0L)
                 .apply()
             0.0
         } else {
-            prefs.getFloat("user_diamonds_exact", prefs.getInt("user_diamonds", 0).toFloat()).toDouble().coerceAtLeast(0.0)
+            val initUid = prefs.getString("local_user_uid", "")?.trim().orEmpty()
+            val initEmail = (prefs.getString("google_signed_in_email", null)
+                ?: prefs.getString("user_email", null)
+                ?: prefs.getString("last_access_control_email", null)
+                ?: "").trim().lowercase(Locale.ROOT)
+            val scopedEmailExact = if (initEmail.isNotBlank() && initEmail.contains("@")) {
+                prefs.getFloat("diamonds_exact_email_$initEmail", -1f).toDouble()
+            } else -1.0
+            val scopedUidExact = if (initUid.isNotBlank()) {
+                prefs.getFloat("diamonds_exact_uid_$initUid", -1f).toDouble()
+            } else -1.0
+            val globalExact = prefs.getFloat("user_diamonds_exact", prefs.getInt("user_diamonds", 0).toFloat()).toDouble()
+            maxOf(0.0, scopedEmailExact, scopedUidExact, globalExact)
         }
     )
 
@@ -895,6 +910,178 @@ class AppRepository(private val context: Context) {
     private val _userDiamonds = MutableStateFlow(_userDiamondsExact.value.toInt().coerceAtLeast(0))
     val userDiamonds: StateFlow<Int> = _userDiamonds.asStateFlow()
     @Volatile private var lastLocalDiamondMutationMs: Long = 0L
+    @Volatile private var isRestoringUserSession: Boolean = false
+
+    private fun diamondsExactUidKey(uid: String): String = "diamonds_exact_uid_${uid.trim()}"
+    private fun diamondsIntUidKey(uid: String): String = "diamonds_int_uid_${uid.trim()}"
+    private fun diamondsTsUidKey(uid: String): String = "diamonds_ts_uid_${uid.trim()}"
+    private fun diamondsSpentZeroUidKey(uid: String): String = "diamonds_spent_zero_uid_${uid.trim()}"
+
+    private fun diamondsExactEmailKey(email: String): String = "diamonds_exact_email_${email.trim().lowercase(Locale.ROOT)}"
+    private fun diamondsIntEmailKey(email: String): String = "diamonds_int_email_${email.trim().lowercase(Locale.ROOT)}"
+    private fun diamondsTsEmailKey(email: String): String = "diamonds_ts_email_${email.trim().lowercase(Locale.ROOT)}"
+    private fun diamondsSpentZeroEmailKey(email: String): String = "diamonds_spent_zero_email_${email.trim().lowercase(Locale.ROOT)}"
+
+    private fun saveScopedDiamondsState(
+        exact: Double,
+        updatedAtMs: Long = System.currentTimeMillis(),
+        uid: String = getEffectiveUserId(),
+        email: String = resolveCurrentEmailKey(),
+        spentToZero: Boolean = false
+    ) {
+        val cleanExact = exact.coerceAtLeast(0.0)
+        val cleanInt = cleanExact.toInt().coerceAtLeast(0)
+        _userDiamondsExact.value = cleanExact
+        _userDiamonds.value = cleanInt
+
+        val cleanUid = uid.trim()
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        val editor = prefs.edit()
+            .putFloat("user_diamonds_exact", cleanExact.toFloat())
+            .putInt("user_diamonds", cleanInt)
+            .putLong("diamonds_updated_at_ms", updatedAtMs)
+
+        if (cleanUid.isNotBlank() && (cleanExact > 0.0 || spentToZero || !prefs.contains(diamondsExactUidKey(cleanUid)))) {
+            editor.putFloat(diamondsExactUidKey(cleanUid), cleanExact.toFloat())
+                .putInt(diamondsIntUidKey(cleanUid), cleanInt)
+                .putLong(diamondsTsUidKey(cleanUid), updatedAtMs)
+                .putBoolean(diamondsSpentZeroUidKey(cleanUid), spentToZero && cleanInt == 0)
+        }
+        if (isValidRealEmail(cleanEmail) && (cleanExact > 0.0 || spentToZero || !prefs.contains(diamondsExactEmailKey(cleanEmail)))) {
+            editor.putFloat(diamondsExactEmailKey(cleanEmail), cleanExact.toFloat())
+                .putInt(diamondsIntEmailKey(cleanEmail), cleanInt)
+                .putLong(diamondsTsEmailKey(cleanEmail), updatedAtMs)
+                .putBoolean(diamondsSpentZeroEmailKey(cleanEmail), spentToZero && cleanInt == 0)
+        }
+        editor.apply()
+    }
+
+    private fun readScopedDiamondsExact(uid: String = getEffectiveUserId(), email: String = resolveCurrentEmailKey()): Double {
+        val cleanUid = uid.trim()
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        val emailExact = if (isValidRealEmail(cleanEmail) && prefs.contains(diamondsExactEmailKey(cleanEmail))) {
+            prefs.getFloat(diamondsExactEmailKey(cleanEmail), 0f).toDouble().coerceAtLeast(0.0)
+        } else -1.0
+        val uidExact = if (cleanUid.isNotBlank() && prefs.contains(diamondsExactUidKey(cleanUid))) {
+            prefs.getFloat(diamondsExactUidKey(cleanUid), 0f).toDouble().coerceAtLeast(0.0)
+        } else -1.0
+        return maxOf(0.0, emailExact, uidExact)
+    }
+
+    private fun readScopedDiamondsUpdatedAt(uid: String = getEffectiveUserId(), email: String = resolveCurrentEmailKey()): Long {
+        val cleanUid = uid.trim()
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        val emailTs = if (isValidRealEmail(cleanEmail)) prefs.getLong(diamondsTsEmailKey(cleanEmail), 0L) else 0L
+        val uidTs = if (cleanUid.isNotBlank()) prefs.getLong(diamondsTsUidKey(cleanUid), 0L) else 0L
+        return maxOf(emailTs, uidTs, prefs.getLong("diamonds_updated_at_ms", 0L))
+    }
+
+    private fun wasScopedDiamondsSpentToZero(uid: String = getEffectiveUserId(), email: String = resolveCurrentEmailKey()): Boolean {
+        val cleanUid = uid.trim()
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        val byEmail = isValidRealEmail(cleanEmail) && prefs.getBoolean(diamondsSpentZeroEmailKey(cleanEmail), false)
+        val byUid = cleanUid.isNotBlank() && prefs.getBoolean(diamondsSpentZeroUidKey(cleanUid), false)
+        return byEmail || byUid
+    }
+
+    private fun reloadScopedDiamondsForAccount(uid: String, email: String) {
+        val scopedExact = readScopedDiamondsExact(uid = uid, email = email)
+        val scopedTs = readScopedDiamondsUpdatedAt(uid = uid, email = email)
+        if (scopedExact > 0.0) {
+            _userDiamondsExact.value = scopedExact
+            _userDiamonds.value = scopedExact.toInt().coerceAtLeast(0)
+            prefs.edit()
+                .putFloat("user_diamonds_exact", scopedExact.toFloat())
+                .putInt("user_diamonds", _userDiamonds.value)
+                .putLong("diamonds_updated_at_ms", scopedTs)
+                .apply()
+            com.example.widget.WidgetHelper.updateAllWidgets(context)
+        }
+    }
+
+    private fun parseDocDiamondsExact(doc: DocumentSnapshot?): Double? {
+        if (doc == null || !doc.exists()) return null
+        val rawExact = doc.get("diamondsExact")
+        val rawInt = doc.get("diamonds") ?: doc.get("coins")
+        val exactVal: Double? = when (rawExact) {
+            is Number -> rawExact.toDouble()
+            is String -> rawExact.trim().toDoubleOrNull()
+            else -> null
+        }
+        val intVal: Double? = when (rawInt) {
+            is Number -> rawInt.toDouble()
+            is String -> rawInt.trim().toDoubleOrNull()
+            else -> null
+        }
+        if (exactVal == null && intVal == null) return null
+        return maxOf(exactVal ?: 0.0, intVal ?: 0.0).coerceAtLeast(0.0)
+    }
+
+    /**
+     * Resolves an existing user's diamond balance across Firestore (`users/{uid}`, `students/{uid}`,
+     * `user_access_control/{email}`) and scoped device preferences so logging out and logging back in
+     * with the same Gmail ID / UID ALWAYS restores the user's true diamond balance (e.g. 100 💎),
+     * while brand-new users with no prior balance start at 0 💎.
+     */
+    private fun resolveRestoredDiamonds(
+        uid: String,
+        email: String,
+        vararg docs: DocumentSnapshot?
+    ): Pair<Double, Long> {
+        val existingDocs = docs.filterNotNull().filter { it.exists() }
+        if (existingDocs.any { it.getBoolean("adminResetDiamonds") == true }) {
+            val resetTs = existingDocs.maxOfOrNull { it.getLong("diamondsUpdatedAt") ?: 0L } ?: System.currentTimeMillis()
+            return 0.0 to resetTs
+        }
+
+        val scopedLocalExact = readScopedDiamondsExact(uid = uid, email = email)
+        val scopedLocalTs = readScopedDiamondsUpdatedAt(uid = uid, email = email)
+        val spentToZeroLocally = wasScopedDiamondsSpentToZero(uid = uid, email = email)
+
+        data class DiamondCandidate(val exact: Double, val updatedAt: Long, val spentToZero: Boolean)
+        val candidates = mutableListOf<DiamondCandidate>()
+
+        for (d in existingDocs) {
+            val dExact = parseDocDiamondsExact(d) ?: continue
+            val dTs = d.getLong("diamondsUpdatedAt") ?: d.getLong("updatedAt") ?: 0L
+            val dSpentZero = d.getBoolean("diamondsSpentToZero") == true
+            candidates.add(DiamondCandidate(dExact, dTs, dSpentZero))
+        }
+
+        if (scopedLocalExact > 0.0 || (spentToZeroLocally && scopedLocalTs > 0L)) {
+            candidates.add(DiamondCandidate(scopedLocalExact, scopedLocalTs, spentToZeroLocally))
+        }
+
+        if (candidates.isEmpty()) {
+            return 0.0 to System.currentTimeMillis()
+        }
+
+        val positiveCandidates = candidates.filter { it.exact > 0.0 }
+        if (positiveCandidates.isEmpty()) {
+            val maxTs = candidates.maxOfOrNull { it.updatedAt } ?: System.currentTimeMillis()
+            return 0.0 to maxTs
+        }
+
+        // Check if user explicitly spent their diamonds down to 0 more recently than the highest positive timestamp
+        val latestPositiveByTs = positiveCandidates.maxWithOrNull(compareBy<DiamondCandidate> { it.updatedAt }.thenBy { it.exact })!!
+        val explicitZeroSpendAfterPositive = candidates.any {
+            it.exact == 0.0 && it.spentToZero && it.updatedAt > latestPositiveByTs.updatedAt && latestPositiveByTs.updatedAt > 0L
+        }
+        if (explicitZeroSpendAfterPositive) {
+            val zeroTs = candidates.filter { it.exact == 0.0 && it.spentToZero }.maxOf { it.updatedAt }
+            return 0.0 to zeroTs
+        }
+
+        // If any candidate has a positive balance, pick the one with the newest timestamp, or highest positive value if timestamps are 0/equal
+        val bestPositive = if (positiveCandidates.any { it.updatedAt > 0L }) {
+            val maxPositiveExact = positiveCandidates.maxOf { it.exact }
+            // If a stale 0 or partial doc had an older/equal timestamp, ensure we never lose earned/purchased diamonds
+            maxOf(latestPositiveByTs.exact, maxPositiveExact) to maxOf(latestPositiveByTs.updatedAt, System.currentTimeMillis())
+        } else {
+            positiveCandidates.maxOf { it.exact } to System.currentTimeMillis()
+        }
+        return bestPositive
+    }
 
     /**
      * Purchases a Dino character (Dino Explorer, Dino Scholar, Dino Hero, Dino Champ) using Diamonds.
@@ -916,19 +1103,19 @@ class AppRepository(private val context: Context) {
         val newInt = newExact.toInt().coerceAtLeast(0)
         val newUnlocked = _unlockedDinoCharIds.value + charId
 
-        _userDiamondsExact.value = newExact
-        _userDiamonds.value = newInt
         _unlockedDinoCharIds.value = newUnlocked
         _userCharId.value = charId
         _userPoseIndex.value = initialPoseIndex
 
+        saveScopedDiamondsState(
+            exact = newExact,
+            updatedAtMs = nowMs,
+            spentToZero = (newInt == 0)
+        )
         prefs.edit()
-            .putFloat("user_diamonds_exact", newExact.toFloat())
-            .putInt("user_diamonds", newInt)
             .putStringSet("unlocked_dino_char_ids", newUnlocked.map { it.toString() }.toSet())
             .putInt("user_char_id", charId)
             .putInt("user_pose_index", initialPoseIndex)
-            .putLong("diamonds_updated_at_ms", nowMs)
             .apply()
 
         com.example.widget.WidgetHelper.updateAllWidgets(context)
@@ -944,13 +1131,11 @@ class AppRepository(private val context: Context) {
         val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
         val newExact = (baseExact - amount.toDouble()).coerceAtLeast(0.0)
         val newInt = newExact.toInt().coerceAtLeast(0)
-        _userDiamondsExact.value = newExact
-        _userDiamonds.value = newInt
-        prefs.edit()
-            .putFloat("user_diamonds_exact", newExact.toFloat())
-            .putInt("user_diamonds", newInt)
-            .putLong("diamonds_updated_at_ms", nowMs)
-            .apply()
+        saveScopedDiamondsState(
+            exact = newExact,
+            updatedAtMs = nowMs,
+            spentToZero = (newInt == 0)
+        )
         syncUserDataToFirestore()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
         return true
@@ -2133,8 +2318,8 @@ class AppRepository(private val context: Context) {
     fun syncUserDataToFirestore() {
         repoScope.launch(Dispatchers.IO) {
             try {
-                // Never sync or overwrite if blocked by Admin
-                if (_accessControlState.value.isBlockedFromApp()) return@launch
+                // Never sync or overwrite if blocked by Admin or while restoring an existing user's session on login!
+                if (_accessControlState.value.isBlockedFromApp() || isRestoringUserSession) return@launch
 
                 val cleanHandle = _userHandle.value.trim()
                 val email = resolveCurrentEmailKey()
@@ -2162,6 +2347,20 @@ class AppRepository(private val context: Context) {
                 val numericUid = uid.toLongOrNull() ?: 1L
                 setSequentialUid(numericUid)
 
+                // Safeguard: If in-memory diamonds is 0 (e.g., right after login) but scoped prefs for this UID/email has > 0
+                // and user did NOT spend down to 0, restore the scoped balance before syncing so we NEVER overwrite cloud diamonds with 0!
+                if (_userDiamonds.value == 0 && !wasScopedDiamondsSpentToZero(uid, email)) {
+                    val savedScopedExact = readScopedDiamondsExact(uid, email)
+                    if (savedScopedExact > 0.0) {
+                        saveScopedDiamondsState(
+                            exact = savedScopedExact,
+                            updatedAtMs = readScopedDiamondsUpdatedAt(uid, email).takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            uid = uid,
+                            email = email
+                        )
+                    }
+                }
+
                 val allAttempts = _testAttempts.value.filter { !it.isSuspectedCheat }
                 val totalTestPointsInt = allAttempts.sumOf { (it.totalQuestions * 25.0) / 100.0 }.toInt()
                 val totalQuestionsCount = allAttempts.sumOf { it.totalQuestions }
@@ -2173,7 +2372,7 @@ class AppRepository(private val context: Context) {
 
                 val myBlockedSet = prefs.getStringSet("blocked_users_set_$uid", emptySet()) ?: emptySet()
                 val nowMs = System.currentTimeMillis()
-                val diamondsUpdatedAtMs = prefs.getLong("diamonds_updated_at_ms", nowMs)
+                val diamondsUpdatedAtMs = readScopedDiamondsUpdatedAt(uid, email).takeIf { it > 0L } ?: nowMs
 
                 val docData = hashMapOf<String, Any>(
                     "uid" to uid,
@@ -2198,6 +2397,7 @@ class AppRepository(private val context: Context) {
                     "dailyNotes" to _dailyNotes.value,
                     "diamonds" to _userDiamonds.value,
                     "diamondsExact" to _userDiamondsExact.value,
+                    "diamondsSpentToZero" to wasScopedDiamondsSpentToZero(uid, email),
                     "diamondsV3Reset" to true,
                     "diamondsUpdatedAt" to diamondsUpdatedAtMs,
                     "unlockedDinoChars" to _unlockedDinoCharIds.value.toList(),
@@ -2445,47 +2645,48 @@ class AppRepository(private val context: Context) {
                     }
 
                     val remoteDiamondsUpdatedAt = snapshot.getLong("diamondsUpdatedAt") ?: 0L
-                    val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
-                    val rawDiamondsExact = snapshot.get("diamondsExact")
-                    val rawDiamonds = snapshot.get("diamonds")
-                    val parsedDiamondsExact: Double? = when (rawDiamondsExact) {
-                        is Number -> rawDiamondsExact.toDouble()
-                        is String -> rawDiamondsExact.toDoubleOrNull()
-                        else -> null
-                    } ?: when (rawDiamonds) {
-                        is Number -> rawDiamonds.toDouble()
-                        is String -> rawDiamonds.toDoubleOrNull()
-                        else -> null
-                    }
+                    val localDiamondsUpdatedAt = readScopedDiamondsUpdatedAt(uid, emailKey)
+                    val parsedDiamondsExact = parseDocDiamondsExact(snapshot)
 
                     if (parsedDiamondsExact != null && parsedDiamondsExact >= 0.0) {
                         val nowSnapMs = System.currentTimeMillis()
                         val inLocalMutationCooldown = (nowSnapMs - lastLocalDiamondMutationMs) < 5000L &&
                             remoteDiamondsUpdatedAt < lastLocalDiamondMutationMs
                         val adminExplicitReset = snapshot.getBoolean("adminResetDiamonds") == true
+                        val remoteSpentToZero = snapshot.getBoolean("diamondsSpentToZero") == true
                         if (!inLocalMutationCooldown) {
                             val cleanExact = parsedDiamondsExact.coerceAtLeast(0.0)
                             val cleanInt = cleanExact.toInt()
-                            // Never let a stale remote 0 overwrite a positive local balance unless remote timestamp is strictly newer or Admin explicitly reset it
+                            // Never let a stale remote 0 overwrite a positive local balance unless Admin explicitly reset it or user spent to zero with newer timestamp
                             val isStaleZeroOverwrite = cleanInt == 0 &&
                                 _userDiamonds.value > 0 &&
-                                remoteDiamondsUpdatedAt <= localDiamondsUpdatedAt &&
-                                !adminExplicitReset
+                                !adminExplicitReset &&
+                                !(remoteSpentToZero && remoteDiamondsUpdatedAt > localDiamondsUpdatedAt)
                             val shouldAcceptRemote = !isStaleZeroOverwrite && (
-                                remoteDiamondsUpdatedAt > localDiamondsUpdatedAt ||
-                                    localDiamondsUpdatedAt == 0L ||
-                                    (_userDiamonds.value == 0 && cleanInt > 0)
+                                (_userDiamonds.value == 0 && cleanInt > 0 && !wasScopedDiamondsSpentToZero(uid, emailKey)) ||
+                                    (cleanInt > _userDiamonds.value && remoteDiamondsUpdatedAt >= localDiamondsUpdatedAt) ||
+                                    (remoteDiamondsUpdatedAt > localDiamondsUpdatedAt && (cleanInt > 0 || remoteSpentToZero || adminExplicitReset))
                                 )
                             if (shouldAcceptRemote && (cleanInt != _userDiamonds.value || Math.abs(cleanExact - _userDiamondsExact.value) >= 0.01)) {
-                                _userDiamondsExact.value = cleanExact
-                                _userDiamonds.value = cleanInt
-                                val effectiveTs = if (remoteDiamondsUpdatedAt > 0L) remoteDiamondsUpdatedAt else localDiamondsUpdatedAt
-                                prefs.edit()
-                                    .putFloat("user_diamonds_exact", cleanExact.toFloat())
-                                    .putInt("user_diamonds", cleanInt)
-                                    .putLong("diamonds_updated_at_ms", effectiveTs)
-                                    .apply()
+                                val effectiveTs = if (remoteDiamondsUpdatedAt > 0L) remoteDiamondsUpdatedAt else maxOf(localDiamondsUpdatedAt, nowSnapMs)
+                                saveScopedDiamondsState(
+                                    exact = cleanExact,
+                                    updatedAtMs = effectiveTs,
+                                    uid = uid,
+                                    email = emailKey,
+                                    spentToZero = (cleanInt == 0 && (remoteSpentToZero || adminExplicitReset))
+                                )
                                 com.example.widget.WidgetHelper.updateAllWidgets(context)
+                            } else if (_userDiamonds.value > 0 && cleanInt == 0 && !adminExplicitReset && !remoteSpentToZero) {
+                                // Repair remote doc if it accidentally had 0 while user has positive balance
+                                val repairTs = maxOf(localDiamondsUpdatedAt, nowSnapMs)
+                                val repairMap = mapOf(
+                                    "diamonds" to _userDiamonds.value,
+                                    "diamondsExact" to _userDiamondsExact.value,
+                                    "diamondsUpdatedAt" to repairTs
+                                )
+                                db.collection("users").document(uid).set(repairMap, SetOptions.merge())
+                                db.collection("students").document(uid).set(repairMap, SetOptions.merge())
                             }
                         }
                     }
@@ -2765,6 +2966,7 @@ class AppRepository(private val context: Context) {
         onComplete: (() -> Unit)? = null
     ) {
         val email = (user.email ?: "").trim().lowercase(Locale.ROOT)
+        isRestoringUserSession = true
         _isGuestMode.value = false
         val editor = prefs.edit()
             .putBoolean("is_guest_mode", false)
@@ -2776,6 +2978,11 @@ class AppRepository(private val context: Context) {
         }
         editor.apply()
         _isPasskeyVerified.value = true
+
+        // Immediately restore any locally saved scoped diamonds for this email so UI has 0ms lag
+        if (isValidRealEmail(email)) {
+            reloadScopedDiamondsForAccount(uid = "", email = email)
+        }
 
         val cleanCandidate = fallbackHandle.removePrefix("@").trim().replace("\\s+".toRegex(), "_").lowercase()
         val immediateHandle = if (cleanCandidate.isNotBlank()) "@$cleanCandidate" else "@student"
@@ -2794,49 +3001,74 @@ class AppRepository(private val context: Context) {
                 )
                 val numericUid = uid.toLongOrNull() ?: 1L
                 reloadScopedStreakForUid(uid)
+                reloadScopedDiamondsForAccount(uid = uid, email = email)
 
                 val doc = try {
                     db.collection("users").document(uid).get().await()
                 } catch (_: Exception) { null }
+                val studentDoc = try {
+                    db.collection("students").document(uid).get().await()
+                } catch (_: Exception) { null }
+                val uacDoc = if (isValidRealEmail(email)) {
+                    try {
+                        db.collection("user_access_control").document(email).get().await()
+                    } catch (_: Exception) { null }
+                } else null
 
-                if (doc != null && doc.exists()) {
-                    val existingName = doc.getString("name")?.takeIf { it.isNotBlank() } ?: displayName
-                    val existingHandle = doc.getString("handle")?.takeIf { it.isNotBlank() } ?: immediateHandle
+                val hasExistingAccount = (doc != null && doc.exists()) ||
+                    (studentDoc != null && studentDoc.exists()) ||
+                    (uacDoc != null && uacDoc.exists())
+
+                if (hasExistingAccount) {
+                    val primaryDoc = doc?.takeIf { it.exists() } ?: studentDoc?.takeIf { it.exists() } ?: uacDoc!!
+                    val existingName = primaryDoc.getString("name")?.takeIf { it.isNotBlank() } ?: displayName
+                    val existingHandle = primaryDoc.getString("handle")?.takeIf { it.isNotBlank() } ?: immediateHandle
                     setUserName(existingName)
                     setUserHandle(existingHandle)
 
-                    val existingPasskey = doc.getString("passkey") ?: ""
+                    val existingPasskey = primaryDoc.getString("passkey") ?: ""
                     if (existingPasskey.isNotBlank()) {
                         _passkey.value = existingPasskey
                         prefs.edit().putString("passkey", existingPasskey).apply()
                     }
 
-                    val existingGoal = doc.getString("targetExam")
+                    val existingGoal = primaryDoc.getString("targetExam")
                     if (!existingGoal.isNullOrBlank()) {
                         _userGoal.value = existingGoal
                         prefs.edit().putString("user_goal", existingGoal).apply()
                     }
 
-                    val remoteRestDates = (doc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
-                    val remoteStreakDates = (doc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                    // Restore existing user's diamonds FIRST before recordDailyLogin() or any Firestore merge!
+                    val (restoredExact, restoredTs) = resolveRestoredDiamonds(uid, email, doc, studentDoc, uacDoc)
+                    saveScopedDiamondsState(
+                        exact = restoredExact,
+                        updatedAtMs = restoredTs,
+                        uid = uid,
+                        email = email,
+                        spentToZero = (restoredExact == 0.0 && wasScopedDiamondsSpentToZero(uid, email))
+                    )
+                    com.example.widget.WidgetHelper.updateAllWidgets(context)
+
+                    val remoteRestDates = (primaryDoc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                    val remoteStreakDates = (primaryDoc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
                     val mergedRest = readScopedRestDates(uid) + remoteRestDates
                     val mergedDates = readScopedStreakDates(uid) + remoteStreakDates
                     _restDates.value = mergedRest
                     _streakDates.value = mergedDates
 
-                    val remoteProtectors = doc.getLong("streakProtectorCount")?.toInt()
+                    val remoteProtectors = primaryDoc.getLong("streakProtectorCount")?.toInt()
                         ?: readScopedProtectorCount(uid)
                     _streakProtectorCount.value = remoteProtectors.coerceAtLeast(0)
 
-                    val existingStreak = (doc.getLong("streak")?.toInt() ?: readScopedStreakCount(uid)).coerceAtLeast(1)
+                    val existingStreak = (primaryDoc.getLong("streak")?.toInt() ?: readScopedStreakCount(uid)).coerceAtLeast(1)
                     val existingHighest = maxOf(
-                        (doc.get("highestStreak") as? Number)?.toInt()
-                            ?: (doc.get("bestStreak") as? Number)?.toInt()
+                        (primaryDoc.get("highestStreak") as? Number)?.toInt()
+                            ?: (primaryDoc.get("bestStreak") as? Number)?.toInt()
                             ?: existingStreak,
                         existingStreak,
                         readScopedHighestStreak(uid)
                     ).coerceAtLeast(1)
-                    val lastClaimDate = doc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() }
+                    val lastClaimDate = primaryDoc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() }
                         ?: mergedDates.maxOrNull()
                         ?: getScopedLastClaimDate(uid)
 
@@ -2851,31 +3083,11 @@ class AppRepository(private val context: Context) {
                         lastClaimDate = lastClaimDate,
                         protectors = _streakProtectorCount.value
                     )
-                    recordDailyLogin()
-
-                    val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
-                    val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
-                    val existingExact = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
-                    if (existingExact != null && existingExact >= 0.0) {
-                        val cleanExact = existingExact.coerceAtLeast(0.0)
-                        val cleanInt = cleanExact.toInt()
-                        val shouldRestore = (cleanInt > 0 && _userDiamonds.value == 0) ||
-                            (remoteDiamondsUpdatedAt > localDiamondsUpdatedAt && (cleanInt > 0 || _userDiamonds.value == 0))
-                        if (shouldRestore) {
-                            _userDiamondsExact.value = cleanExact
-                            _userDiamonds.value = cleanInt
-                            prefs.edit()
-                                .putFloat("user_diamonds_exact", cleanExact.toFloat())
-                                .putInt("user_diamonds", _userDiamonds.value)
-                                .putLong("diamonds_updated_at_ms", maxOf(remoteDiamondsUpdatedAt, localDiamondsUpdatedAt))
-                                .apply()
-                        }
-                    }
 
                     val todayDateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                    val remoteStudyDate = doc.getString("todayStudyDate") ?: ""
-                    val todayMins = doc.getLong("todayStudyMinutes")?.toInt()
-                    val todaySecs = doc.getLong("todayStudySeconds")?.toInt()
+                    val remoteStudyDate = primaryDoc.getString("todayStudyDate") ?: ""
+                    val todayMins = primaryDoc.getLong("todayStudyMinutes")?.toInt()
+                    val todaySecs = primaryDoc.getLong("todayStudySeconds")?.toInt()
                     if (remoteStudyDate == todayDateKey && todayMins != null) {
                         val candidateSecs = todaySecs ?: (todayMins * 60)
                         if (candidateSecs > _todayStudySeconds.value) {
@@ -2889,11 +3101,14 @@ class AppRepository(private val context: Context) {
                         }
                     }
 
-                    val subMins = doc.get("subjectMinutes") as? Map<String, Any>
+                    val subMins = primaryDoc.get("subjectMinutes") as? Map<String, Any>
                     if (subMins != null) {
                         val converted = subMins.mapValues { (_, v) -> (v as? Number)?.toInt() ?: 0 }
                         _subjectMinutesMap.value = converted
                     }
+
+                    isRestoringUserSession = false
+                    recordDailyLogin()
 
                     val mergeData = hashMapOf<String, Any>(
                         "uid" to uid,
@@ -2907,6 +3122,9 @@ class AppRepository(private val context: Context) {
                         "name" to existingName,
                         "displayName" to existingName,
                         "handle" to existingHandle,
+                        "diamonds" to _userDiamonds.value,
+                        "diamondsExact" to _userDiamondsExact.value,
+                        "diamondsUpdatedAt" to restoredTs,
                         "isOnline" to true,
                         "isLoggedIn" to true,
                         "aceYourExamLoggedIn" to true,
@@ -2915,6 +3133,9 @@ class AppRepository(private val context: Context) {
                     )
                     db.collection("users").document(uid).set(mergeData, SetOptions.merge())
                     db.collection("students").document(uid).set(mergeData, SetOptions.merge())
+                    if (isValidRealEmail(email)) {
+                        db.collection("user_access_control").document(email).set(mergeData, SetOptions.merge())
+                    }
                 } else {
                     val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                     _userStreak.value = 1
@@ -2931,6 +3152,19 @@ class AppRepository(private val context: Context) {
                         lastClaimDate = todayStr,
                         protectors = 1
                     )
+                    // Check if this email/uid had any locally saved scoped diamonds on this device; otherwise brand-new user starts at 0 💎
+                    val initialScopedExact = readScopedDiamondsExact(uid = uid, email = email)
+                    val initialInt = initialScopedExact.toInt().coerceAtLeast(0)
+                    val nowMs = System.currentTimeMillis()
+                    saveScopedDiamondsState(
+                        exact = initialScopedExact,
+                        updatedAtMs = nowMs,
+                        uid = uid,
+                        email = email,
+                        spentToZero = false
+                    )
+                    isRestoringUserSession = false
+
                     val userDoc = hashMapOf<String, Any>(
                         "uid" to uid,
                         "userId" to uid,
@@ -2953,10 +3187,10 @@ class AppRepository(private val context: Context) {
                         "lastStreakClaimDate" to todayStr,
                         "restDates" to emptyList<String>(),
                         "streakProtectorCount" to 1,
-                        "diamonds" to 0,
-                        "diamondsExact" to 0.0,
+                        "diamonds" to initialInt,
+                        "diamondsExact" to initialScopedExact,
                         "diamondsV3Reset" to true,
-                        "diamondsUpdatedAt" to System.currentTimeMillis(),
+                        "diamondsUpdatedAt" to nowMs,
                         "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
                         "todayStudyMinutes" to _todayStudyMinutes.value,
                         "subjectMinutes" to _subjectMinutesMap.value,
@@ -2965,15 +3199,8 @@ class AppRepository(private val context: Context) {
                         "aceYourExamLoggedIn" to true,
                         "lastActive" to Timestamp.now(),
                         "createdAt" to Timestamp.now(),
-                        "updatedAt" to System.currentTimeMillis()
+                        "updatedAt" to nowMs
                     )
-                    _userDiamondsExact.value = 0.0
-                    _userDiamonds.value = 0
-                    prefs.edit()
-                        .putInt("user_diamonds", 0)
-                        .putFloat("user_diamonds_exact", 0f)
-                        .putLong("diamonds_updated_at_ms", System.currentTimeMillis())
-                        .apply()
                     com.example.widget.WidgetHelper.updateAllWidgets(context)
                     db.collection("users").document(uid).set(userDoc, SetOptions.merge())
                     db.collection("students").document(uid).set(userDoc, SetOptions.merge())
@@ -2990,6 +3217,8 @@ class AppRepository(private val context: Context) {
                 )
             } catch (e: Exception) {
                 android.util.Log.w("AppRepository", "Background profile sync notice: ${e.message}")
+            } finally {
+                isRestoringUserSession = false
             }
         }
     }
@@ -3006,6 +3235,7 @@ class AppRepository(private val context: Context) {
         onComplete: (() -> Unit)? = null
     ) {
         val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        isRestoringUserSession = true
         _isGuestMode.value = false
         val editor = prefs.edit().putBoolean("is_guest_mode", false)
         if (isValidRealEmail(cleanEmail)) {
@@ -3015,6 +3245,11 @@ class AppRepository(private val context: Context) {
         }
         editor.apply()
         _isPasskeyVerified.value = true
+
+        // Immediately restore any locally saved scoped diamonds for this email so UI has 0ms lag
+        if (isValidRealEmail(cleanEmail)) {
+            reloadScopedDiamondsForAccount(uid = preferredUid.orEmpty(), email = cleanEmail)
+        }
 
         val cleanCandidate = fallbackHandle.removePrefix("@").trim().replace("\\s+".toRegex(), "_").lowercase(Locale.ROOT)
         val immediateHandle = if (cleanCandidate.isNotBlank()) "@$cleanCandidate" else "@student"
@@ -3033,49 +3268,74 @@ class AppRepository(private val context: Context) {
                 )
                 val numericUid = uid.toLongOrNull() ?: 1L
                 reloadScopedStreakForUid(uid)
+                reloadScopedDiamondsForAccount(uid = uid, email = cleanEmail)
 
                 val doc = try {
                     db.collection("users").document(uid).get().await()
                 } catch (_: Exception) { null }
+                val studentDoc = try {
+                    db.collection("students").document(uid).get().await()
+                } catch (_: Exception) { null }
+                val uacDoc = if (isValidRealEmail(cleanEmail)) {
+                    try {
+                        db.collection("user_access_control").document(cleanEmail).get().await()
+                    } catch (_: Exception) { null }
+                } else null
 
-                if (doc != null && doc.exists()) {
-                    val existingName = doc.getString("name")?.takeIf { it.isNotBlank() } ?: displayName
-                    val existingHandle = doc.getString("handle")?.takeIf { it.isNotBlank() } ?: immediateHandle
+                val hasExistingAccount = (doc != null && doc.exists()) ||
+                    (studentDoc != null && studentDoc.exists()) ||
+                    (uacDoc != null && uacDoc.exists())
+
+                if (hasExistingAccount) {
+                    val primaryDoc = doc?.takeIf { it.exists() } ?: studentDoc?.takeIf { it.exists() } ?: uacDoc!!
+                    val existingName = primaryDoc.getString("name")?.takeIf { it.isNotBlank() } ?: displayName
+                    val existingHandle = primaryDoc.getString("handle")?.takeIf { it.isNotBlank() } ?: immediateHandle
                     setUserName(existingName)
                     setUserHandle(existingHandle)
 
-                    val existingPasskey = doc.getString("passkey") ?: ""
+                    val existingPasskey = primaryDoc.getString("passkey") ?: ""
                     if (existingPasskey.isNotBlank()) {
                         _passkey.value = existingPasskey
                         prefs.edit().putString("passkey", existingPasskey).apply()
                     }
 
-                    val existingGoal = doc.getString("targetExam")
+                    val existingGoal = primaryDoc.getString("targetExam")
                     if (!existingGoal.isNullOrBlank()) {
                         _userGoal.value = existingGoal
                         prefs.edit().putString("user_goal", existingGoal).apply()
                     }
 
-                    val remoteRestDates = (doc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
-                    val remoteStreakDates = (doc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                    // Restore existing user's diamonds FIRST before recordDailyLogin() or any Firestore merge!
+                    val (restoredExact, restoredTs) = resolveRestoredDiamonds(uid, cleanEmail, doc, studentDoc, uacDoc)
+                    saveScopedDiamondsState(
+                        exact = restoredExact,
+                        updatedAtMs = restoredTs,
+                        uid = uid,
+                        email = cleanEmail,
+                        spentToZero = (restoredExact == 0.0 && wasScopedDiamondsSpentToZero(uid, cleanEmail))
+                    )
+                    com.example.widget.WidgetHelper.updateAllWidgets(context)
+
+                    val remoteRestDates = (primaryDoc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                    val remoteStreakDates = (primaryDoc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
                     val mergedRest = readScopedRestDates(uid) + remoteRestDates
                     val mergedDates = readScopedStreakDates(uid) + remoteStreakDates
                     _restDates.value = mergedRest
                     _streakDates.value = mergedDates
 
-                    val remoteProtectors = doc.getLong("streakProtectorCount")?.toInt()
+                    val remoteProtectors = primaryDoc.getLong("streakProtectorCount")?.toInt()
                         ?: readScopedProtectorCount(uid)
                     _streakProtectorCount.value = remoteProtectors.coerceAtLeast(0)
 
-                    val existingStreak = (doc.getLong("streak")?.toInt() ?: readScopedStreakCount(uid)).coerceAtLeast(1)
+                    val existingStreak = (primaryDoc.getLong("streak")?.toInt() ?: readScopedStreakCount(uid)).coerceAtLeast(1)
                     val existingHighest = maxOf(
-                        (doc.get("highestStreak") as? Number)?.toInt()
-                            ?: (doc.get("bestStreak") as? Number)?.toInt()
+                        (primaryDoc.get("highestStreak") as? Number)?.toInt()
+                            ?: (primaryDoc.get("bestStreak") as? Number)?.toInt()
                             ?: existingStreak,
                         existingStreak,
                         readScopedHighestStreak(uid)
                     ).coerceAtLeast(1)
-                    val lastClaimDate = doc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() }
+                    val lastClaimDate = primaryDoc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() }
                         ?: mergedDates.maxOrNull()
                         ?: getScopedLastClaimDate(uid)
 
@@ -3090,26 +3350,9 @@ class AppRepository(private val context: Context) {
                         lastClaimDate = lastClaimDate,
                         protectors = _streakProtectorCount.value
                     )
-                    recordDailyLogin()
 
-                    val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
-                    val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
-                    val existingExact = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
-                    if (existingExact != null && existingExact >= 0.0) {
-                        val cleanExact = existingExact.coerceAtLeast(0.0)
-                        val cleanInt = cleanExact.toInt()
-                        val shouldRestore = (cleanInt > 0 && _userDiamonds.value == 0) ||
-                            (remoteDiamondsUpdatedAt > localDiamondsUpdatedAt && (cleanInt > 0 || _userDiamonds.value == 0))
-                        if (shouldRestore) {
-                            _userDiamondsExact.value = cleanExact
-                            _userDiamonds.value = cleanInt
-                            prefs.edit()
-                                .putFloat("user_diamonds_exact", cleanExact.toFloat())
-                                .putInt("user_diamonds", _userDiamonds.value)
-                                .putLong("diamonds_updated_at_ms", maxOf(remoteDiamondsUpdatedAt, localDiamondsUpdatedAt))
-                                .apply()
-                        }
-                    }
+                    isRestoringUserSession = false
+                    recordDailyLogin()
 
                     val mergeData = hashMapOf<String, Any>(
                         "uid" to uid,
@@ -3122,6 +3365,9 @@ class AppRepository(private val context: Context) {
                         "name" to existingName,
                         "displayName" to existingName,
                         "handle" to existingHandle,
+                        "diamonds" to _userDiamonds.value,
+                        "diamondsExact" to _userDiamondsExact.value,
+                        "diamondsUpdatedAt" to restoredTs,
                         "isOnline" to true,
                         "isLoggedIn" to true,
                         "aceYourExamLoggedIn" to true,
@@ -3129,6 +3375,9 @@ class AppRepository(private val context: Context) {
                     )
                     db.collection("users").document(uid).set(mergeData, SetOptions.merge())
                     db.collection("students").document(uid).set(mergeData, SetOptions.merge())
+                    if (isValidRealEmail(cleanEmail)) {
+                        db.collection("user_access_control").document(cleanEmail).set(mergeData, SetOptions.merge())
+                    }
                 } else {
                     val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                     _userStreak.value = 1
@@ -3145,6 +3394,19 @@ class AppRepository(private val context: Context) {
                         lastClaimDate = todayStr,
                         protectors = 1
                     )
+                    // Check if this email/uid had any locally saved scoped diamonds on this device; otherwise brand-new user starts at 0 💎
+                    val initialScopedExact = readScopedDiamondsExact(uid = uid, email = cleanEmail)
+                    val initialInt = initialScopedExact.toInt().coerceAtLeast(0)
+                    val nowMs = System.currentTimeMillis()
+                    saveScopedDiamondsState(
+                        exact = initialScopedExact,
+                        updatedAtMs = nowMs,
+                        uid = uid,
+                        email = cleanEmail,
+                        spentToZero = false
+                    )
+                    isRestoringUserSession = false
+
                     val userDoc = hashMapOf<String, Any>(
                         "uid" to uid,
                         "userId" to uid,
@@ -3166,10 +3428,10 @@ class AppRepository(private val context: Context) {
                         "lastStreakClaimDate" to todayStr,
                         "restDates" to emptyList<String>(),
                         "streakProtectorCount" to 1,
-                        "diamonds" to 0,
-                        "diamondsExact" to 0.0,
+                        "diamonds" to initialInt,
+                        "diamondsExact" to initialScopedExact,
                         "diamondsV3Reset" to true,
-                        "diamondsUpdatedAt" to System.currentTimeMillis(),
+                        "diamondsUpdatedAt" to nowMs,
                         "dailyStudyTargetMinutes" to _dailyStudyTargetMinutes.value,
                         "todayStudyMinutes" to _todayStudyMinutes.value,
                         "subjectMinutes" to _subjectMinutesMap.value,
@@ -3178,15 +3440,8 @@ class AppRepository(private val context: Context) {
                         "aceYourExamLoggedIn" to true,
                         "lastActive" to Timestamp.now(),
                         "createdAt" to Timestamp.now(),
-                        "updatedAt" to System.currentTimeMillis()
+                        "updatedAt" to nowMs
                     )
-                    _userDiamondsExact.value = 0.0
-                    _userDiamonds.value = 0
-                    prefs.edit()
-                        .putInt("user_diamonds", 0)
-                        .putFloat("user_diamonds_exact", 0f)
-                        .putLong("diamonds_updated_at_ms", System.currentTimeMillis())
-                        .apply()
                     com.example.widget.WidgetHelper.updateAllWidgets(context)
                     db.collection("users").document(uid).set(userDoc, SetOptions.merge())
                     db.collection("students").document(uid).set(userDoc, SetOptions.merge())
@@ -3203,15 +3458,31 @@ class AppRepository(private val context: Context) {
                 )
             } catch (e: Exception) {
                 android.util.Log.w("AppRepository", "Background fallback profile sync notice: ${e.message}")
+            } finally {
+                isRestoringUserSession = false
             }
         }
     }
 
     /**
      * Marks session as logged out so UI navigates directly to the Sign-In screen without asking for a passkey.
-     * Ensures any prior diamond balance and in-memory streak StateFlows are cleared so next or new user has zero leakage.
+     * Persists the outgoing user's diamond balance under their scoped UID/Email keys first, then resets
+     * in-memory StateFlows to 0 so a brand-new user starts with 0 diamonds while an existing user logging
+     * back in gets their full diamond balance restored.
      */
     fun onUserLoggedOut() {
+        val currentUid = getEffectiveUserId()
+        val currentEmail = resolveCurrentEmailKey()
+        val currentExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+        if (currentExact > 0.0) {
+            saveScopedDiamondsState(
+                exact = currentExact,
+                updatedAtMs = readScopedDiamondsUpdatedAt(currentUid, currentEmail).takeIf { it > 0L } ?: System.currentTimeMillis(),
+                uid = currentUid,
+                email = currentEmail,
+                spentToZero = false
+            )
+        }
         setUserOnlineStatus(false)
         userDataListenerReg?.remove()
         userDataListenerReg = null
@@ -3438,109 +3709,108 @@ class AppRepository(private val context: Context) {
             ?: doc.getString("uid")?.toLongOrNull()
             ?: doc.getLong("userDigit")
             ?: 1L
-        setSequentialUid(numericId)
-        setUserName(name)
-        setUserHandle("@$clean")
-        val remotePasskey = doc.getString("passkey") ?: ""
-        _passkey.value = remotePasskey
-        prefs.edit().putString("passkey", remotePasskey).apply()
-        _isPasskeyVerified.value = true
-        setIsGuestMode(false)
-        setOnboardingCompleted(true)
-
-        val remoteBio = doc.getString("bio")
-        if (!remoteBio.isNullOrBlank()) {
-            _userBio.value = remoteBio
-            prefs.edit().putString("user_bio", remoteBio).apply()
-        }
-        val remoteCharId = doc.getLong("userCharId")?.toInt()
-        if (remoteCharId != null) {
-            _userCharId.value = remoteCharId
-            prefs.edit().putInt("user_char_id", remoteCharId).apply()
-        }
-        val remotePoseIndex = doc.getLong("userPoseIndex")?.toInt()
-        if (remotePoseIndex != null) {
-            _userPoseIndex.value = remotePoseIndex
-            prefs.edit().putInt("user_pose_index", remotePoseIndex).apply()
-        }
-        val remoteBgTheme = doc.getLong("bgThemeIndex")?.toInt()
-        if (remoteBgTheme != null && remoteBgTheme in 1..6) {
-            _userBgThemeIndex.value = remoteBgTheme
-            prefs.edit().putInt("user_bg_theme_index", remoteBgTheme).apply()
-        }
-        val remoteCropMode = doc.getString("avatarCropMode")
-        if (!remoteCropMode.isNullOrBlank()) {
-            _userAvatarCropMode.value = remoteCropMode
-            prefs.edit().putString("user_avatar_crop_mode", remoteCropMode).apply()
-        }
-
-        val targetExam = doc.getString("targetExam")
-        if (!targetExam.isNullOrBlank()) {
-            _userGoal.value = targetExam
-            prefs.edit().putString("user_goal", targetExam).apply()
-        }
-        val remotePhone = doc.getString("phone") ?: doc.getString("phoneNumber")
-        if (!remotePhone.isNullOrBlank()) {
-            _userPhone.value = remotePhone
-            _isPhoneVerified.value = true
-            prefs.edit()
-                .putString("user_phone", remotePhone)
-                .putBoolean("user_phone_verified", true)
-                .apply()
-        }
-
         val restoredUid = numericId.toString()
-        reloadScopedStreakForUid(restoredUid)
-        val remoteRestDates = (doc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
-        val remoteStreakDates = (doc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
-        val mergedRest = readScopedRestDates(restoredUid) + remoteRestDates
-        val mergedDates = readScopedStreakDates(restoredUid) + remoteStreakDates
-        _restDates.value = mergedRest
-        _streakDates.value = mergedDates
+        isRestoringUserSession = true
+        try {
+            val docEmail = (doc.getString("lowercaseEmail") ?: doc.getString("email") ?: "")
+                .trim().lowercase(Locale.ROOT).takeIf { isValidRealEmail(it) } ?: ""
 
-        val remoteProtectors = doc.getLong("streakProtectorCount")?.toInt()
-            ?: readScopedProtectorCount(restoredUid)
-        _streakProtectorCount.value = remoteProtectors.coerceAtLeast(0)
+            setSequentialUid(numericId)
+            val (restoredExact, restoredTs) = resolveRestoredDiamonds(restoredUid, docEmail, doc)
+            saveScopedDiamondsState(
+                exact = restoredExact,
+                updatedAtMs = restoredTs,
+                uid = restoredUid,
+                email = docEmail,
+                spentToZero = (restoredExact == 0.0 && wasScopedDiamondsSpentToZero(restoredUid, docEmail))
+            )
 
-        val streak = (doc.getLong("streak")?.toInt() ?: readScopedStreakCount(restoredUid)).coerceAtLeast(1)
-        val remoteHighest = maxOf(
-            (doc.get("highestStreak") as? Number)?.toInt()
-                ?: (doc.get("bestStreak") as? Number)?.toInt()
-                ?: streak,
-            streak,
-            readScopedHighestStreak(restoredUid)
-        ).coerceAtLeast(1)
-        _userStreak.value = streak
-        _highestStreak.value = remoteHighest
-        saveScopedStreakState(
-            uid = restoredUid,
-            streak = streak,
-            highest = remoteHighest,
-            dates = mergedDates,
-            restDates = mergedRest,
-            lastClaimDate = doc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() } ?: mergedDates.maxOrNull(),
-            protectors = _streakProtectorCount.value
-        )
-        recordDailyLogin()
+            setUserName(name)
+            setUserHandle("@$clean")
+            val remotePasskey = doc.getString("passkey") ?: ""
+            _passkey.value = remotePasskey
+            prefs.edit().putString("passkey", remotePasskey).apply()
+            _isPasskeyVerified.value = true
+            setIsGuestMode(false)
+            setOnboardingCompleted(true)
 
-        val remoteDiamondsUpdatedAt = doc.getLong("diamondsUpdatedAt") ?: 0L
-        val localDiamondsUpdatedAt = prefs.getLong("diamonds_updated_at_ms", 0L)
-        val diamondsExactVal = doc.getDouble("diamondsExact") ?: doc.getLong("diamonds")?.toDouble()
-        if (diamondsExactVal != null && diamondsExactVal >= 0.0) {
-            val cleanExact = diamondsExactVal.coerceAtLeast(0.0)
-            val cleanInt = cleanExact.toInt()
-            val shouldRestore = (cleanInt > 0 && _userDiamonds.value == 0) ||
-                (remoteDiamondsUpdatedAt > localDiamondsUpdatedAt && (cleanInt > 0 || _userDiamonds.value == 0))
-            if (shouldRestore) {
-                _userDiamondsExact.value = cleanExact
-                _userDiamonds.value = cleanInt
+            val remoteBio = doc.getString("bio")
+            if (!remoteBio.isNullOrBlank()) {
+                _userBio.value = remoteBio
+                prefs.edit().putString("user_bio", remoteBio).apply()
+            }
+            val remoteCharId = doc.getLong("userCharId")?.toInt()
+            if (remoteCharId != null) {
+                _userCharId.value = remoteCharId
+                prefs.edit().putInt("user_char_id", remoteCharId).apply()
+            }
+            val remotePoseIndex = doc.getLong("userPoseIndex")?.toInt()
+            if (remotePoseIndex != null) {
+                _userPoseIndex.value = remotePoseIndex
+                prefs.edit().putInt("user_pose_index", remotePoseIndex).apply()
+            }
+            val remoteBgTheme = doc.getLong("bgThemeIndex")?.toInt()
+            if (remoteBgTheme != null && remoteBgTheme in 1..6) {
+                _userBgThemeIndex.value = remoteBgTheme
+                prefs.edit().putInt("user_bg_theme_index", remoteBgTheme).apply()
+            }
+            val remoteCropMode = doc.getString("avatarCropMode")
+            if (!remoteCropMode.isNullOrBlank()) {
+                _userAvatarCropMode.value = remoteCropMode
+                prefs.edit().putString("user_avatar_crop_mode", remoteCropMode).apply()
+            }
+
+            val targetExam = doc.getString("targetExam")
+            if (!targetExam.isNullOrBlank()) {
+                _userGoal.value = targetExam
+                prefs.edit().putString("user_goal", targetExam).apply()
+            }
+            val remotePhone = doc.getString("phone") ?: doc.getString("phoneNumber")
+            if (!remotePhone.isNullOrBlank()) {
+                _userPhone.value = remotePhone
+                _isPhoneVerified.value = true
                 prefs.edit()
-                    .putFloat("user_diamonds_exact", cleanExact.toFloat())
-                    .putInt("user_diamonds", _userDiamonds.value)
-                    .putLong("diamonds_updated_at_ms", maxOf(remoteDiamondsUpdatedAt, localDiamondsUpdatedAt))
+                    .putString("user_phone", remotePhone)
+                    .putBoolean("user_phone_verified", true)
                     .apply()
             }
+
+            reloadScopedStreakForUid(restoredUid)
+            val remoteRestDates = (doc.get("restDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+            val remoteStreakDates = (doc.get("streakDates") as? List<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+            val mergedRest = readScopedRestDates(restoredUid) + remoteRestDates
+            val mergedDates = readScopedStreakDates(restoredUid) + remoteStreakDates
+            _restDates.value = mergedRest
+            _streakDates.value = mergedDates
+
+            val remoteProtectors = doc.getLong("streakProtectorCount")?.toInt()
+                ?: readScopedProtectorCount(restoredUid)
+            _streakProtectorCount.value = remoteProtectors.coerceAtLeast(0)
+
+            val streak = (doc.getLong("streak")?.toInt() ?: readScopedStreakCount(restoredUid)).coerceAtLeast(1)
+            val remoteHighest = maxOf(
+                (doc.get("highestStreak") as? Number)?.toInt()
+                    ?: (doc.get("bestStreak") as? Number)?.toInt()
+                    ?: streak,
+                streak,
+                readScopedHighestStreak(restoredUid)
+            ).coerceAtLeast(1)
+            _userStreak.value = streak
+            _highestStreak.value = remoteHighest
+            saveScopedStreakState(
+                uid = restoredUid,
+                streak = streak,
+                highest = remoteHighest,
+                dates = mergedDates,
+                restDates = mergedRest,
+                lastClaimDate = doc.getString("lastStreakClaimDate")?.takeIf { it.isNotBlank() } ?: mergedDates.maxOrNull(),
+                protectors = _streakProtectorCount.value
+            )
+        } finally {
+            isRestoringUserSession = false
         }
+        recordDailyLogin()
+        com.example.widget.WidgetHelper.updateAllWidgets(context)
 
         val todayDateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val remoteStudyDate = doc.getString("todayStudyDate") ?: ""
@@ -7949,16 +8219,14 @@ class AppRepository(private val context: Context) {
             lastLocalDiamondMutationMs = nowMs
             val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
             val newExact = (baseExact + deltaDiamonds.toDouble()).coerceAtLeast(0.0)
-            val newInt = newExact.toInt().coerceAtLeast(0)
 
-            _userDiamondsExact.value = newExact
-            _userDiamonds.value = newInt
-
+            saveScopedDiamondsState(
+                exact = newExact,
+                updatedAtMs = nowMs,
+                spentToZero = false
+            )
             prefs.edit()
                 .putInt(rewardKey, totalRewardForCompletedCycles)
-                .putFloat("user_diamonds_exact", newExact.toFloat())
-                .putInt("user_diamonds", newInt)
-                .putLong("diamonds_updated_at_ms", nowMs)
                 .apply()
 
             try {
@@ -8700,6 +8968,26 @@ class AppRepository(private val context: Context) {
                 prefs.edit().putBoolean("unlock_all_tests", remoteUnlockAll).apply()
             }
         }
+
+        // 5. Restore diamonds from user_access_control / students / users snapshot if positive and local is 0
+        val snapDiamondsExact = parseDocDiamondsExact(snapshot)
+        if (snapDiamondsExact != null && snapDiamondsExact > 0.0 && _userDiamonds.value == 0) {
+            val uid = getEffectiveUserId()
+            val emailKey = resolveCurrentEmailKey()
+            val adminReset = snapshot.getBoolean("adminResetDiamonds") == true
+            val spentToZero = snapshot.getBoolean("diamondsSpentToZero") == true || wasScopedDiamondsSpentToZero(uid, emailKey)
+            if (!adminReset && !spentToZero) {
+                val remoteTs = snapshot.getLong("diamondsUpdatedAt") ?: System.currentTimeMillis()
+                saveScopedDiamondsState(
+                    exact = snapDiamondsExact,
+                    updatedAtMs = remoteTs,
+                    uid = uid,
+                    email = emailKey,
+                    spentToZero = false
+                )
+                com.example.widget.WidgetHelper.updateAllWidgets(context)
+            }
+        }
     }
 
     fun isTestRevoked(testId: String, userDoc: com.google.firebase.firestore.DocumentSnapshot? = null): Boolean {
@@ -9041,24 +9329,25 @@ class AppRepository(private val context: Context) {
         if (diamondsToAdd <= 0) return
         val nowMs = System.currentTimeMillis()
         lastLocalDiamondMutationMs = nowMs
-        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+        val uid = getEffectiveUserId()
+        val emailKey = resolveCurrentEmailKey()
+        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble(), readScopedDiamondsExact(uid, emailKey))
         val newExact = (baseExact + diamondsToAdd.toDouble()).coerceAtLeast(0.0)
         val newInt = newExact.toInt().coerceAtLeast(0)
-        _userDiamondsExact.value = newExact
-        _userDiamonds.value = newInt
-        prefs.edit()
-            .putFloat("user_diamonds_exact", newExact.toFloat())
-            .putInt("user_diamonds", newInt)
-            .putLong("diamonds_updated_at_ms", nowMs)
-            .apply()
+        saveScopedDiamondsState(
+            exact = newExact,
+            updatedAtMs = nowMs,
+            uid = uid,
+            email = emailKey,
+            spentToZero = false
+        )
         com.example.widget.WidgetHelper.updateAllWidgets(context)
 
         try {
-            val uid = getEffectiveUserId()
-            val emailKey = resolveCurrentEmailKey()
             val diamondUpdate = hashMapOf<String, Any>(
                 "diamonds" to newInt,
                 "diamondsExact" to newExact,
+                "diamondsSpentToZero" to false,
                 "diamondsV3Reset" to true,
                 "diamondsUpdatedAt" to nowMs,
                 "lastDiamondPurchaseAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
@@ -9950,15 +10239,17 @@ class AppRepository(private val context: Context) {
 
         val nowMs = System.currentTimeMillis()
         lastLocalDiamondMutationMs = nowMs
-        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+        val activeUidForAttempt = getEffectiveUserId()
+        val activeEmailForAttempt = resolveCurrentEmailKey()
+        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble(), readScopedDiamondsExact(activeUidForAttempt, activeEmailForAttempt))
         val newExactDiamonds = (baseExact + exactEarnedDiamonds).coerceAtLeast(0.0)
-        _userDiamondsExact.value = newExactDiamonds
-        _userDiamonds.value = newExactDiamonds.toInt().coerceAtLeast(0)
-        prefs.edit()
-            .putFloat("user_diamonds_exact", newExactDiamonds.toFloat())
-            .putInt("user_diamonds", _userDiamonds.value)
-            .putLong("diamonds_updated_at_ms", nowMs)
-            .apply()
+        saveScopedDiamondsState(
+            exact = newExactDiamonds,
+            updatedAtMs = nowMs,
+            uid = activeUidForAttempt,
+            email = activeEmailForAttempt,
+            spentToZero = false
+        )
         // Completing a test on a new day also claims/maintains the daily streak under Duolingo/Snapchat rules
         claimDailyStreak()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
