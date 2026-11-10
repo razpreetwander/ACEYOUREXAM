@@ -964,9 +964,28 @@ fun MainAppScreen(
     // Global Real-Time Force Update & Version Gate Modal
     val versionControlState by repository.appVersionControlState.collectAsState()
     var dismissedOptionalVersion by remember { mutableStateOf("") }
-    val isMandatoryUpdate = versionControlState.isMandatoryForceUpdateRequired
-    val showVersionUpdateModal = isMandatoryUpdate ||
-        (versionControlState.isAnyUpdateAvailable && dismissedOptionalVersion != versionControlState.latestVersionName)
+    val isUpdateAlreadyInstalled = versionControlState.currentVersionCode >= versionControlState.latestVersionCode
+
+    // Automatically delete downloaded APK from cache when app detects update is already installed (currentVersionCode >= latestVersionCode)
+    LaunchedEffect(isUpdateAlreadyInstalled, versionControlState.currentVersionCode, versionControlState.latestVersionCode) {
+        if (isUpdateAlreadyInstalled) {
+            try {
+                val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
+                if (apkFile.exists()) {
+                    apkFile.delete()
+                }
+                val tmpApkFile = context.cacheDir.resolve("AceYourExam_update.apk.tmp")
+                if (tmpApkFile.exists()) {
+                    tmpApkFile.delete()
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    // Ensure update popup dialog is NEVER shown when currentVersionCode >= latestVersionCode
+    val isMandatoryUpdate = !isUpdateAlreadyInstalled && versionControlState.isMandatoryForceUpdateRequired
+    val showVersionUpdateModal = !isUpdateAlreadyInstalled && (isMandatoryUpdate ||
+        (versionControlState.isAnyUpdateAvailable && dismissedOptionalVersion != versionControlState.latestVersionName))
 
     if (showVersionUpdateModal) {
         ForceAppUpdateDialog(
@@ -988,6 +1007,20 @@ fun ForceAppUpdateDialog(
     onDismissOptional: () -> Unit
 ) {
     val context = LocalContext.current
+
+    // Strict safety check: Never show ForceAppUpdateDialog if currentVersionCode >= latestVersionCode
+    if (state.currentVersionCode >= state.latestVersionCode) {
+        LaunchedEffect(Unit) {
+            try {
+                val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
+                if (apkFile.exists()) apkFile.delete()
+                val tmpFile = context.cacheDir.resolve("AceYourExam_update.apk.tmp")
+                if (tmpFile.exists()) tmpFile.delete()
+            } catch (_: Exception) {}
+        }
+        return
+    }
+
     val coroutineScope = rememberCoroutineScope()
     val effectiveMandatory = isMandatory || state.forceUpdate
 
