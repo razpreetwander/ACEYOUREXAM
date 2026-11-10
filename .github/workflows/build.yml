@@ -79,17 +79,33 @@ jobs:
           name: AceYourExam-debug-aab
           path: app/build/outputs/bundle/debug/*.aab
 
-      - name: Publish Public Direct-Download Release
+      - name: Publish to Internal Private Release
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main'
         with:
           tag_name: latest
-          name: "AceYourExam Public Latest Release"
-          body: "Direct public download link for in-app updates. Download AceYourExam.apk below."
+          name: "AceYourExam Latest Build"
+          body: "Internal build assets."
           files: |
             release-assets/AceYourExam.apk
             release-assets/AceYourExam-debug.apk
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish to Public Distribution Repository (aceyourexam-releases)
+        uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          repository: Hammu605/aceyourexam-releases
+          token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          tag_name: latest
+          name: "AceYourExam Latest Public Release"
+          body: "Official direct download for AceYourExam student app. Unlimited public downloads."
+          files: |
+            release-assets/AceYourExam.apk
+            release-assets/AceYourExam-debug.apk
+          prerelease: false
+          make_latest: true
+
 
