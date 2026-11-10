@@ -995,11 +995,16 @@ fun ForceAppUpdateDialog(
         // Strictly block back press when mandatory force update is active
     }
 
+    val cachedApkFile = remember { context.cacheDir.resolve("AceYourExam_update.apk") }
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) } // 0.0f to 1.0f
     var downloadedBytesText by remember { mutableStateOf("") }
     var downloadError by remember { mutableStateOf<String?>(null) }
     var remoteApkSizeText by remember(state.apkDirectUrl, state.updateUrl) { mutableStateOf<String?>(null) }
+    var expectedContentLength by remember(state.apkDirectUrl, state.updateUrl) { mutableLongStateOf(-1L) }
+    var isApkDownloaded by remember {
+        mutableStateOf(cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L)
+    }
 
     val resolvedDirectApkUrl = remember(state.apkDirectUrl, state.updateUrl) {
         val rawDirect = state.apkDirectUrl.trim()
@@ -1012,8 +1017,11 @@ fun ForceAppUpdateDialog(
         }
     }
 
-    // Fetch file size via HTTP HEAD request asynchronously when dialog opens if apkDirectUrl is present
+    // Check cached APK & fetch file size via HTTP HEAD request asynchronously when dialog opens
     LaunchedEffect(state.apkDirectUrl, resolvedDirectApkUrl) {
+        if (cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L) {
+            isApkDownloaded = true
+        }
         val headTargetUrl = state.apkDirectUrl.trim().takeIf { it.isNotBlank() }?.let {
             if (!it.startsWith("http://", true) && !it.startsWith("https://", true)) "https://$it" else it
         } ?: resolvedDirectApkUrl.takeIf {
@@ -1036,8 +1044,14 @@ fun ForceAppUpdateDialog(
                     if (contentLength > 0L) {
                         val sizeMb = contentLength.toDouble() / (1024.0 * 1024.0)
                         val formattedMb = java.lang.String.format(java.util.Locale.US, "Download Size: ~%.1f MB", sizeMb)
+                        val fileAlreadyValid = cachedApkFile.exists() &&
+                            (cachedApkFile.length() == contentLength || cachedApkFile.length() > 10L * 1024L * 1024L)
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            expectedContentLength = contentLength
                             remoteApkSizeText = formattedMb
+                            if (fileAlreadyValid) {
+                                isApkDownloaded = true
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -1050,6 +1064,7 @@ fun ForceAppUpdateDialog(
 
     fun triggerNativeApkInstaller(apkFile: java.io.File) {
         try {
+            downloadError = null
             val apkUri = androidx.core.content.FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -1066,16 +1081,33 @@ fun ForceAppUpdateDialog(
         }
     }
 
-    fun startInAppApkDownload() {
+    fun startInAppApkDownload(forceRedownload: Boolean = false) {
         if (isDownloading) return
+
+        // Fast-path: If APK is already downloaded and user didn't explicitly ask to re-download, install immediately!
+        if (!forceRedownload && cachedApkFile.exists() &&
+            (cachedApkFile.length() > 10L * 1024L * 1024L ||
+                (expectedContentLength > 0L && cachedApkFile.length() == expectedContentLength))
+        ) {
+            isApkDownloaded = true
+            triggerNativeApkInstaller(cachedApkFile)
+            return
+        }
+
         val targetUrl = resolvedDirectApkUrl
         if (targetUrl.isBlank()) {
             downloadError = "Update download URL is not configured yet. Please try again shortly."
             return
         }
+
+        if (forceRedownload && cachedApkFile.exists()) {
+            try { cachedApkFile.delete() } catch (_: Exception) {}
+        }
+
+        isApkDownloaded = false
         isDownloading = true
         downloadProgress = 0f
-        downloadedBytesText = "Starting download..."
+        downloadedBytesText = "Starting high-speed download..."
         downloadError = null
 
         coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -1115,31 +1147,35 @@ fun ForceAppUpdateDialog(
                 }
 
                 val totalBytes = activeConn.contentLengthLong
-                if (totalBytes > 0L && remoteApkSizeText == null) {
+                if (totalBytes > 0L) {
                     val totalMb = totalBytes.toDouble() / (1024.0 * 1024.0)
                     val sizeLabel = java.lang.String.format(java.util.Locale.US, "Download Size: ~%.1f MB", totalMb)
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        remoteApkSizeText = sizeLabel
+                        expectedContentLength = totalBytes
+                        if (remoteApkSizeText == null) {
+                            remoteApkSizeText = sizeLabel
+                        }
                     }
                 }
 
-                val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
+                val apkFile = cachedApkFile
                 val tempFile = context.cacheDir.resolve("AceYourExam_update.apk.tmp")
                 if (tempFile.exists()) tempFile.delete()
 
                 var bytesReadTotal = 0L
                 var lastUiUpdateMs = 0L
+                val bufferSize = 128 * 1024 // 128 KB high-speed stream buffer
 
-                activeConn.inputStream.buffered(32 * 1024).use { input ->
-                    java.io.FileOutputStream(tempFile).buffered(32 * 1024).use { output ->
-                        val buffer = ByteArray(16 * 1024)
+                activeConn.inputStream.buffered(bufferSize).use { input ->
+                    java.io.FileOutputStream(tempFile).buffered(bufferSize).use { output ->
+                        val buffer = ByteArray(bufferSize)
                         var read: Int
                         while (input.read(buffer).also { read = it } != -1) {
                             output.write(buffer, 0, read)
                             bytesReadTotal += read
 
                             val nowMs = android.os.SystemClock.elapsedRealtime()
-                            if (nowMs - lastUiUpdateMs >= 16L) { // ~60 FPS updates
+                            if (nowMs - lastUiUpdateMs >= 200L) { // Throttle UI updates to at most once every 200ms
                                 lastUiUpdateMs = nowMs
                                 val readMb = bytesReadTotal.toDouble() / (1024.0 * 1024.0)
                                 val prog: Float
@@ -1195,6 +1231,7 @@ fun ForceAppUpdateDialog(
                     downloadProgress = 1f
                     downloadedBytesText = finalStatusText
                     isDownloading = false
+                    isApkDownloaded = true
                     triggerNativeApkInstaller(apkFile)
                 }
             } catch (e: Exception) {
@@ -1515,7 +1552,7 @@ fun ForceAppUpdateDialog(
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
                                         OutlinedButton(
-                                            onClick = { startInAppApkDownload() },
+                                            onClick = { startInAppApkDownload(forceRedownload = true) },
                                             shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
                                             border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFB91C1C))
                                         ) {
@@ -1530,7 +1567,7 @@ fun ForceAppUpdateDialog(
                                 }
                             }
 
-                            // Primary 3D Tactile "🚀 Download & Install Update" Button
+                            // Primary 3D Tactile Button ("⚡ Install Now (Ready)" or "🚀 Download & Install Update")
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1538,7 +1575,11 @@ fun ForceAppUpdateDialog(
                                     .then(
                                         if (!isDownloading) {
                                             Modifier.bouncyClick {
-                                                startInAppApkDownload()
+                                                if (isApkDownloaded && cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L) {
+                                                    triggerNativeApkInstaller(cachedApkFile)
+                                                } else {
+                                                    startInAppApkDownload(forceRedownload = false)
+                                                }
                                             }
                                         } else {
                                             Modifier
@@ -1573,6 +1614,7 @@ fun ForceAppUpdateDialog(
                                         Text(
                                             text = when {
                                                 isDownloading -> "⏳ Downloading Update (${(downloadProgress * 100).toInt().coerceIn(0, 100)}%)..."
+                                                isApkDownloaded -> "⚡ Install Now (Ready)"
                                                 downloadError != null -> "🔄 Retry Download & Install Update"
                                                 else -> "🚀 Download & Install Update"
                                             },
@@ -1584,7 +1626,24 @@ fun ForceAppUpdateDialog(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            // Subtle "🔄 Re-download APK" button when APK is already cached & ready
+                            if (isApkDownloaded && !isDownloading) {
+                                TextButton(
+                                    onClick = { startInAppApkDownload(forceRedownload = true) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "🔄 Re-download APK",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF475569)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
 
                             if (effectiveMandatory) {
                                 // Non-dismissible Warning Banner
