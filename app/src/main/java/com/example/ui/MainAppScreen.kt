@@ -25,8 +25,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.ui.input.pointer.pointerInput
@@ -986,42 +988,233 @@ fun ForceAppUpdateDialog(
     onDismissOptional: () -> Unit
 ) {
     val context = LocalContext.current
-    BackHandler(enabled = isMandatory) {
+    val coroutineScope = rememberCoroutineScope()
+    val effectiveMandatory = isMandatory || state.forceUpdate
+
+    BackHandler(enabled = effectiveMandatory) {
         // Strictly block back press when mandatory force update is active
     }
 
-    fun openExternalUrl(rawUrl: String) {
-        val cleanUrl = rawUrl.trim().ifBlank {
-            "https://play.google.com/store/apps/details?id=${context.packageName}"
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) } // 0.0f to 1.0f
+    var downloadedBytesText by remember { mutableStateOf("") }
+    var downloadError by remember { mutableStateOf<String?>(null) }
+    var remoteApkSizeText by remember(state.apkDirectUrl, state.updateUrl) { mutableStateOf<String?>(null) }
+
+    val resolvedDirectApkUrl = remember(state.apkDirectUrl, state.updateUrl) {
+        val rawDirect = state.apkDirectUrl.trim()
+        val rawFallback = state.updateUrl.trim()
+        val chosen = if (rawDirect.isNotBlank()) rawDirect else rawFallback
+        if (chosen.isNotBlank() && !chosen.startsWith("http://", true) && !chosen.startsWith("https://", true)) {
+            "https://$chosen"
+        } else {
+            chosen
         }
-        try {
-            val uri = android.net.Uri.parse(
-                if (cleanUrl.startsWith("http://", true) || cleanUrl.startsWith("https://", true) || cleanUrl.startsWith("market://", true)) {
-                    cleanUrl
-                } else {
-                    "https://$cleanUrl"
+    }
+
+    // Fetch file size via HTTP HEAD request asynchronously when dialog opens if apkDirectUrl is present
+    LaunchedEffect(state.apkDirectUrl, resolvedDirectApkUrl) {
+        val headTargetUrl = state.apkDirectUrl.trim().takeIf { it.isNotBlank() }?.let {
+            if (!it.startsWith("http://", true) && !it.startsWith("https://", true)) "https://$it" else it
+        } ?: resolvedDirectApkUrl.takeIf {
+            it.isNotBlank() && !it.contains("play.google.com/store", ignoreCase = true)
+        }
+        if (!headTargetUrl.isNullOrBlank()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                var conn: java.net.HttpURLConnection? = null
+                try {
+                    val url = java.net.URL(headTargetUrl)
+                    conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "HEAD"
+                        instanceFollowRedirects = true
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        setRequestProperty("Accept-Encoding", "identity")
+                    }
+                    conn.connect()
+                    val contentLength = conn.contentLengthLong
+                    if (contentLength > 0L) {
+                        val sizeMb = contentLength.toDouble() / (1024.0 * 1024.0)
+                        val formattedMb = java.lang.String.format(java.util.Locale.US, "Download Size: ~%.1f MB", sizeMb)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            remoteApkSizeText = formattedMb
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
                 }
+            }
+        }
+    }
+
+    fun triggerNativeApkInstaller(apkFile: java.io.File) {
+        try {
+            val apkUri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
             )
-            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+            val installIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            android.widget.Toast.makeText(
-                context,
-                "Please update AceYourExam to v${state.latestVersionName}",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
+            context.startActivity(installIntent)
+        } catch (e: Exception) {
+            downloadError = "Unable to launch package installer: ${e.localizedMessage ?: "Permission or file error"}"
+        }
+    }
+
+    fun startInAppApkDownload() {
+        if (isDownloading) return
+        val targetUrl = resolvedDirectApkUrl
+        if (targetUrl.isBlank()) {
+            downloadError = "Update download URL is not configured yet. Please try again shortly."
+            return
+        }
+        isDownloading = true
+        downloadProgress = 0f
+        downloadedBytesText = "Starting download..."
+        downloadError = null
+
+        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            var connection: java.net.HttpURLConnection? = null
+            try {
+                var currentUrlStr = targetUrl
+                var redirects = 0
+                while (redirects < 6) {
+                    val url = java.net.URL(currentUrlStr)
+                    val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        instanceFollowRedirects = true
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        setRequestProperty("Accept-Encoding", "identity")
+                        setRequestProperty("User-Agent", "AceYourExam-Android-Updater/1.0")
+                    }
+                    conn.connect()
+                    val code = conn.responseCode
+                    if (code in 301..308) {
+                        val location = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        if (!location.isNullOrBlank()) {
+                            currentUrlStr = java.net.URL(url, location).toString()
+                            redirects++
+                            continue
+                        }
+                    }
+                    connection = conn
+                    break
+                }
+
+                val activeConn = connection ?: throw java.io.IOException("Failed to connect to update server.")
+                val responseCode = activeConn.responseCode
+                if (responseCode !in 200..299) {
+                    throw java.io.IOException("Server returned HTTP $responseCode")
+                }
+
+                val totalBytes = activeConn.contentLengthLong
+                if (totalBytes > 0L && remoteApkSizeText == null) {
+                    val totalMb = totalBytes.toDouble() / (1024.0 * 1024.0)
+                    val sizeLabel = java.lang.String.format(java.util.Locale.US, "Download Size: ~%.1f MB", totalMb)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        remoteApkSizeText = sizeLabel
+                    }
+                }
+
+                val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
+                val tempFile = context.cacheDir.resolve("AceYourExam_update.apk.tmp")
+                if (tempFile.exists()) tempFile.delete()
+
+                var bytesReadTotal = 0L
+                var lastUiUpdateMs = 0L
+
+                activeConn.inputStream.buffered(32 * 1024).use { input ->
+                    java.io.FileOutputStream(tempFile).buffered(32 * 1024).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                            bytesReadTotal += read
+
+                            val nowMs = android.os.SystemClock.elapsedRealtime()
+                            if (nowMs - lastUiUpdateMs >= 16L) { // ~60 FPS updates
+                                lastUiUpdateMs = nowMs
+                                val readMb = bytesReadTotal.toDouble() / (1024.0 * 1024.0)
+                                val prog: Float
+                                val statusText: String
+                                if (totalBytes > 0L) {
+                                    prog = (bytesReadTotal.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+                                    val totalMb = totalBytes.toDouble() / (1024.0 * 1024.0)
+                                    val pct = (prog * 100f).toInt().coerceIn(0, 100)
+                                    statusText = java.lang.String.format(
+                                        java.util.Locale.US,
+                                        "%.1f MB / %.1f MB (%d%%)",
+                                        readMb,
+                                        totalMb,
+                                        pct
+                                    )
+                                } else {
+                                    prog = ((bytesReadTotal.toDouble() / (50.0 * 1024.0 * 1024.0)).toFloat()).coerceIn(0.05f, 0.95f)
+                                    statusText = java.lang.String.format(
+                                        java.util.Locale.US,
+                                        "%.1f MB downloaded...",
+                                        readMb
+                                    )
+                                }
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    downloadProgress = prog
+                                    downloadedBytesText = statusText
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (bytesReadTotal <= 0L) {
+                    throw java.io.IOException("Downloaded APK file is empty.")
+                }
+
+                if (apkFile.exists()) apkFile.delete()
+                if (!tempFile.renameTo(apkFile)) {
+                    tempFile.copyTo(apkFile, overwrite = true)
+                    tempFile.delete()
+                }
+
+                val finalMb = bytesReadTotal.toDouble() / (1024.0 * 1024.0)
+                val finalStatusText = java.lang.String.format(
+                    java.util.Locale.US,
+                    "%.1f MB / %.1f MB (100%%)",
+                    finalMb,
+                    finalMb
+                )
+
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    downloadProgress = 1f
+                    downloadedBytesText = finalStatusText
+                    isDownloading = false
+                    triggerNativeApkInstaller(apkFile)
+                }
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    isDownloading = false
+                    downloadError = e.localizedMessage ?: "Download failed. Please check your internet connection and retry."
+                }
+            } finally {
+                try { connection?.disconnect() } catch (_: Exception) {}
+            }
         }
     }
 
     androidx.compose.ui.window.Dialog(
         onDismissRequest = {
-            if (!isMandatory) onDismissOptional()
+            if (!effectiveMandatory && !isDownloading) onDismissOptional()
         },
         properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = !isMandatory,
-            dismissOnClickOutside = !isMandatory,
+            dismissOnBackPress = !effectiveMandatory,
+            dismissOnClickOutside = !effectiveMandatory,
             usePlatformDefaultWidth = false
         )
     ) {
@@ -1080,17 +1273,17 @@ fun ForceAppUpdateDialog(
                                 // Top Status Pill
                                 Surface(
                                     shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-                                    color = if (isMandatory) Color(0xFFFEF3C7) else Color(0xFFDCFCE7),
+                                    color = if (effectiveMandatory) Color(0xFFFEF3C7) else Color(0xFFDCFCE7),
                                     border = androidx.compose.foundation.BorderStroke(
                                         1.dp,
-                                        if (isMandatory) Color(0xFFF59E0B) else Color(0xFF4ADE80)
+                                        if (effectiveMandatory) Color(0xFFF59E0B) else Color(0xFF4ADE80)
                                     )
                                 ) {
                                     Text(
-                                        text = if (isMandatory) "⚡ MANDATORY UPDATE REQUIRED" else "✨ NEW VERSION AVAILABLE",
+                                        text = if (effectiveMandatory) "⚡ MANDATORY UPDATE REQUIRED" else "✨ NEW VERSION AVAILABLE",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = if (isMandatory) Color(0xFFB45309) else Color(0xFF166534),
+                                        color = if (effectiveMandatory) Color(0xFFB45309) else Color(0xFF166534),
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     )
                                 }
@@ -1166,6 +1359,16 @@ fun ForceAppUpdateDialog(
                                         )
                                     }
                                 }
+
+                                if (!remoteApkSizeText.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = remoteApkSizeText!!,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFDCFCE7)
+                                    )
+                                }
                             }
                         }
 
@@ -1231,33 +1434,133 @@ fun ForceAppUpdateDialog(
 
                             Spacer(modifier = Modifier.height(18.dp))
 
-                            // Primary 3D Tactile "Update App Now" Button
+                            // Live In-Dialog Download Progress UI
+                            if (isDownloading) {
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                    color = Color(0xFFF0FDF4),
+                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFF86EFAC)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 14.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Downloading Update...",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF14532D)
+                                            )
+                                            Text(
+                                                text = "${(downloadProgress * 100).toInt().coerceIn(0, 100)}%",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = Color(0xFF16A34A)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        LinearProgressIndicator(
+                                            progress = { downloadProgress.coerceIn(0f, 1f) },
+                                            color = Color(0xFF16A34A),
+                                            trackColor = Color(0xFFDCFCE7),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(10.dp)
+                                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = downloadedBytesText,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF166534),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Download Error + Retry UI
+                            if (downloadError != null && !isDownloading) {
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                    color = Color(0xFFFEF2F2),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFECACA)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 12.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "⚠️ $downloadError",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFB91C1C),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        OutlinedButton(
+                                            onClick = { startInAppApkDownload() },
+                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFB91C1C))
+                                        ) {
+                                            Text(
+                                                text = "🔄 Retry Download",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFFB91C1C)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Primary 3D Tactile "🚀 Download & Install Update" Button
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 4.dp)
-                                    .bouncyClick {
-                                        val targetUrl = if (state.apkDirectUrl.isNotBlank() && state.updateUrl.isBlank()) {
-                                            state.apkDirectUrl
+                                    .then(
+                                        if (!isDownloading) {
+                                            Modifier.bouncyClick {
+                                                startInAppApkDownload()
+                                            }
                                         } else {
-                                            state.updateUrl
+                                            Modifier
                                         }
-                                        openExternalUrl(targetUrl)
-                                    }
+                                    )
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .matchParentSize()
                                         .offset(y = 4.dp)
                                         .background(
-                                            color = Color(0xFF14532D),
+                                            color = if (isDownloading) Color(0xFF64748B) else Color(0xFF14532D),
                                             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
                                         )
                                 )
                                 Surface(
                                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                                    color = Color(0xFF16A34A),
-                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF86EFAC)),
+                                    color = if (isDownloading) Color(0xFF94A3B8) else Color(0xFF16A34A),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.5.dp,
+                                        if (isDownloading) Color(0xFFCBD5E1) else Color(0xFF86EFAC)
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -1268,7 +1571,11 @@ fun ForceAppUpdateDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "🚀 Update to Latest Version Now",
+                                            text = when {
+                                                isDownloading -> "⏳ Downloading Update (${(downloadProgress * 100).toInt().coerceIn(0, 100)}%)..."
+                                                downloadError != null -> "🔄 Retry Download & Install Update"
+                                                else -> "🚀 Download & Install Update"
+                                            },
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Black,
                                             color = Color.White
@@ -1277,28 +1584,9 @@ fun ForceAppUpdateDialog(
                                 }
                             }
 
-                            // Optional Direct APK Download Button if apkDirectUrl is configured in Firebase
-                            if (state.apkDirectUrl.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                OutlinedButton(
-                                    onClick = { openExternalUrl(state.apkDirectUrl) },
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF0F4739)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "📥 Download New APK Directly",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0F4739),
-                                        modifier = Modifier.padding(vertical = 4.dp)
-                                    )
-                                }
-                            }
-
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            if (isMandatory) {
+                            if (effectiveMandatory) {
                                 // Non-dismissible Warning Banner
                                 Surface(
                                     shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
@@ -1319,6 +1607,7 @@ fun ForceAppUpdateDialog(
                             } else {
                                 TextButton(
                                     onClick = onDismissOptional,
+                                    enabled = !isDownloading,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
