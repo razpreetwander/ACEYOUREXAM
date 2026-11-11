@@ -2403,8 +2403,8 @@ fun AdminBannerManagerDialog(
                                     Button(
                                         onClick = {
                                             if (activity != null) {
-                                                com.example.util.AdMobManager.showRewardedAd(activity) {
-                                                    Toast.makeText(context, "Rewarded 30s Ad Finished!", Toast.LENGTH_SHORT).show()
+                                                com.example.util.UnityAdManager.showRewardedAdToStartTest(activity) {
+                                                    Toast.makeText(context, "Unity Rewarded Ad Finished!", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         },
@@ -2413,14 +2413,14 @@ fun AdminBannerManagerDialog(
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                                     ) {
-                                        Text("🎁 Rewarded", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        Text("🎁 Unity Rewarded", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                     }
 
                                     Button(
                                         onClick = {
                                             if (activity != null) {
-                                                com.example.util.AdMobManager.showInterstitialAd(activity) {
-                                                    Toast.makeText(context, "Interstitial Ad Closed", Toast.LENGTH_SHORT).show()
+                                                com.example.util.UnityAdManager.showInterstitialAd(activity) {
+                                                    Toast.makeText(context, "Unity Interstitial Ad Closed", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         },
@@ -2429,21 +2429,7 @@ fun AdminBannerManagerDialog(
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                                     ) {
-                                        Text("⏹️ Interstitial", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            if (activity != null) {
-                                                com.example.util.AdMobManager.showAppOpenAdIfAvailable(activity)
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF92400E)),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("🚀 App Open", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        Text("⏹️ Unity Interstitial", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }

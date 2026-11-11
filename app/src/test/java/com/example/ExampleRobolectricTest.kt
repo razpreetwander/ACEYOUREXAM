@@ -18,4 +18,14 @@ class ExampleRobolectricTest {
     val appName = context.getString(R.string.app_name)
     assertEquals("AceYourExam", appName)
   }
+
+  @Test
+  fun testUnityAdManagerConfiguration() {
+    val manager = com.example.util.UnityAdManager
+    org.junit.Assert.assertNotNull(manager)
+    org.junit.Assert.assertEquals("800433592", com.example.util.UnityAdManager.GAME_ID)
+    org.junit.Assert.assertEquals("BP_Rewarded_Android", com.example.util.UnityAdManager.REWARDED_ID)
+    org.junit.Assert.assertEquals("BP_Interstitial_Android", com.example.util.UnityAdManager.INTERSTITIAL_ID)
+    org.junit.Assert.assertFalse(com.example.util.UnityAdManager.TEST_MODE)
+  }
 }

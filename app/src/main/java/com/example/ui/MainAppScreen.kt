@@ -255,9 +255,21 @@ fun MainAppScreen(
                 "Your account is restricted by Admin from attempting exams. ($reason)",
                 android.widget.Toast.LENGTH_LONG
             ).show()
-        } else {
+        } else if (testTitle.contains("#view_result")) {
+            // Viewing already submitted result does not require a rewarded ad
             activeTestId = testTitle
             navigateTo(ScreenRoute.MOCK_TEST)
+        } else {
+            val activity = context as? android.app.Activity
+            if (activity != null) {
+                com.example.util.UnityAdManager.showRewardedAdToStartTest(activity) {
+                    activeTestId = testTitle
+                    navigateTo(ScreenRoute.MOCK_TEST)
+                }
+            } else {
+                activeTestId = testTitle
+                navigateTo(ScreenRoute.MOCK_TEST)
+            }
         }
     }
 
@@ -730,7 +742,7 @@ fun MainAppScreen(
                             onClose = {
                                 val activity = context as? android.app.Activity
                                 if (activity != null) {
-                                    com.example.util.AdMobManager.showInterstitialAd(activity) {
+                                    com.example.util.UnityAdManager.showInterstitialAd(activity) {
                                         navigateBack()
                                     }
                                 } else {

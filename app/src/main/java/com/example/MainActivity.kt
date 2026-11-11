@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     val repository = AppRepository(applicationContext)
     appRepository = repository
+    com.example.util.UnityAdManager.init(application)
     val navigateTo = intent?.getStringExtra("navigate_to")
     setContent {
       AceYourExamTheme {
@@ -27,7 +28,7 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
-    // Defer heavy I/O and AdMob initialization off the UI startup path
+    // Defer background cache prep off the UI startup path
     window.decorView.post {
       Thread {
         try {
@@ -37,11 +38,6 @@ class MainActivity : ComponentActivity() {
           if (!jsCache.exists()) jsCache.mkdirs()
         } catch (_: Throwable) {}
       }.start()
-      try {
-        com.example.util.AdMobManager.initialize(application)
-      } catch (e: Throwable) {
-        android.util.Log.w("MainActivity", "AdMob init warning: ${e.message}")
-      }
     }
   }
 

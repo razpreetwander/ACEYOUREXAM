@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.sp
 import com.example.data.*
 import com.example.ui.components.*
 import com.example.ui.theme.*
-import com.example.util.AdMobManager
 import java.util.Locale
 
 enum class TestCategoryType {
@@ -2859,15 +2858,7 @@ fun TestCard(
                         modifier = Modifier
                             .padding(bottom = 3.dp)
                             .clickable {
-                                if (activity != null) {
-                                    isUnlockingWithAd = true
-                                    AdMobManager.showRewardedAd(activity) {
-                                        isUnlockingWithAd = false
-                                        onClick()
-                                    }
-                                } else {
-                                    onClick()
-                                }
+                                onClick()
                             }
                     ) {
                         Box(
