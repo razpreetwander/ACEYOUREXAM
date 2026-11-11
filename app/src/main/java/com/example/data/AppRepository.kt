@@ -5636,11 +5636,9 @@ class AppRepository(private val context: Context) {
                 val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
                 if (canon.isNotBlank()) add(canon)
             }
-            removeAll(activeCanonPaths)
         }
         val allDeletedIds = HashSet<String>(explicitDeletedFolderIds).apply {
             addAll(_deletedItemsRegistrySet.value.map { it.lowercase(java.util.Locale.ROOT) })
-            removeAll(activeIds)
         }
 
         // 0. Discover known SUBJECT_WISE root folders vs explicit GOVERNMENT_COMPETITIVE root folders
@@ -6955,7 +6953,20 @@ class AppRepository(private val context: Context) {
 
         for (doc in snapshot.documents) {
             val docIdLower = doc.id.trim().lowercase(java.util.Locale.ROOT)
-            if (docIdLower == "deleted_folders" || docIdLower == "folder_structure") {
+            if (docIdLower == "deleted_folders") {
+                val paths = (doc.get("deletedPaths") as? List<*>) ?: emptyList<Any>()
+                for (p in paths) {
+                    val c = FolderStructureSyncService.canonicalizeFolderPath(p?.toString() ?: "")
+                    if (c.isNotBlank()) localDeletedCanons.add(c)
+                }
+                val ids = (doc.get("deletedIds") as? List<*>) ?: emptyList<Any>()
+                for (id in ids) {
+                    val idStr = id?.toString()?.trim()?.lowercase(java.util.Locale.ROOT) ?: ""
+                    if (idStr.isNotBlank()) localDeletedIds.add(idStr)
+                }
+                continue
+            }
+            if (docIdLower == "folder_structure") {
                 continue
             }
             if (docIdLower == "makerx_folder_registry") {
@@ -6986,10 +6997,14 @@ class AppRepository(private val context: Context) {
             }
         }
 
-        for (activeNode in parsedNodes) {
-            val activeCanon = FolderStructureSyncService.canonicalizeFolderPath(activeNode.fullPath)
-            if (activeCanon.isNotBlank()) localDeletedCanons.remove(activeCanon)
-            localDeletedIds.remove(activeNode.id.lowercase(java.util.Locale.ROOT))
+        // Filter out any parsed nodes that match explicit deletions from deleted_folders
+        parsedNodes.removeAll { node ->
+            val nodeCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
+            val nodeId = node.id.trim().lowercase(java.util.Locale.ROOT)
+            nodeId in localDeletedIds ||
+                (nodeCanon.isNotBlank() && localDeletedCanons.any { del ->
+                    nodeCanon == del || nodeCanon.startsWith("$del /")
+                })
         }
 
         explicitDeletedFolderCanonPaths = localDeletedCanons
@@ -8610,10 +8625,10 @@ class AppRepository(private val context: Context) {
 
     // Real-time App Version Control & Mandatory Force Update State
     fun markUpdateInstalled(versionCode: Int) {
-        val safeCode = maxOf(versionCode, 5)
+        val (installedCode, _) = resolveInstalledVersionPair()
+        val safeCode = maxOf(versionCode, installedCode)
         prefs.edit()
             .putBoolean("user_installed_update_$versionCode", true)
-            .putBoolean("user_installed_update_5", true)
             .putInt("locally_confirmed_installed_version_code", safeCode)
             .apply()
         val current = _appVersionControlState.value
@@ -8623,16 +8638,17 @@ class AppRepository(private val context: Context) {
     }
 
     fun isUpdateDismissedOrInstalled(versionCode: Int): Boolean {
-        if (versionCode <= 5) return true
-        val confirmed = prefs.getInt("locally_confirmed_installed_version_code", 5)
+        val (installedCode, _) = resolveInstalledVersionPair()
+        if (versionCode <= installedCode) return true
+        val confirmed = prefs.getInt("locally_confirmed_installed_version_code", installedCode)
         if (confirmed >= versionCode) return true
         return prefs.getBoolean("user_installed_update_$versionCode", false)
     }
 
     private fun resolveInstalledVersionPair(): Pair<Int, String> {
-        val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 5 }
-        val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "5.0" }
-        val confirmedCode = prefs.getInt("locally_confirmed_installed_version_code", 5)
+        val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 1 }
+        val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "1.0.0" }
+        val confirmedCode = prefs.getInt("locally_confirmed_installed_version_code", buildCode)
         return try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -8642,11 +8658,11 @@ class AppRepository(private val context: Context) {
                 pInfo.versionCode
             }
             val name = pInfo.versionName?.takeIf { it.isNotBlank() } ?: buildName
-            val resolvedCode = maxOf(code, buildCode, confirmedCode, 5)
+            val resolvedCode = maxOf(code, buildCode, confirmedCode)
             val resolvedName = if (compareVersionStrings(name, buildName) >= 0) name else buildName
             Pair(resolvedCode, resolvedName)
         } catch (_: Exception) {
-            Pair(maxOf(buildCode, confirmedCode, 4), buildName)
+            Pair(maxOf(buildCode, confirmedCode), buildName)
         }
     }
 
