@@ -8610,10 +8610,10 @@ class AppRepository(private val context: Context) {
 
     // Real-time App Version Control & Mandatory Force Update State
     fun markUpdateInstalled(versionCode: Int) {
-        val safeCode = maxOf(versionCode, 4)
+        val safeCode = maxOf(versionCode, 5)
         prefs.edit()
             .putBoolean("user_installed_update_$versionCode", true)
-            .putBoolean("user_installed_update_4", true)
+            .putBoolean("user_installed_update_5", true)
             .putInt("locally_confirmed_installed_version_code", safeCode)
             .apply()
         val current = _appVersionControlState.value
@@ -8623,16 +8623,16 @@ class AppRepository(private val context: Context) {
     }
 
     fun isUpdateDismissedOrInstalled(versionCode: Int): Boolean {
-        if (versionCode <= 4) return true
-        val confirmed = prefs.getInt("locally_confirmed_installed_version_code", 4)
+        if (versionCode <= 5) return true
+        val confirmed = prefs.getInt("locally_confirmed_installed_version_code", 5)
         if (confirmed >= versionCode) return true
         return prefs.getBoolean("user_installed_update_$versionCode", false)
     }
 
     private fun resolveInstalledVersionPair(): Pair<Int, String> {
-        val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 4 }
-        val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "4.0" }
-        val confirmedCode = prefs.getInt("locally_confirmed_installed_version_code", 4)
+        val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 5 }
+        val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "5.0" }
+        val confirmedCode = prefs.getInt("locally_confirmed_installed_version_code", 5)
         return try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -8642,7 +8642,7 @@ class AppRepository(private val context: Context) {
                 pInfo.versionCode
             }
             val name = pInfo.versionName?.takeIf { it.isNotBlank() } ?: buildName
-            val resolvedCode = maxOf(code, buildCode, confirmedCode, 4)
+            val resolvedCode = maxOf(code, buildCode, confirmedCode, 5)
             val resolvedName = if (compareVersionStrings(name, buildName) >= 0) name else buildName
             Pair(resolvedCode, resolvedName)
         } catch (_: Exception) {
