@@ -824,14 +824,6 @@ private fun SubjectTestsListView(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Text(
-                text = "${testItems.size} Approved Tests • ${folder.fullPath}",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AceTextMuted
-            )
-        }
         items(testItems, key = { it.id }) { test ->
             val attempt = savedAttempts.firstOrNull { att ->
                 att.testId.isNotBlank() &&

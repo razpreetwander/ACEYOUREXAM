@@ -366,7 +366,7 @@ object FolderStructureSyncService {
         if (meaningful.isEmpty()) return ""
         return meaningful.mapIndexed { idx, seg ->
             val s = cleanSlug(seg)
-            if (idx == meaningful.lastIndex && meaningful.size >= 2) {
+            if (idx >= 1) {
                 normalizeLeafFolderSlug(s)
             } else {
                 s
@@ -385,8 +385,8 @@ object FolderStructureSyncService {
         if (segsA.isEmpty() || segsB.isEmpty() || segsA.size != segsB.size) return false
 
         for (i in segsA.indices) {
-            val a = if (i == segsA.lastIndex) normalizeLeafFolderSlug(segsA[i]) else segsA[i]
-            val b = if (i == segsB.lastIndex) normalizeLeafFolderSlug(segsB[i]) else segsB[i]
+            val a = if (i >= 1) normalizeLeafFolderSlug(segsA[i]) else segsA[i]
+            val b = if (i >= 1) normalizeLeafFolderSlug(segsB[i]) else segsB[i]
             if (a != b) return false
         }
         return true
@@ -403,8 +403,8 @@ object FolderStructureSyncService {
         if (testSegs.isEmpty() || folderSegs.isEmpty() || testSegs.size < folderSegs.size) return false
 
         for (i in folderSegs.indices) {
-            val a = if (i == folderSegs.lastIndex) normalizeLeafFolderSlug(testSegs[i]) else testSegs[i]
-            val b = if (i == folderSegs.lastIndex) normalizeLeafFolderSlug(folderSegs[i]) else folderSegs[i]
+            val a = if (i >= 1) normalizeLeafFolderSlug(testSegs[i]) else testSegs[i]
+            val b = if (i >= 1) normalizeLeafFolderSlug(folderSegs[i]) else folderSegs[i]
             if (a != b) return false
         }
         return true
@@ -465,6 +465,8 @@ object FolderStructureSyncService {
             doc.getString("examName")
                 ?: doc.getString("exam")
                 ?: doc.getString("mainExam")
+                ?: doc.getString("rootExam")
+                ?: doc.getString("category")?.takeIf { !isSectionContainerSegment(it) && !isFormatBoxSlug(it) }
                 ?: doc.getString("subjectName")
                 ?: doc.getString("subject")
                 ?: ""
@@ -506,12 +508,23 @@ object FolderStructureSyncService {
         }
 
         val bestSegments = (candidateDisplayLists.maxByOrNull { list ->
-            val hasFormatLeaf = normalizeLeafFolderSlug(list.last()) in FORMAT_SLUGS
-            list.size * 10 + (if (hasFormatLeaf) 5 else 0)
+            val hasNonFormatRoot = list.isNotEmpty() && normalizeLeafFolderSlug(cleanSlug(list.first())) !in FORMAT_SLUGS
+            val hasFormatAny = list.any { normalizeLeafFolderSlug(cleanSlug(it)) in FORMAT_SLUGS }
+            list.size * 10 + (if (hasNonFormatRoot) 15 else 0) + (if (hasFormatAny) 5 else 0)
         } ?: emptyList()).toMutableList()
 
-        // Ensure the leaf format subfolder (Mock Test, PYQ, Short Practice Set, Study Notes) is resolved for test documents
-        if (bestSegments.isNotEmpty() && normalizeLeafFolderSlug(bestSegments.last()) !in FORMAT_SLUGS) {
+        // If the chosen path starts with a format folder (e.g. "Short Practice Set / GK_GS"), prepend the root exam!
+        if (bestSegments.isNotEmpty() &&
+            normalizeLeafFolderSlug(cleanSlug(bestSegments.first())) in FORMAT_SLUGS &&
+            examField.isNotBlank() &&
+            !isSectionContainerSegment(examField) &&
+            !isFormatBoxSlug(examField)
+        ) {
+            bestSegments.add(0, examField)
+        }
+
+        // Ensure a format subfolder (Mock Test, PYQ, Short Practice Set, Study Notes) is present ONLY if none exists anywhere in the path
+        if (bestSegments.isNotEmpty() && bestSegments.none { normalizeLeafFolderSlug(cleanSlug(it)) in FORMAT_SLUGS }) {
             val resolvedFormat = resolveTestFormatSlug(doc, includeTitleAndTypeFallback = true) ?: "mock_tests"
             val formatLabel = when (resolvedFormat) {
                 "pyq" -> "PYQ"
@@ -519,9 +532,7 @@ object FolderStructureSyncService {
                 "study_notes" -> "Study Notes"
                 else -> "Mock Test"
             }
-            if (bestSegments.none { normalizeLeafFolderSlug(it) == resolvedFormat }) {
-                bestSegments.add(formatLabel)
-            }
+            bestSegments.add(formatLabel)
         }
 
         val rootExamSlug = bestSegments.firstOrNull()?.let { cleanSlug(it) }.orEmpty()
@@ -844,6 +855,8 @@ object FolderStructureSyncService {
             doc.getString("examName")
                 ?: doc.getString("exam")
                 ?: doc.getString("mainExam")
+                ?: doc.getString("rootExam")
+                ?: doc.getString("category")?.takeIf { !isSectionContainerSegment(it) && !isFormatBoxSlug(it) }
                 ?: doc.getString("subjectName")
                 ?: ""
             ).trim()
@@ -896,20 +909,26 @@ object FolderStructureSyncService {
             candidateLists.add(comboSlugs)
         }
 
-        // Choose the deepest (most specific) path segment list
+        // Choose the deepest (most specific) path segment list, strongly preferring paths that include a non-format root exam
         val result = candidateLists.maxByOrNull { list ->
-            val hasFormatLeaf = normalizeLeafFolderSlug(list.last()) in FORMAT_SLUGS
-            list.size * 10 + (if (hasFormatLeaf) 5 else 0)
+            val hasNonFormatRoot = list.isNotEmpty() && normalizeLeafFolderSlug(list.first()) !in FORMAT_SLUGS
+            val hasFormatAny = list.any { normalizeLeafFolderSlug(it) in FORMAT_SLUGS }
+            list.size * 10 + (if (hasNonFormatRoot) 15 else 0) + (if (hasFormatAny) 5 else 0)
         }?.toMutableList() ?: mutableListOf()
 
-        // If no path field was found or if the path only had a format slug, prepend the exam/subject name
+        // If no path field was found or if the path starts with a format slug (e.g. ["short_practice_set", "gk_gs"]), prepend the exam/subject name
         val fallbackExamOrSubj = examSlug.ifEmpty {
             cleanSlug(doc.getString("subject"))
         }
 
-        if (result.isEmpty() && fallbackExamOrSubj.isNotEmpty() && !isSectionContainerSegment(fallbackExamOrSubj)) {
+        if (result.isEmpty() && fallbackExamOrSubj.isNotEmpty() && !isSectionContainerSegment(fallbackExamOrSubj) && !isFormatBoxSlug(fallbackExamOrSubj)) {
             result.add(fallbackExamOrSubj)
-        } else if (result.size == 1 && normalizeLeafFolderSlug(result[0]) in FORMAT_SLUGS && fallbackExamOrSubj.isNotEmpty() && !isSectionContainerSegment(fallbackExamOrSubj)) {
+        } else if (result.isNotEmpty() &&
+            normalizeLeafFolderSlug(result[0]) in FORMAT_SLUGS &&
+            fallbackExamOrSubj.isNotEmpty() &&
+            !isSectionContainerSegment(fallbackExamOrSubj) &&
+            !isFormatBoxSlug(fallbackExamOrSubj)
+        ) {
             result.add(0, fallbackExamOrSubj)
         }
 
@@ -942,15 +961,18 @@ object FolderStructureSyncService {
             }
         }
 
-        // Normalize the current last segment
-        result[result.lastIndex] = normalizeLeafFolderSlug(result.last())
+        // Normalize all segments after the root exam segment
+        for (i in 1 until result.size) {
+            result[i] = normalizeLeafFolderSlug(result[i])
+        }
+        if (result.size == 1) {
+            result[0] = normalizeLeafFolderSlug(result[0])
+        }
 
-        // Attach format slug when available (defaulting to mock_tests so tests inside an exam/sub-exam match their Mock Test folder)
-        if (attachFormatWhenAvailable && result.last() !in FORMAT_SLUGS) {
+        // Attach format slug when available ONLY if no format slug is already present anywhere in the hierarchy
+        if (attachFormatWhenAvailable && result.none { normalizeLeafFolderSlug(it) in FORMAT_SLUGS }) {
             val formatSlug = resolveTestFormatSlug(doc, includeTitleAndTypeFallback = true) ?: "mock_tests"
-            if (result.none { normalizeLeafFolderSlug(it) == formatSlug }) {
-                result.add(formatSlug)
-            }
+            result.add(formatSlug)
         }
 
         return result
@@ -975,8 +997,11 @@ object FolderStructureSyncService {
             .filter { it.isNotEmpty() }
             .toMutableList()
         if (targetSegments.isEmpty()) return false
-        targetSegments[targetSegments.lastIndex] = normalizeLeafFolderSlug(targetSegments.last())
+        for (i in 1 until targetSegments.size) {
+            targetSegments[i] = normalizeLeafFolderSlug(targetSegments[i])
+        }
 
+        val targetRootSlug = targetSegments.first()
         val targetIsFormatBox = targetSegments.last() in FORMAT_SLUGS
         val normalizedChildSlugs = childFolderNames
             .map { normalizeLeafFolderSlug(cleanSlug(it)) }
@@ -996,9 +1021,15 @@ object FolderStructureSyncService {
             knownSubfolderSlugs = knownSubfolders
         )
 
+        // Strictly verify that the root exam/subject (segment 0, e.g. "police" vs "ssc" vs "psssb") matches!
+        val testRootSlug = slugsWithFormat.firstOrNull() ?: slugsWithoutFormat.firstOrNull() ?: ""
+        if (testRootSlug.isEmpty() || testRootSlug in FORMAT_SLUGS || testRootSlug != targetRootSlug) {
+            return false
+        }
+
         // Helper: checks if the test actually belongs to a deeper child folder that exists under this folder
         fun belongsToExistingChildFolder(): Boolean {
-            if (targetIsFormatBox || normalizedChildSlugs.isEmpty()) return false
+            if (normalizedChildSlugs.isEmpty()) return false
             if (slugsWithoutFormat.size > targetSegments.size &&
                 slugsWithoutFormat.subList(0, targetSegments.size) == targetSegments
             ) {
@@ -1025,7 +1056,6 @@ object FolderStructureSyncService {
         }
 
         // Direct check 2: Check all full path strings on the document directly via `pathsMatch`
-        // (compares all meaningful segments from root exam/subject down to the target subfolder)
         val rawDocPaths = listOfNotNull(
             doc.getString("folderPath"),
             doc.getString("fullFolderPath"),
@@ -1038,7 +1068,6 @@ object FolderStructureSyncService {
         )
         for (rawDocPath in rawDocPaths) {
             val docMeaningful = extractMeaningfulSegments(rawDocPath)
-            // Only accept direct path match if the document path includes the full hierarchy (not just a bare "Mock Test" leaf)
             if (docMeaningful.size == targetSegments.size && pathsMatch(rawDocPath, targetFullPath)) {
                 if (!belongsToExistingChildFolder()) {
                     return true
@@ -1046,13 +1075,13 @@ object FolderStructureSyncService {
             }
         }
 
-        // Direct check 3: Compound `folderId` match or exact targetFolderId match
-        // (e.g. `police_mock_tests`, or direct folder document ID), NEVER a bare format slug like `mock_test` or `pyq`
+        // Direct check 3: Compound exam-scoped `folderId` match (must start with targetRootSlug)
         val docFolderId = (doc.getString("folderId") ?: doc.getString("targetFolderId") ?: "").trim()
         if (docFolderId.isNotBlank()) {
             val cleanDocFolderId = cleanSlug(docFolderId)
             val isBareFormatId = isFormatBoxSlug(cleanDocFolderId)
-            if (!isBareFormatId) {
+            val isExamScopedId = cleanDocFolderId.startsWith("${targetRootSlug}_")
+            if (!isBareFormatId && isExamScopedId) {
                 if (targetFolderId.isNotBlank() && docFolderId.equals(targetFolderId, ignoreCase = true)) {
                     if (!belongsToExistingChildFolder()) {
                         return true
@@ -1067,23 +1096,15 @@ object FolderStructureSyncService {
             }
         }
 
-        if (slugsWithoutFormat.isEmpty() && slugsWithFormat.isEmpty()) {
+        if (belongsToExistingChildFolder()) {
             return false
         }
 
-        // Strictly verify that the root exam/subject (segment 0, e.g. "police" vs "ssc" vs "teaching") matches!
-        val testRootSlug = slugsWithFormat.firstOrNull() ?: slugsWithoutFormat.firstOrNull() ?: ""
-        if (testRootSlug.isNotEmpty() && testRootSlug != targetSegments.first()) {
-            return false
-        }
-
-        // Case 1: The user is inside one of the 4 Format Boxes (e.g. "Competitive / TEACHING / Master Cadre / Mock Test" or "Competitive / Police / Mock Test")
+        // Case 1: The user is inside one of the 4 Format Boxes (e.g. "Competitive / SSC / Short Practice Set" or "Competitive / Police / Mock Test")
         if (targetIsFormatBox) {
             if (slugsWithFormat == targetSegments || slugsWithoutFormat == targetSegments) {
                 return true
             }
-            // If the target folder is a Format Box inside a Sub-Exam (e.g. ["teaching", "master_cadre", "mock_tests"])
-            // and the test was saved with only [rootExam, formatLeaf] (e.g. ["teaching", "mock_tests"]), match it here!
             if (targetSegments.size >= 3 &&
                 slugsWithFormat.size == 2 &&
                 slugsWithFormat.first() == targetSegments.first() &&
@@ -1094,11 +1115,7 @@ object FolderStructureSyncService {
             return false
         }
 
-        // Case 2: The user is viewing a parent folder (e.g. "Competitive / Police" or "Competitive / TEACHING / Master Cadre")
-        if (belongsToExistingChildFolder()) {
-            return false
-        }
-
+        // Case 2: The user is viewing a parent or nested subject folder (e.g. "Competitive / SSC / Short Practice Set / GK_GS")
         if (slugsWithFormat.size > targetSegments.size &&
             slugsWithFormat.subList(0, targetSegments.size) == targetSegments
         ) {
@@ -1109,6 +1126,7 @@ object FolderStructureSyncService {
         }
 
         val matchesWithoutFormat = slugsWithoutFormat == targetSegments ||
+            slugsWithFormat == targetSegments ||
             (slugsWithoutFormat.size == targetSegments.size + 1 &&
                 slugsWithoutFormat.subList(0, targetSegments.size) == targetSegments &&
                 normalizeLeafFolderSlug(slugsWithoutFormat.last()) in FORMAT_SLUGS &&
@@ -1577,27 +1595,67 @@ object FolderStructureSyncService {
         targetFolderId: String = "",
         childFolderNames: Collection<String> = emptyList()
     ): Boolean {
-        val targetCanon = canonicalizeFolderPath(targetFullPath)
-        val itemFolderCanon = canonicalizeFolderPath(item.folderPath)
-        if (targetCanon.isNotBlank() && itemFolderCanon.isNotBlank() && targetCanon == itemFolderCanon) return true
-
-        if (targetFolderId.isNotBlank() && item.folderId.isNotBlank() && item.folderId.equals(targetFolderId, ignoreCase = true)) return true
-
-        if (item.folderFirestorePath.isNotBlank() && candidateFirestorePaths.any { it.equals(item.folderFirestorePath, ignoreCase = true) }) return true
-
         val targetSegments = extractMeaningfulSegments(targetFullPath)
             .map { cleanSlug(it) }
             .filter { it.isNotEmpty() }
             .toMutableList()
         if (targetSegments.isEmpty()) return false
-        targetSegments[targetSegments.lastIndex] = normalizeLeafFolderSlug(targetSegments.last())
+        for (i in 1 until targetSegments.size) {
+            targetSegments[i] = normalizeLeafFolderSlug(targetSegments[i])
+        }
+        val targetRootSlug = targetSegments.first()
 
         val itemSegments = extractMeaningfulSegments(item.folderPath)
             .map { cleanSlug(it) }
             .filter { it.isNotEmpty() }
             .toMutableList()
+        val itemExamSlug = cleanSlug(item.examName)
+        if (itemSegments.isNotEmpty() &&
+            normalizeLeafFolderSlug(itemSegments.first()) in FORMAT_SLUGS &&
+            itemExamSlug.isNotEmpty() &&
+            !isSectionContainerSegment(itemExamSlug) &&
+            !isFormatBoxSlug(itemExamSlug)
+        ) {
+            itemSegments.add(0, itemExamSlug)
+        }
+        for (i in 1 until itemSegments.size) {
+            itemSegments[i] = normalizeLeafFolderSlug(itemSegments[i])
+        }
+
+        val effectiveItemRootSlug = itemSegments.firstOrNull()?.takeIf { normalizeLeafFolderSlug(it) !in FORMAT_SLUGS }
+            ?: itemExamSlug.takeIf { it.isNotEmpty() && !isSectionContainerSegment(it) && !isFormatBoxSlug(it) }
+            ?: ""
+
+        // Strict root exam isolation: never allow a test from SSC to match inside Police or PSSSB
+        if (effectiveItemRootSlug.isEmpty() || effectiveItemRootSlug != targetRootSlug) {
+            return false
+        }
+
+        val childSlugs = childFolderNames.map { normalizeLeafFolderSlug(cleanSlug(it)) }.filter { it.isNotEmpty() }.toSet()
+        if (itemSegments.size > targetSegments.size && itemSegments.take(targetSegments.size) == targetSegments) {
+            val nextChild = normalizeLeafFolderSlug(itemSegments[targetSegments.size])
+            if (nextChild.isNotBlank() && nextChild in childSlugs) return false
+        }
+
+        val targetCanon = canonicalizeFolderPath(targetFullPath)
+        val itemFolderCanon = itemSegments.joinToString("/")
+        if (targetCanon.isNotBlank() && itemFolderCanon.isNotBlank() && targetCanon == itemFolderCanon) return true
+
+        if (targetFolderId.isNotBlank() && item.folderId.isNotBlank()) {
+            val cleanItemFolderId = cleanSlug(item.folderId)
+            if (!isFormatBoxSlug(cleanItemFolderId) &&
+                cleanItemFolderId.startsWith("${targetRootSlug}_") &&
+                item.folderId.equals(targetFolderId, ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+
+        if (item.folderFirestorePath.isNotBlank() && candidateFirestorePaths.any { it.equals(item.folderFirestorePath, ignoreCase = true) }) {
+            return true
+        }
+
         if (itemSegments.isNotEmpty()) {
-            itemSegments[itemSegments.lastIndex] = normalizeLeafFolderSlug(itemSegments.last())
             if (targetSegments == itemSegments) return true
             if (targetSegments.last() in FORMAT_SLUGS &&
                 targetSegments.size >= 3 &&
@@ -1609,7 +1667,6 @@ object FolderStructureSyncService {
             }
             if (itemSegments.size > targetSegments.size && itemSegments.take(targetSegments.size) == targetSegments) {
                 val nextChild = normalizeLeafFolderSlug(itemSegments[targetSegments.size])
-                val childSlugs = childFolderNames.map { normalizeLeafFolderSlug(cleanSlug(it)) }.toSet()
                 if (nextChild.isNotBlank() && nextChild in childSlugs) return false
                 return true
             }

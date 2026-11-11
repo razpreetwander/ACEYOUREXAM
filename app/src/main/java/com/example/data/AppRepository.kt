@@ -5737,25 +5737,42 @@ class AppRepository(private val context: Context) {
             val pNameClean = node.parentName.trim()
             val hasParentRef = hasNonContainerParent(pIdClean, pNameClean, node.parentPath)
 
-            // Resolve parent node if this node references a parent by ID or Name
-            val matchedParent: FileSystemNode? = if (hasParentRef) {
+            // Resolve parent node if this node references a parent by ID or Name, strictly within the same root exam if known
+            val rawExplicitExamSlug = cleanSlug(
+                node.examName.takeIf { !FolderStructureSyncService.isSectionContainerSegment(it) && !FolderStructureSyncService.isFormatBoxSlug(it) && !it.equals(node.title, ignoreCase = true) }
+                    ?: node.examId.takeIf { !FolderStructureSyncService.isSectionContainerSegment(it) && !FolderStructureSyncService.isFormatBoxSlug(it) && !it.equals(cleanSlug(node.title), ignoreCase = true) }
+                    ?: FolderStructureSyncService.extractMeaningfulSegments(node.fullPath).firstOrNull()?.takeIf { !FolderStructureSyncService.isFormatBoxSlug(it) && !it.equals(node.title, ignoreCase = true) }
+                    ?: ""
+            )
+
+            val matchedParent: FileSystemNode? = if (hasParentRef && !FolderStructureSyncService.isFormatBoxSlug(pNameClean) && !FolderStructureSyncService.isFormatBoxSlug(pIdClean)) {
                 val byId = pIdClean.lowercase(java.util.Locale.ROOT).let { parentLookupById[it] ?: parentLookupBySlug[cleanSlug(it)] }
                 val byName = pNameClean.let { parentLookupBySlug[cleanSlug(it)] ?: parentLookupById[it.lowercase(java.util.Locale.ROOT)] }
                 val byPathSeg = FolderStructureSyncService.extractMeaningfulSegments(node.parentPath).lastOrNull()?.let {
                     parentLookupBySlug[cleanSlug(it)]
                 }
-                (byId ?: byName ?: byPathSeg)?.takeIf {
-                    it.id != node.id &&
-                        !it.title.equals(node.title, ignoreCase = true) &&
-                        FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(it.title)) != FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(node.title))
+                (byId ?: byName ?: byPathSeg)?.takeIf { candParent ->
+                    val candRootSlug = cleanSlug(
+                        FolderStructureSyncService.extractMeaningfulSegments(candParent.fullPath).firstOrNull()
+                            ?: candParent.examName.ifBlank { candParent.title }
+                    )
+                    candParent.id != node.id &&
+                        !candParent.title.equals(node.title, ignoreCase = true) &&
+                        FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(candParent.title)) != FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(node.title)) &&
+                        (rawExplicitExamSlug.isBlank() || candRootSlug.isBlank() || rawExplicitExamSlug == candRootSlug)
                 }
             } else {
                 val meaningful = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath)
-                if (meaningful.size >= 2) {
+                if (meaningful.size >= 2 && !FolderStructureSyncService.isFormatBoxSlug(meaningful[meaningful.size - 2])) {
                     val parentSeg = meaningful[meaningful.size - 2]
-                    parentLookupBySlug[cleanSlug(parentSeg)]?.takeIf {
-                        !it.title.equals(node.title, ignoreCase = true) &&
-                            FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(it.title)) != FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(node.title))
+                    parentLookupBySlug[cleanSlug(parentSeg)]?.takeIf { candParent ->
+                        val candRootSlug = cleanSlug(
+                            FolderStructureSyncService.extractMeaningfulSegments(candParent.fullPath).firstOrNull()
+                                ?: candParent.examName.ifBlank { candParent.title }
+                        )
+                        !candParent.title.equals(node.title, ignoreCase = true) &&
+                            FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(candParent.title)) != FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(node.title)) &&
+                            (rawExplicitExamSlug.isBlank() || candRootSlug.isBlank() || rawExplicitExamSlug == candRootSlug)
                     }
                 } else null
             }
@@ -5819,6 +5836,34 @@ class AppRepository(private val context: Context) {
 
             // Re-verify sectionType against knownExplicitCompetitiveRootSlugs and knownSubjectWiseRootSlugs
             val rawMeaningfulSegs = FolderStructureSyncService.extractMeaningfulSegments(node.fullPath).toMutableList()
+
+            // If this node's parent is a format box (e.g. "Short Practice Set") and rawMeaningfulSegs only has ["GK_GS"], prepend the format parent
+            val formatParentRef = pNameClean.takeIf { FolderStructureSyncService.isFormatBoxSlug(it) }
+                ?: pIdClean.takeIf { FolderStructureSyncService.isFormatBoxSlug(it) }
+            if (!formatParentRef.isNullOrBlank() &&
+                rawMeaningfulSegs.size == 1 &&
+                !FolderStructureSyncService.isFormatBoxSlug(rawMeaningfulSegs.first())
+            ) {
+                rawMeaningfulSegs.add(0, formatParentRef)
+            }
+
+            // If rawMeaningfulSegs starts with a format box slug (e.g. ["Short Practice Set", "GK_GS"]), prepend explicit examName / examId if available
+            val explicitExamLabel = listOf(node.examName, rawNode.examName, node.examId, rawNode.examId)
+                .map { it.trim() }
+                .firstOrNull {
+                    it.isNotBlank() &&
+                        !FolderStructureSyncService.isSectionContainerSegment(it) &&
+                        !FolderStructureSyncService.isFormatBoxSlug(it) &&
+                        !it.equals(node.title, ignoreCase = true) &&
+                        cleanSlug(it) != cleanSlug(node.title)
+                }
+            if (rawMeaningfulSegs.isNotEmpty() &&
+                FolderStructureSyncService.isFormatBoxSlug(rawMeaningfulSegs.first()) &&
+                !explicitExamLabel.isNullOrBlank()
+            ) {
+                rawMeaningfulSegs.add(0, explicitExamLabel)
+            }
+
             // If this node starts with a known Sub-Exam (e.g. "Master Cadre") that belongs to a Root Exam (e.g. "TEACHING"),
             // prepend the Root Exam so orphan ["Master Cadre"] or ["Master Cadre", "Mock Test"] nodes merge cleanly into ["TEACHING", "Master Cadre", ...]
             val firstSegSlug = rawMeaningfulSegs.firstOrNull()?.let { cleanSlug(it) }.orEmpty()
@@ -5852,18 +5897,24 @@ class AppRepository(private val context: Context) {
                 listOf(node.title).filter { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
             }
             if (finalMeaningful.isEmpty()) return@mapNotNull null
-            if (finalMeaningful.size == 1 && FolderStructureSyncService.isFormatBoxSlug(finalMeaningful.first())) return@mapNotNull null
+            // Never allow any folder node whose root segment is a Format Box (e.g. ["Short Practice Set"] or ["Short Practice Set", "GK_GS"] without a root exam)
+            if (FolderStructureSyncService.isFormatBoxSlug(finalMeaningful.first())) return@mapNotNull null
 
-            // Canonicalize format box display titles so "mock_test" / "Mock Tests" / "Mock Test" always share a clean title
-            val leafNormSlug = FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(finalMeaningful.last()))
-            val stdTitle = when (leafNormSlug) {
-                "mock_tests" -> "Mock Test"
-                "practice_tests" -> "Short Practice Set"
-                "pyq" -> "PYQ"
-                "study_notes" -> "Study Notes"
-                else -> finalMeaningful.last()
+            // Canonicalize format box display titles at any position >= 1 so "short_practice_set" / "Short Practice Set" always share a clean title
+            val cleanFinalMeaningful = finalMeaningful.mapIndexed { idx, seg ->
+                if (idx == 0) {
+                    seg
+                } else {
+                    when (FolderStructureSyncService.normalizeLeafFolderSlug(cleanSlug(seg))) {
+                        "mock_tests" -> "Mock Test"
+                        "practice_tests" -> "Short Practice Set"
+                        "pyq" -> "PYQ"
+                        "study_notes" -> "Study Notes"
+                        else -> seg
+                    }
+                }
             }
-            val cleanFinalMeaningful = finalMeaningful.dropLast(1) + stdTitle
+            val stdTitle = cleanFinalMeaningful.last()
 
             val stdFullPath = "$stdRootCat / ${cleanFinalMeaningful.joinToString(" / ")}"
             val stdParentPath = if (cleanFinalMeaningful.size > 1) {
@@ -5894,13 +5945,15 @@ class AppRepository(private val context: Context) {
             val stdParentId = if (cleanFinalMeaningful.size <= 1) {
                 if (resolvedSecType == "SUBJECT_WISE") "subject_study" else "govt_exams"
             } else {
-                node.parentId.takeIf { it.isNotBlank() && !FolderStructureSyncService.isSectionContainerSegment(it) }
-                    ?: cleanSlug(cleanFinalMeaningful[cleanFinalMeaningful.size - 2])
+                cleanSlug(cleanFinalMeaningful.dropLast(1).joinToString("_"))
             }
 
-            // Ensure format subfolders (e.g. "Mock Test", "PYQ") ALWAYS have a path-scoped ID (e.g. "police_mock_test")
-            // rather than a bare "mock_test" ID that collides across exams!
-            val scopedNodeId = if (cleanFinalMeaningful.size >= 2 && (FolderStructureSyncService.isFormatBoxSlug(node.id) || node.id.isBlank())) {
+            // Always ensure any nested folder (depth >= 3) has an exam-scoped ID (e.g. "ssc_short_practice_set_gk_gs")
+            // so folders with identical names like "Short Practice Set" or "GK_GS" NEVER collide across exams!
+            val rootExamPrefix = cleanSlug(cleanFinalMeaningful.first())
+            val scopedNodeId = if (cleanFinalMeaningful.size >= 2 &&
+                (node.id.isBlank() || FolderStructureSyncService.isFormatBoxSlug(node.id) || !cleanSlug(node.id).startsWith("${rootExamPrefix}_"))
+            ) {
                 cleanSlug(cleanFinalMeaningful.joinToString("_"))
             } else {
                 node.id
@@ -6085,9 +6138,9 @@ class AppRepository(private val context: Context) {
                     }
                 }
 
-                // Expand subfolderNames from Firebase folder documents (e.g. Mock Test, PYQ, Short Practice Set, Study Notes)
+                // Expand subfolderNames from Firebase folder documents (including nested subfolders under format boxes like Short Practice Set -> GK_GS)
                 val parentCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
-                if (parentCanon !in parentsWithLiveSubfolderDocs && !FolderStructureSyncService.isFormatBoxSlug(node.title)) {
+                if (parentCanon !in parentsWithLiveSubfolderDocs) {
                     val rootHasSubExams = meaningful.size == 1 && !rootExamToSubExamsMap[mainSlug].isNullOrEmpty()
                     for (subName in node.subfolderNames) {
                         val rawSub = subName.trim()
@@ -6564,8 +6617,7 @@ class AppRepository(private val context: Context) {
         rootCat: String
     ) {
         // Limit recursion depth and total active subcollection listeners to keep Firestore lightweight & crash-free
-        if (currentDepth > 4 || examSubExamsListeners.size >= 60) return
-        if (currentDepth > 3 && FolderStructureSyncService.isFormatBoxSlug(parentName)) return
+        if (currentDepth > 5 || examSubExamsListeners.size >= 80) return
 
         val subCollectionNames = when (currentDepth) {
             3 -> listOf("subfolders", "subExams", "folderTypes")
@@ -6684,8 +6736,8 @@ class AppRepository(private val context: Context) {
                             )
                         )
 
-                        // Only recurse if this subfolder is NOT a leaf format box and we are within depth limit
-                        if (currentDepth < 4 && !FolderStructureSyncService.isFormatBoxSlug(sName)) {
+                        // Recurse within depth limit (including into format folders like Short Practice Set that contain subject subfolders like GK_GS)
+                        if (currentDepth < 5) {
                             attachRecursiveSubfolderListeners(
                                 keyPrefix = "$listenerKey::${sDoc.id}",
                                 parentDocRef = sDoc.reference,

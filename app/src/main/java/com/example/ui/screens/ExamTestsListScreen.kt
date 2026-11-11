@@ -317,7 +317,11 @@ fun ExamTestsListScreen(
 
             val secMatches = node.sectionType.isBlank() || node.sectionType.equals(targetSecType, ignoreCase = true)
 
+            val sameRootExam = rootSlug.isBlank() ||
+                (meaningfulSegs.isNotEmpty() && cleanSlug(meaningfulSegs.first()) == rootSlug)
+
             secMatches &&
+                sameRootExam &&
                 nodeFull.isNotBlank() &&
                 node.depth >= 3 &&
                 nodeFull != normRootPath &&
@@ -411,22 +415,22 @@ fun ExamTestsListScreen(
                 return@filter false
             }
 
-            // Ensure the child node belongs to the same root exam/subject when both have root segments
-            if (currentMeaningfulSlugs.isNotEmpty() &&
-                nodeMeaningfulSlugs.size >= 2 &&
-                nodeMeaningfulSlugs.first() != currentMeaningfulSlugs.first() &&
-                nodeMeaningfulSlugs.first() != currentSubSlug
+            // Strictly enforce that the child node belongs to the exact same root exam/subject (e.g. "ssc" vs "police" vs "psssb")
+            if (currentMeaningfulSlugs.isEmpty() ||
+                nodeMeaningfulSlugs.size < 2 ||
+                nodeMeaningfulSlugs.first() != currentMeaningfulSlugs.first()
             ) {
                 return@filter false
             }
 
-            val isDirectSegmentChild = currentMeaningfulSlugs.isNotEmpty() &&
-                nodeMeaningfulSlugs.size == currentMeaningfulSlugs.size + 1 &&
+            val isDirectSegmentChild = nodeMeaningfulSlugs.size == currentMeaningfulSlugs.size + 1 &&
                 nodeMeaningfulSlugs.subList(0, currentMeaningfulSlugs.size).indices.all { idx ->
                     val a = nodeMeaningfulSlugs[idx]
                     val b = currentMeaningfulSlugs[idx]
-                    a == b || FolderStructureSyncService.normalizeFormatSlug(a) == FolderStructureSyncService.normalizeFormatSlug(b)
+                    a == b || FolderStructureSyncService.normalizeLeafFolderSlug(a) == FolderStructureSyncService.normalizeLeafFolderSlug(b)
                 }
+
+            val isFormatParent = FolderStructureSyncService.isFormatBoxSlug(currentSub.name)
 
             nodeFull.isNotBlank() &&
                 nodeFull != normCurrentPath &&
@@ -434,18 +438,30 @@ fun ExamTestsListScreen(
                 (
                     isDirectSegmentChild ||
                     (node.depth > currentSub.depth && FolderStructureSyncService.pathsMatch(nodeParent, normCurrentPath)) ||
-                    (node.parentId.isNotBlank() && (
-                        node.parentId.equals(currentSubId, ignoreCase = true) ||
-                        node.parentId.equals(currentSub.name, ignoreCase = true) ||
-                        (currentSubIdSlug.isNotBlank() && nodeParentIdSlug == currentSubIdSlug) ||
-                        (currentSubSlug.isNotBlank() && nodeParentIdSlug == currentSubSlug)
-                    ) && node.depth >= expectedChildDepth) ||
-                    (node.parentName.isNotBlank() && (
-                        node.parentName.equals(currentSub.name, ignoreCase = true) ||
-                        (currentSubSlug.isNotBlank() && nodeParentNameSlug == currentSubSlug)
-                    ) && node.depth >= expectedChildDepth)
+                    (!isFormatParent && nodeMeaningfulSlugs.size == currentMeaningfulSlugs.size + 1 && (
+                        (node.parentId.isNotBlank() && (
+                            node.parentId.equals(currentSubId, ignoreCase = true) ||
+                            (currentSubIdSlug.isNotBlank() && nodeParentIdSlug == currentSubIdSlug)
+                        ) && node.depth >= expectedChildDepth) ||
+                        (node.parentName.isNotBlank() && (
+                            node.parentName.equals(currentSub.name, ignoreCase = true) ||
+                            (currentSubSlug.isNotBlank() && nodeParentNameSlug == currentSubSlug)
+                        ) && node.depth >= expectedChildDepth)
+                    ))
                 )
-        }.map { it.toSubExamItem(currentSub.name) }
+        }.map { node ->
+            val subItem = node.toSubExamItem(currentSub.name)
+            if (normCurrentPath.isNotBlank() && !FolderStructureSyncService.isPathInsideOrEqualFolder(subItem.fullPath, normCurrentPath)) {
+                val scopedFull = FolderStructureSyncService.normalizeFullPath("$normCurrentPath / ${subItem.name}")
+                subItem.copy(
+                    fullPath = scopedFull,
+                    parentPath = normCurrentPath,
+                    parentName = currentSub.name
+                )
+            } else {
+                subItem
+            }
+        }
 
         val mergedByNormSlug = LinkedHashMap<String, SubExamItem>()
         for (item in directChildren) {
@@ -511,12 +527,21 @@ fun ExamTestsListScreen(
 
     val defaultSectionForTests = if (isSubjectMode) "SUBJECT_WISE" else "GOVERNMENT_COMPETITIVE"
 
-    var rawLiveFolderTests by remember(activeFolderFullPath, activeFolderFirestorePath, activeChildFolderNames, isPaidCoursesOnlyMode) {
+    val effectiveRootExamName = remember(rootExamNode, subjectStack.size, cleanInitialExam, selectedSubExam, activeFolderFullPath) {
+        FolderStructureSyncService.extractMeaningfulSegments(activeFolderFullPath).firstOrNull()?.takeIf {
+            it.isNotBlank() && !FolderStructureSyncService.isFormatBoxSlug(it)
+        }
+            ?: rootExamNode?.title?.takeIf { it.isNotBlank() }
+            ?: subjectStack.firstOrNull()?.name?.takeIf { it.isNotBlank() && !FolderStructureSyncService.isFormatBoxSlug(it) }
+            ?: cleanInitialExam.ifBlank { selectedSubExam?.name.orEmpty() }
+    }
+
+    var rawLiveFolderTests by remember(activeFolderFullPath, activeFolderFirestorePath, activeChildFolderNames, isPaidCoursesOnlyMode, effectiveRootExamName) {
         val initialTests = if (!isPaidCoursesOnlyMode && activeFolderFullPath.isNotBlank()) {
             FolderStructureSyncService.getApprovedTestsForFullPathImmediate(
                 fullPath = activeFolderFullPath,
-                examName = selectedSubExam?.name ?: cleanInitialExam,
-                subExamName = selectedSubExam?.name ?: cleanInitialExam,
+                examName = effectiveRootExamName,
+                subExamName = selectedSubExam?.name ?: effectiveRootExamName,
                 firestorePath = activeFolderFirestorePath,
                 folderId = activeFolderId,
                 sectionType = selectedSubExam?.sectionType ?: (rootExamNode?.sectionType ?: defaultSectionForTests),
@@ -533,7 +558,7 @@ fun ExamTestsListScreen(
         mutableStateOf(!alreadyLoaded && rawLiveFolderTests.isEmpty())
     }
 
-    DisposableEffect(activeFolderFullPath, activeFolderFirestorePath, activeChildFolderNames, isPaidCoursesOnlyMode, selectedSubExam) {
+    DisposableEffect(activeFolderFullPath, activeFolderFirestorePath, activeChildFolderNames, isPaidCoursesOnlyMode, selectedSubExam, effectiveRootExamName) {
         if (isPaidCoursesOnlyMode && selectedSubExam == null) {
             val listener = FolderStructureSyncService.listenAllPaidTests(
                 db = db,
@@ -547,8 +572,8 @@ fun ExamTestsListScreen(
             val listener = FolderStructureSyncService.listenApprovedTestsForFullPath(
                 db = db,
                 fullPath = activeFolderFullPath,
-                examName = selectedSubExam?.name ?: cleanInitialExam,
-                subExamName = selectedSubExam?.name ?: cleanInitialExam,
+                examName = effectiveRootExamName,
+                subExamName = selectedSubExam?.name ?: effectiveRootExamName,
                 firestorePath = activeFolderFirestorePath,
                 folderId = activeFolderId,
                 sectionType = selectedSubExam?.sectionType ?: (rootExamNode?.sectionType ?: defaultSectionForTests),
@@ -2232,62 +2257,29 @@ private fun TestsListView(
                                     fontWeight = FontWeight.Bold,
                                     color = AceTextDark
                                 )
-                                if (subtitle.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = subtitle,
-                                        fontSize = 12.sp,
-                                        color = Color(0xFF64748B)
-                                    )
-                                }
                             }
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Filter Pill Row (All / Free / Paid) - hidden when strictly in Paid Courses only mode
-                                if (!paidOnlyMode && tests.any { it.hasAnyLockPrice }) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        listOf("All", "Free", "Paid").forEach { filterType ->
-                                            val isSelected = selectedFilter == filterType
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (isSelected) AceGreenDark else Color(0xFFF1F5F9),
-                                                modifier = Modifier.clickable { selectedFilter = filterType }
-                                            ) {
-                                                Text(
-                                                    text = filterType,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                    color = if (isSelected) Color.White else Color(0xFF475569),
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Top Refresh Icon button in the folder action bar next to filter controls (Pillar 2)
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFF1F5F9),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                    modifier = Modifier.clickable(enabled = !isRefreshing) { triggerManualRefresh() }
+                            // Filter Pill Row (All / Free / Paid) - hidden when strictly in Paid Courses only mode
+                            if (!paidOnlyMode && tests.any { it.hasAnyLockPrice }) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = "Refresh Folder Tests",
-                                            tint = if (isRefreshing) Color(0xFF94A3B8) else AceGreenDark,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                    listOf("All", "Free", "Paid").forEach { filterType ->
+                                        val isSelected = selectedFilter == filterType
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isSelected) AceGreenDark else Color(0xFFF1F5F9),
+                                            modifier = Modifier.clickable { selectedFilter = filterType }
+                                        ) {
+                                            Text(
+                                                text = filterType,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSelected) Color.White else Color(0xFF475569),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2529,125 +2521,60 @@ fun TestCard(
                     .weight(1f)
                     .padding(end = 12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                ) {
-                    // 1. Dual Lock (`🔒 ₹100 / 💎 200`) / `✅ Unlocked` / `🟢 FREE DEMO` Status Badge from AdminX
-                    if (isLocked) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFFFFBEB),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
-                        ) {
-                            Text(
-                                text = test.dualLockBadgeText,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFB45309),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else if (isPurchased && test.hasAnyLockPrice) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFDCFCE7),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC))
-                        ) {
-                            Text(
-                                text = "✅ Unlocked",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF166534),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else if (isFreeDemoTest) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFDCFCE7),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC))
-                        ) {
-                            Text(
-                                text = "🟢 FREE DEMO",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF166534),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    if (isPaused && !isLocked) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFFEF3C7),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
-                        ) {
-                            Text(
-                                text = "⏸ PAUSED",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFB45309),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    val (badgeBg, badgeText, badgeLabel) = when (test.categoryType) {
-                        TestCategoryType.MOCK_TEST -> Triple(Color(0xFFE8F5E9), Color(0xFF0F4739), "MOCK TEST")
-                        TestCategoryType.PRACTICE_TEST -> Triple(Color(0xFFEFF6FF), Color(0xFF1E40AF), "PRACTICE SET")
-                        TestCategoryType.PYQ -> Triple(Color(0xFFFEF3C7), Color(0xFF92400E), if (!test.pyqBadge.isNullOrBlank()) test.pyqBadge else if (test.year.isNotBlank() && test.year != "Previous Years") "PYQ ${test.year}" else "PYQ")
-                        TestCategoryType.CUSTOM_FOLDER -> Triple(
-                            Color(0xFFF3E8FF),
-                            Color(0xFF7E22CE),
-                            test.folderName.takeIf { it.isNotBlank() && !it.equals("Pass", ignoreCase = true) }?.uppercase() ?: "TEST"
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = badgeBg
+                val showStatusRow = isLocked || (isPurchased && test.hasAnyLockPrice) || (isPaused && !isLocked)
+                if (showStatusRow) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
                     ) {
-                        Text(
-                            text = badgeLabel,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = badgeText,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                        if (isLocked) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFFFFBEB),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                            ) {
+                                Text(
+                                    text = test.dualLockBadgeText,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (isPurchased && test.hasAnyLockPrice) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFDCFCE7),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC))
+                            ) {
+                                Text(
+                                    text = "✅ Unlocked",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF166534),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
 
-                    if (cleanSubject.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFE0E7FF)
-                        ) {
-                            Text(
-                                text = cleanSubject,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF3730A3),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        if (isPaused && !isLocked) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFFEF3C7),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                            ) {
+                                Text(
+                                    text = "⏸ PAUSED",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
-
-                    if (cleanTopic.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFFEF3C7)
-                        ) {
-                            Text(
-                                text = cleanTopic,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF92400E),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
 
                 if (test.isAttempted && !test.scoreBadge.isNullOrBlank() && test.scoreBadge != "APPROVED") {
