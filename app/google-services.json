@@ -52,6 +52,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "757607804857-5r9jok3u9ieqsjmajqso0dvsmrhcelk5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.aceyourexam.kqrzvw",
+            "certificate_hash": "7d7a0790b4f2a00b63546c3feaae32c4aa268226"
+          }
+        },
+        {
           "client_id": "757607804857-aol8h7gla7bk69b60ufo58ja8uf3p3m5.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
@@ -62,18 +70,10 @@
         {
           "client_id": "757607804857-7jaqpto6dr65t3bjjh070j17504biapb.apps.googleusercontent.com",
           "client_type": 3
-        },
-        {
-          "client_id": "757607804857-7jaqpto6dr65t3bjjh070j17504biapb.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.aistudio.aceyourexam.kqrzvw",
-            "certificate_hash": "7d7a0790b4f2a00b63546c3feaae32c4aa268226"
-          }
         }
       ],
       "api_key": [
-         {
+        {
           "current_key": "AIzaSyAtji0ZG7umLSHzHranZ78hmSwTxsKc9bc"
         }
       ],
@@ -102,6 +102,14 @@
           "android_info": {
             "package_name": "com.testmakerx",
             "certificate_hash": "23739f9879c27be0a7a9694fd8cb0400ecb00e09"
+          }
+        },
+        {
+          "client_id": "757607804857-tdi72ogj2n2ohtahuhrv2l1bmif2iih4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.testmakerx",
+            "certificate_hash": "7d7a0790b4f2a00b63546c3feaae32c4aa268226"
           }
         },
         {
