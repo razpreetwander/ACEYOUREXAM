@@ -5549,8 +5549,11 @@ class AppRepository(private val context: Context) {
 
                 val subMeaningful = meaningfulSegs.subList(0, i + 1)
                 val fPath = "$rootCat / ${subMeaningful.joinToString(" / ")}"
-                val canonKey = "$secType::${FolderStructureSyncService.canonicalizeFolderPath(fPath)}"
+                val fCanon = FolderStructureSyncService.canonicalizeFolderPath(fPath)
+                val canonKey = "$secType::$fCanon"
                 if (!seenPaths.add(canonKey)) continue
+                val allDelCanons = explicitDeletedFolderCanonPaths + deletedFolderCanonPathsBySource.values.flatten()
+                if (isCanonPathOrAncestorDeleted(fCanon, "", allDelCanons, explicitDeletedFolderIds)) continue
 
                 val pPath = if (i > 0) "$rootCat / ${meaningfulSegs.subList(0, i).joinToString(" / ")}" else rootCat
                 val pName = if (i > 0) meaningfulSegs[i - 1] else rootCat
@@ -5599,7 +5602,10 @@ class AppRepository(private val context: Context) {
         allDeletedCanonPaths: Set<String>,
         allDeletedIds: Set<String>
     ): Boolean {
-        if (nodeId.isNotBlank() && nodeId.lowercase(java.util.Locale.ROOT) in allDeletedIds) return true
+        val cleanNodeId = nodeId.trim().lowercase(java.util.Locale.ROOT)
+        if (cleanNodeId.isNotBlank() && !FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanNodeId) && cleanNodeId in allDeletedIds) {
+            return true
+        }
         if (canonPath.isBlank()) return false
         for (delCanon in allDeletedCanonPaths) {
             if (delCanon.isBlank()) continue
@@ -7001,9 +7007,9 @@ class AppRepository(private val context: Context) {
         parsedNodes.removeAll { node ->
             val nodeCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
             val nodeId = node.id.trim().lowercase(java.util.Locale.ROOT)
-            nodeId in localDeletedIds ||
+            (!FolderStructureSyncService.isGenericLeafOrFormatSlug(nodeId) && nodeId in localDeletedIds) ||
                 (nodeCanon.isNotBlank() && localDeletedCanons.any { del ->
-                    nodeCanon == del || nodeCanon.startsWith("$del /")
+                    nodeCanon == del || nodeCanon.startsWith("$del/")
                 })
         }
 

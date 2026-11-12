@@ -38,6 +38,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.*
+import com.example.features.home.HomeScreenFeature
+import com.example.features.focus.FocusScreenFeature
+import com.example.features.world.WorldScreenFeature
+import com.example.features.chat.ChatScreenFeature
+import com.example.features.you.YouScreenFeature
+import com.example.features.mocktest.MockTestScreenFeature
 import com.example.ui.components.*
 import com.example.ui.screens.*
 import com.example.ui.theme.*
@@ -419,7 +425,7 @@ fun MainAppScreen(
                     ) {
                         when (currentTab) {
                             AppTab.HOME -> {
-                                LessonScreen(
+                                HomeScreenFeature(
                                     repository = repository,
                                     onExamClick = { exam ->
                                         activeExamName = exam.name
@@ -480,7 +486,7 @@ fun MainAppScreen(
                             }
 
                             AppTab.FOCUS -> {
-                                FocusScreen(
+                                FocusScreenFeature(
                                     repository = repository,
                                     onNavigateToTests = {
                                         launchTestWithRewardAd("Speed Test Practice")
@@ -489,7 +495,7 @@ fun MainAppScreen(
                             }
 
                             AppTab.WORLD -> {
-                                WorldScreen(
+                                WorldScreenFeature(
                                     repository = repository,
                                     onBackClick = { currentTab = AppTab.HOME },
                                     onNavigateToChat = { userId ->
@@ -504,7 +510,7 @@ fun MainAppScreen(
                             }
 
                             AppTab.CHAT -> {
-                                FriendsScreen(
+                                ChatScreenFeature(
                                     repository = repository,
                                     initialActiveUserId = activeChatUserIdFromProfile,
                                     onClearInitialActiveUser = { activeChatUserIdFromProfile = null },
@@ -512,14 +518,14 @@ fun MainAppScreen(
                                         activeProfileUserId = userId
                                         navigateTo(ScreenRoute.USER_PROFILE)
                                     },
-                                    onActiveChatChanged = { isOpen ->
+                                    onDirectChatToggled = { isOpen ->
                                         isDirectChatOpen = isOpen
                                     }
                                 )
                             }
 
                             AppTab.YOU -> {
-                                YouScreen(
+                                YouScreenFeature(
                                     repository = repository,
                                     onNavigate = { dest ->
                                         when (dest) {
@@ -736,7 +742,7 @@ fun MainAppScreen(
             when (currentRoute) {
                 ScreenRoute.MOCK_TEST -> {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        MockTestScreen(
+                        MockTestScreenFeature(
                             repository = repository,
                             testId = activeTestId,
                             onClose = {

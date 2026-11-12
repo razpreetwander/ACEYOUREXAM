@@ -297,6 +297,25 @@ object FolderStructureSyncService {
         return normalizeLeafFolderSlug(raw) in FORMAT_SLUGS
     }
 
+    val GENERIC_LEAF_OR_FORMAT_SLUGS = setOf(
+        "mock_test", "mock_tests", "mocks", "full_mock", "full_mock_test", "full_mock_tests",
+        "mock", "test_series", "full_test", "full_tests", "live_mock", "live_test",
+        "pyq", "pyqs", "previous_year", "previous_year_paper", "previous_year_papers",
+        "previous_year_question", "previous_year_questions", "previous_years",
+        "old_paper", "old_papers", "solved_paper", "solved_papers", "pyq_set", "pyq_sets",
+        "practice_test", "practice_tests", "short_practice_set", "short_practice_sets",
+        "practice_sets", "practice_set", "practice", "short_test", "short_tests",
+        "study_note", "study_notes", "notes", "study_material",
+        "math", "mathematics", "english", "hindi", "reasoning", "gk_gs", "gk", "gs",
+        "general_science", "general_knowledge", "ca", "current_affairs", "punjabi", "computer"
+    )
+
+    fun isGenericLeafOrFormatSlug(slug: String?): Boolean {
+        if (slug.isNullOrBlank()) return false
+        val clean = cleanSlug(slug)
+        return clean in GENERIC_LEAF_OR_FORMAT_SLUGS || isFormatBoxSlug(clean)
+    }
+
     /**
      * Infers one of the 4 canonical format slugs ("mock_tests", "pyq", "practice_tests", "study_notes")
      * from any free-text field or path segment if it matches a format keyword.
