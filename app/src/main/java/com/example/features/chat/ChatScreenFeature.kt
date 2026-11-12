@@ -18,13 +18,13 @@ fun ChatScreenFeature(
     initialActiveUserId: String? = null,
     onClearInitialActiveUser: () -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
-    onDirectChatToggled: (Boolean) -> Unit = {}
+    onActiveChatChanged: (Boolean) -> Unit = {}
 ) {
     FriendsScreen(
         repository = repository,
         initialActiveUserId = initialActiveUserId,
         onClearInitialActiveUser = onClearInitialActiveUser,
         onOpenProfile = onOpenProfile,
-        onDirectChatToggled = onDirectChatToggled
+        onActiveChatChanged = onActiveChatChanged
     )
 }

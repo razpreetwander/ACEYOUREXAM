@@ -518,7 +518,7 @@ fun MainAppScreen(
                                         activeProfileUserId = userId
                                         navigateTo(ScreenRoute.USER_PROFILE)
                                     },
-                                    onDirectChatToggled = { isOpen ->
+                                    onActiveChatChanged = { isOpen ->
                                         isDirectChatOpen = isOpen
                                     }
                                 )
