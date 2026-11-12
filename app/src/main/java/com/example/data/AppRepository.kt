@@ -4320,9 +4320,7 @@ class AppRepository(private val context: Context) {
             docIdLower == "competitive" ||
             docIdLower == "govt_exams" ||
             docIdLower == "subject_study" ||
-            docIdLower == "subject_wise" ||
-            docIdLower == "mock_tests" ||
-            docIdLower == "mock_test"
+            docIdLower == "subject_wise"
         ) return null
         if (FolderStructureSyncService.isFolderDocDeleted(doc)) return null
 
