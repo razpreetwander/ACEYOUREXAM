@@ -598,17 +598,16 @@ data class AppVersionControlState(
         get() = currentVersionCode < latestVersionCode
 
     val isOutdatedByName: Boolean
-        get() = latestVersionName.isNotBlank() &&
+        get() = (currentVersionCode < latestVersionCode) && latestVersionName.isNotBlank() &&
             !latestVersionName.trim().equals(currentVersionName.trim(), ignoreCase = true) &&
             compareVersionStrings(currentVersionName, latestVersionName) < 0
 
-    val isOutdated: Boolean
-        get() = isOutdatedByCode || isOutdatedByName || isCurrentVersionExplicitlyBlocked || (currentVersionCode < minRequiredVersionCode)
-
     val isMandatoryForceUpdateRequired: Boolean
-        get() = isOutdated && (forceUpdate || isCurrentVersionExplicitlyBlocked || (currentVersionCode < minRequiredVersionCode))
+        get() = (currentVersionCode < latestVersionCode) && (isCurrentVersionExplicitlyBlocked ||
+            (currentVersionCode < minRequiredVersionCode) ||
+            forceUpdate)
 
     val isAnyUpdateAvailable: Boolean
-        get() = isOutdated
+        get() = isMandatoryForceUpdateRequired || isOutdatedByCode || isOutdatedByName
 }
 

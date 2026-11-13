@@ -28,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
@@ -985,11 +984,12 @@ fun MainAppScreen(
     var dismissedVersionCode by rememberSaveable { mutableIntStateOf(-1) }
 
     // If installed version is at or above latest required version, app is up to date!
-    val isOutdated = versionControlState.isOutdated
+    val isUpToDate = versionControlState.currentVersionCode >= versionControlState.latestVersionCode &&
+        !versionControlState.isCurrentVersionExplicitlyBlocked
 
     // Automatically delete downloaded APK from cache when app detects update is already installed
-    LaunchedEffect(isOutdated) {
-        if (!isOutdated) {
+    LaunchedEffect(isUpToDate) {
+        if (isUpToDate) {
             try {
                 val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
                 if (apkFile.exists()) {
@@ -1003,11 +1003,10 @@ fun MainAppScreen(
         }
     }
 
-    // Ensure update popup dialog is shown only for outdated users and not while active Google sign-in is underway
-    val isMandatoryUpdate = versionControlState.isMandatoryForceUpdateRequired
-    val isGoogleSigningIn by com.example.util.GoogleAuthHelper.isSigningIn.collectAsState()
-    val showVersionUpdateModal = isOutdated && !isGoogleSigningIn && (isMandatoryUpdate ||
-        (dismissedVersionCode != versionControlState.latestVersionCode))
+    // Ensure update popup dialog is shown only for outdated users
+    val isMandatoryUpdate = !isUpToDate && versionControlState.isMandatoryForceUpdateRequired
+    val showVersionUpdateModal = !isUpToDate && (isMandatoryUpdate ||
+        (versionControlState.isAnyUpdateAvailable && dismissedVersionCode != versionControlState.latestVersionCode))
 
     if (showVersionUpdateModal) {
         ForceAppUpdateDialog(
@@ -1031,8 +1030,8 @@ fun ForceAppUpdateDialog(
     val context = LocalContext.current
 
     // Safely clean up downloaded APK when installed version is up to date
-    LaunchedEffect(state.isOutdated) {
-        if (!state.isOutdated) {
+    LaunchedEffect(state.currentVersionCode >= state.latestVersionCode && !state.isCurrentVersionExplicitlyBlocked) {
+        if (state.currentVersionCode >= state.latestVersionCode && !state.isCurrentVersionExplicitlyBlocked) {
             try {
                 val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
                 if (apkFile.exists()) apkFile.delete()
@@ -1054,18 +1053,6 @@ fun ForceAppUpdateDialog(
     var expectedContentLength by remember(state.apkDirectUrl, state.updateUrl) { mutableLongStateOf(-1L) }
     var isApkDownloaded by remember {
         mutableStateOf(cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L)
-    }
-
-    BackHandler(enabled = state.isOutdated) {
-        if (!effectiveMandatory && !isDownloading) {
-            onDismissOptional()
-        } else {
-            android.widget.Toast.makeText(
-                context,
-                "AceYourExam update zaroori hai. Please update now to continue.",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
-        }
     }
 
     val resolvedDirectApkUrl = remember(state.apkDirectUrl, state.updateUrl) {
@@ -1099,34 +1086,16 @@ fun ForceAppUpdateDialog(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 var conn: java.net.HttpURLConnection? = null
                 try {
-                    var currentHeadUrl = headTargetUrl
-                    var redirects = 0
-                    while (redirects < 5) {
-                        val url = java.net.URL(currentHeadUrl)
-                        val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
-                            requestMethod = "HEAD"
-                            instanceFollowRedirects = true
-                            connectTimeout = 8000
-                            readTimeout = 8000
-                            setRequestProperty("Accept-Encoding", "identity")
-                            setRequestProperty("User-Agent", "AceYourExam-Android-Updater/1.0")
-                        }
-                        connection.connect()
-                        val code = connection.responseCode
-                        if (code in 301..308) {
-                            val loc = connection.getHeaderField("Location")
-                            connection.disconnect()
-                            if (!loc.isNullOrBlank()) {
-                                currentHeadUrl = java.net.URL(url, loc).toString()
-                                redirects++
-                                continue
-                            }
-                        }
-                        conn = connection
-                        break
+                    val url = java.net.URL(headTargetUrl)
+                    conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "HEAD"
+                        instanceFollowRedirects = true
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        setRequestProperty("Accept-Encoding", "identity")
                     }
-                    val activeConn = conn
-                    val contentLength = activeConn?.contentLengthLong ?: -1L
+                    conn.connect()
+                    val contentLength = conn.contentLengthLong
                     if (contentLength > 0L) {
                         val sizeMb = contentLength.toDouble() / (1024.0 * 1024.0)
                         val formattedMb = java.lang.String.format(java.util.Locale.US, "Download Size: ~%.1f MB", sizeMb)
@@ -1332,36 +1301,32 @@ fun ForceAppUpdateDialog(
         }
     }
 
-    if (state.isOutdated) {
-        Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(99999f)
-            .background(Color(0xCC06221A))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (!effectiveMandatory && !isDownloading) {
-                    onDismissOptional()
-                }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = {
+            if (!effectiveMandatory && !isDownloading) {
+                onDismissOptional()
             }
-            .systemBarsPadding(),
-        contentAlignment = Alignment.Center
+        },
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = !effectiveMandatory && !isDownloading,
+            dismissOnClickOutside = !effectiveMandatory && !isDownloading,
+            usePlatformDefaultWidth = false
+        )
     ) {
-        // 3D Outer Card Container
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 440.dp)
-                .padding(horizontal = 20.dp, vertical = 24.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    // Consume click events inside card so backdrop dismiss doesn't trigger
-                }
+                .fillMaxSize()
+                .background(Color(0xCC06221A))
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
         ) {
+            // 3D Outer Card Container
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .padding(bottom = 6.dp)
+            ) {
                 // 3D Deep Emerald Bottom Bevel Shadow
                 Box(
                     modifier = Modifier
@@ -1665,17 +1630,20 @@ fun ForceAppUpdateDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 4.dp)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        enabled = !isDownloading
-                                    ) {
-                                        if (isApkDownloaded && cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L) {
-                                            triggerNativeApkInstaller(cachedApkFile)
+                                    .then(
+                                        if (!isDownloading) {
+                                            Modifier.bouncyClick {
+                                                if (isApkDownloaded && cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L) {
+                                                    repository?.markUpdateInstalled(state.latestVersionCode)
+                                                    triggerNativeApkInstaller(cachedApkFile)
+                                                } else {
+                                                    startInAppApkDownload(forceRedownload = false)
+                                                }
+                                            }
                                         } else {
-                                            startInAppApkDownload(forceRedownload = false)
+                                            Modifier
                                         }
-                                    }
+                                    )
                             ) {
                                 Box(
                                     modifier = Modifier
