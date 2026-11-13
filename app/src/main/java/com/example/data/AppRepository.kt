@@ -8643,16 +8643,12 @@ class AppRepository(private val context: Context) {
 
     fun isUpdateDismissedOrInstalled(versionCode: Int): Boolean {
         val (installedCode, _) = resolveInstalledVersionPair()
-        if (versionCode <= installedCode) return true
-        val confirmed = prefs.getInt("locally_confirmed_installed_version_code", installedCode)
-        if (confirmed >= versionCode) return true
-        return prefs.getBoolean("user_installed_update_$versionCode", false)
+        return installedCode >= versionCode
     }
 
     private fun resolveInstalledVersionPair(): Pair<Int, String> {
         val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 1 }
         val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "1.0.0" }
-        val confirmedCode = prefs.getInt("locally_confirmed_installed_version_code", buildCode)
         return try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -8662,11 +8658,12 @@ class AppRepository(private val context: Context) {
                 pInfo.versionCode
             }
             val name = pInfo.versionName?.takeIf { it.isNotBlank() } ?: buildName
-            val resolvedCode = maxOf(code, buildCode, confirmedCode)
-            val resolvedName = if (compareVersionStrings(name, buildName) >= 0) name else buildName
-            Pair(resolvedCode, resolvedName)
+            val actualCode = if (code > 0) code else buildCode
+            prefs.edit().putInt("locally_confirmed_installed_version_code", actualCode).apply()
+            Pair(actualCode, name)
         } catch (_: Exception) {
-            Pair(maxOf(buildCode, confirmedCode), buildName)
+            prefs.edit().putInt("locally_confirmed_installed_version_code", buildCode).apply()
+            Pair(buildCode, buildName)
         }
     }
 
@@ -8712,9 +8709,12 @@ class AppRepository(private val context: Context) {
                     ),
                     updateUrl = obj.optString(
                         "updateUrl",
-                        "https://play.google.com/store/apps/details?id=${context.packageName}"
+                        "https://github.com/Hammu605/aceyourexam-releases/releases/latest"
                     ),
-                    apkDirectUrl = obj.optString("apkDirectUrl", "")
+                    apkDirectUrl = obj.optString(
+                        "apkDirectUrl",
+                        "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
+                    )
                 )
             } catch (_: Exception) {}
         }
@@ -8724,7 +8724,8 @@ class AppRepository(private val context: Context) {
             minRequiredVersionCode = installedCode,
             latestVersionCode = installedCode,
             latestVersionName = installedName,
-            updateUrl = "https://play.google.com/store/apps/details?id=${context.packageName}"
+            updateUrl = "https://github.com/Hammu605/aceyourexam-releases/releases/latest",
+            apkDirectUrl = "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
         )
     }
 
@@ -9739,12 +9740,16 @@ class AppRepository(private val context: Context) {
                                 ?: doc.getString("storeUrl")
                                 ?: doc.getString("downloadUrl")
                                 ?: doc.getString("link")
-                                ?: "https://play.google.com/store/apps/details?id=${context.packageName}").trim()
+                                ?: "https://github.com/Hammu605/aceyourexam-releases/releases/latest").trim().ifBlank {
+                                "https://github.com/Hammu605/aceyourexam-releases/releases/latest"
+                            }
 
                             val apkDirectUrl = (doc.getString("apkDirectUrl")
                                 ?: doc.getString("apkUrl")
                                 ?: doc.getString("directDownloadUrl")
-                                ?: "").trim()
+                                ?: "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk").trim().ifBlank {
+                                "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
+                            }
 
                             val newState = AppVersionControlState(
                                 currentVersionCode = installedCode,
@@ -9783,17 +9788,17 @@ class AppRepository(private val context: Context) {
                             "minRequiredVersionCode" to installedCode,
                             "latestVersionCode" to installedCode,
                             "latestVersionName" to installedName,
-                            "forceUpdate" to true,
+                            "forceUpdate" to false,
                             "blockedVersions" to emptyList<String>(),
-                            "updateTitle" to "New Update Available! 🚀",
-                            "updateMessage" to "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein. Purana version ab band kar diya gaya hai.",
+                            "updateTitle" to "Welcome to AceYourExam v1.0.0",
+                            "updateMessage" to "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein.",
                             "whatsNew" to listOf(
                                 "✨ New Exam Tests & Real-Time Folder Sync",
                                 "💎 Improved Study Timer & Diamond Rewards",
                                 "🔒 Enhanced Paid Test Security & Faster Performance"
                             ),
-                            "updateUrl" to "https://play.google.com/store/apps/details?id=${context.packageName}",
-                            "apkDirectUrl" to "",
+                            "updateUrl" to "https://github.com/Hammu605/aceyourexam-releases/releases/latest",
+                            "apkDirectUrl" to "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk",
                             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                         )
                         versionControlRef.set(seedData, com.google.firebase.firestore.SetOptions.merge())

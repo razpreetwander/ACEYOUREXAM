@@ -981,12 +981,9 @@ fun MainAppScreen(
 
     // Global Real-Time Force Update & Version Gate Modal
     val versionControlState by repository.appVersionControlState.collectAsState()
-    var dismissedOptionalVersion by remember { mutableStateOf("") }
-    var userDismissedDialog by rememberSaveable { mutableStateOf(false) }
+    var dismissedVersionCode by rememberSaveable { mutableIntStateOf(-1) }
 
-    val isUpdateAlreadyInstalled = userDismissedDialog ||
-        versionControlState.currentVersionCode >= versionControlState.latestVersionCode ||
-        repository.isUpdateDismissedOrInstalled(versionControlState.latestVersionCode)
+    val isUpdateAlreadyInstalled = versionControlState.currentVersionCode >= versionControlState.latestVersionCode
 
     // Automatically delete downloaded APK from cache when app detects update is already installed
     LaunchedEffect(isUpdateAlreadyInstalled, versionControlState.currentVersionCode, versionControlState.latestVersionCode) {
@@ -1007,7 +1004,7 @@ fun MainAppScreen(
     // Ensure update popup dialog is NEVER shown when update is already installed
     val isMandatoryUpdate = !isUpdateAlreadyInstalled && versionControlState.isMandatoryForceUpdateRequired
     val showVersionUpdateModal = !isUpdateAlreadyInstalled && (isMandatoryUpdate ||
-        (versionControlState.isAnyUpdateAvailable && dismissedOptionalVersion != versionControlState.latestVersionName))
+        (versionControlState.isAnyUpdateAvailable && dismissedVersionCode != versionControlState.latestVersionCode))
 
     if (showVersionUpdateModal) {
         ForceAppUpdateDialog(
@@ -1015,9 +1012,7 @@ fun MainAppScreen(
             isMandatory = isMandatoryUpdate,
             repository = repository,
             onDismissOptional = {
-                userDismissedDialog = true
-                dismissedOptionalVersion = versionControlState.latestVersionName
-                repository.markUpdateInstalled(versionControlState.latestVersionCode)
+                dismissedVersionCode = versionControlState.latestVersionCode
             }
         )
     }
@@ -1033,9 +1028,7 @@ fun ForceAppUpdateDialog(
     val context = LocalContext.current
 
     // Strict safety check: Never show ForceAppUpdateDialog if update is already installed
-    if (state.currentVersionCode >= state.latestVersionCode ||
-        (repository != null && repository.isUpdateDismissedOrInstalled(state.latestVersionCode))
-    ) {
+    if (state.currentVersionCode >= state.latestVersionCode) {
         LaunchedEffect(Unit) {
             try {
                 val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
@@ -1068,7 +1061,13 @@ fun ForceAppUpdateDialog(
     val resolvedDirectApkUrl = remember(state.apkDirectUrl, state.updateUrl) {
         val rawDirect = state.apkDirectUrl.trim()
         val rawFallback = state.updateUrl.trim()
-        val chosen = if (rawDirect.isNotBlank()) rawDirect else rawFallback
+        val fallbackDefault = "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
+        val chosen = when {
+            rawDirect.isNotBlank() -> rawDirect
+            rawFallback.isNotBlank() && rawFallback.endsWith(".apk", ignoreCase = true) -> rawFallback
+            rawFallback.isNotBlank() && !rawFallback.contains("play.google.com", ignoreCase = true) -> rawFallback
+            else -> fallbackDefault
+        }
         if (chosen.isNotBlank() && !chosen.startsWith("http://", true) && !chosen.startsWith("https://", true)) {
             "https://$chosen"
         } else {
