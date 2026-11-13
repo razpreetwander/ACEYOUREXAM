@@ -1003,9 +1003,10 @@ fun MainAppScreen(
         }
     }
 
-    // Ensure update popup dialog is shown only for outdated users
+    // Ensure update popup dialog is shown only for outdated users and not while active Google sign-in is underway
     val isMandatoryUpdate = versionControlState.isMandatoryForceUpdateRequired
-    val showVersionUpdateModal = isOutdated && (isMandatoryUpdate ||
+    val isGoogleSigningIn by com.example.util.GoogleAuthHelper.isSigningIn.collectAsState()
+    val showVersionUpdateModal = isOutdated && !isGoogleSigningIn && (isMandatoryUpdate ||
         (dismissedVersionCode != versionControlState.latestVersionCode))
 
     if (showVersionUpdateModal) {
@@ -1029,9 +1030,9 @@ fun ForceAppUpdateDialog(
 ) {
     val context = LocalContext.current
 
-    // Strict safety check: Never show ForceAppUpdateDialog if the installed version is already up to date!
-    if (!state.isOutdated) {
-        LaunchedEffect(Unit) {
+    // Safely clean up downloaded APK when installed version is up to date
+    LaunchedEffect(state.isOutdated) {
+        if (!state.isOutdated) {
             try {
                 val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
                 if (apkFile.exists()) apkFile.delete()
@@ -1039,7 +1040,6 @@ fun ForceAppUpdateDialog(
                 if (tmpFile.exists()) tmpFile.delete()
             } catch (_: Exception) {}
         }
-        return
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -1056,7 +1056,7 @@ fun ForceAppUpdateDialog(
         mutableStateOf(cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L)
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = state.isOutdated) {
         if (!effectiveMandatory && !isDownloading) {
             onDismissOptional()
         } else {
@@ -1332,7 +1332,8 @@ fun ForceAppUpdateDialog(
         }
     }
 
-    Box(
+    if (state.isOutdated) {
+        Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(99999f)
@@ -1792,4 +1793,5 @@ fun ForceAppUpdateDialog(
             }
         }
     }
+}
 

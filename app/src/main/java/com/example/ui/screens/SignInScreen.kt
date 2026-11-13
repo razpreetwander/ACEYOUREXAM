@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,6 +54,22 @@ fun SignInScreen(
     var isPasskeyVisible by remember { mutableStateOf(false) }
     var loginError by remember { mutableStateOf<String?>(null) }
     var isLoggingInWithPasskey by remember { mutableStateOf(false) }
+
+    var lastBackPressMillis by remember { mutableLongStateOf(0L) }
+    BackHandler {
+        if (isUsernameLoginMode) {
+            isUsernameLoginMode = false
+            loginError = null
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressMillis < 2000L) {
+                (context as? android.app.Activity)?.finish()
+            } else {
+                lastBackPressMillis = now
+                Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(accessControlState.isTempBlocked, accessControlState.suspensionUntilMillis) {
