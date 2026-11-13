@@ -26,6 +26,21 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+fun DocumentSnapshot.getSafeTimestamp(fieldName: String): Long {
+    return try {
+        val raw = get(fieldName)
+        when (raw) {
+            is Timestamp -> raw.toDate().time
+            is Number -> raw.toLong()
+            is String -> raw.trim().toLongOrNull() ?: 0L
+            is Date -> raw.time
+            else -> 0L
+        }
+    } catch (_: Throwable) {
+        0L
+    }
+}
+
 class AppRepository(private val context: Context) {
     val db: com.google.firebase.firestore.FirebaseFirestore by lazy {
         try {
@@ -1030,7 +1045,7 @@ class AppRepository(private val context: Context) {
     ): Pair<Double, Long> {
         val existingDocs = docs.filterNotNull().filter { it.exists() }
         if (existingDocs.any { it.getBoolean("adminResetDiamonds") == true }) {
-            val resetTs = existingDocs.maxOfOrNull { it.getLong("diamondsUpdatedAt") ?: 0L } ?: System.currentTimeMillis()
+            val resetTs = existingDocs.maxOfOrNull { it.getSafeTimestamp("diamondsUpdatedAt") } ?: System.currentTimeMillis()
             return 0.0 to resetTs
         }
 
@@ -1043,7 +1058,7 @@ class AppRepository(private val context: Context) {
 
         for (d in existingDocs) {
             val dExact = parseDocDiamondsExact(d) ?: continue
-            val dTs = d.getLong("diamondsUpdatedAt") ?: d.getLong("updatedAt") ?: 0L
+            val dTs = d.getSafeTimestamp("diamondsUpdatedAt").takeIf { it > 0L } ?: d.getSafeTimestamp("updatedAt")
             val dSpentZero = d.getBoolean("diamondsSpentToZero") == true
             candidates.add(DiamondCandidate(dExact, dTs, dSpentZero))
         }
@@ -2644,7 +2659,7 @@ class AppRepository(private val context: Context) {
                         }
                     }
 
-                    val remoteDiamondsUpdatedAt = snapshot.getLong("diamondsUpdatedAt") ?: 0L
+                    val remoteDiamondsUpdatedAt = snapshot.getSafeTimestamp("diamondsUpdatedAt")
                     val localDiamondsUpdatedAt = readScopedDiamondsUpdatedAt(uid, emailKey)
                     val parsedDiamondsExact = parseDocDiamondsExact(snapshot)
 
@@ -7577,12 +7592,16 @@ class AppRepository(private val context: Context) {
             try {
                 val syncSignalDocRef = db.collection("admin_sync_registry").document("live_sync_signal")
                 syncSignalDocRef.addSnapshotListener { signalSnap, err ->
-                    if (err == null && signalSnap != null && signalSnap.exists()) {
-                        val updatedTs = signalSnap.getLong("timestamp") ?: 0L
-                        val action = signalSnap.getString("lastAction") ?: "admin_broadcast"
-                        if (updatedTs > LocalEncryptedCacheManager.getLastSyncTimestamp()) {
-                            executeOneTimeServerSync(updatedTs, action)
+                    try {
+                        if (err == null && signalSnap != null && signalSnap.exists()) {
+                            val updatedTs = signalSnap.getSafeTimestamp("timestamp")
+                            val action = signalSnap.getString("lastAction") ?: "admin_broadcast"
+                            if (updatedTs > LocalEncryptedCacheManager.getLastSyncTimestamp()) {
+                                executeOneTimeServerSync(updatedTs, action)
+                            }
                         }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("AppRepository", "live_sync_signal event notice: ${t.message}")
                     }
                 }
             } catch (e: Exception) {
@@ -8147,7 +8166,7 @@ class AppRepository(private val context: Context) {
                 } catch (_: Exception) {
                     null
                 }
-                val signalTs = signalSnap?.getLong("timestamp") ?: 0L
+                val signalTs = signalSnap?.getSafeTimestamp("timestamp") ?: 0L
                 val signalAction = signalSnap?.getString("lastAction") ?: "on_resume_sync"
                 val lastSyncedTs = LocalEncryptedCacheManager.getLastSyncTimestamp()
 
@@ -9075,7 +9094,7 @@ class AppRepository(private val context: Context) {
             val adminReset = snapshot.getBoolean("adminResetDiamonds") == true
             val spentToZero = snapshot.getBoolean("diamondsSpentToZero") == true || wasScopedDiamondsSpentToZero(uid, emailKey)
             if (!adminReset && !spentToZero) {
-                val remoteTs = snapshot.getLong("diamondsUpdatedAt") ?: System.currentTimeMillis()
+                val remoteTs = snapshot.getSafeTimestamp("diamondsUpdatedAt").takeIf { it > 0L } ?: System.currentTimeMillis()
                 saveScopedDiamondsState(
                     exact = snapDiamondsExact,
                     updatedAtMs = remoteTs,
@@ -10041,9 +10060,9 @@ class AppRepository(private val context: Context) {
                                 val duration = (doc.getString("duration") ?: doc.getString("time") ?: "").trim()
                                 val subject = (doc.getString("subject") ?: doc.getString("section") ?: "General").trim()
                                 val instructor = (doc.getString("instructor") ?: doc.getString("teacher") ?: doc.getString("faculty") ?: "Faculty").trim()
-                                val timeMillis = try {
-                                    doc.getTimestamp("createdAt")?.toDate()?.time ?: doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
-                                } catch (_: Exception) { System.currentTimeMillis() }
+                                val timeMillis = doc.getSafeTimestamp("createdAt").takeIf { it > 0L }
+                                    ?: doc.getSafeTimestamp("createdAtMillis").takeIf { it > 0L }
+                                    ?: System.currentTimeMillis()
 
                                 if (videoUrl.isNotBlank() || title.isNotBlank()) {
                                     list.add(
@@ -11468,8 +11487,8 @@ class AppRepository(private val context: Context) {
                             val senderName = doc.getString("senderName") ?: "User"
                             val text = doc.getString("text") ?: ""
                             val isFromUser = (senderId == liveCurrentUid)
-                            val ts = doc.getTimestamp("timestamp")?.toDate()
-                            val docTimeMs = ts?.time ?: doc.getLong("timestampMs") ?: 0L
+                            val docTimeMs = doc.getSafeTimestamp("timestamp").takeIf { it > 0L } ?: doc.getSafeTimestamp("timestampMs")
+                            val ts = if (docTimeMs > 0L) Date(docTimeMs) else null
                             if (clearedTs > 0L && (docTimeMs == 0L || docTimeMs <= clearedTs)) {
                                 return@mapNotNull null
                             }
