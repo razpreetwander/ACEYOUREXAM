@@ -23,6 +23,14 @@
           }
         },
         {
+          "client_id": "757607804857-l9htlh8o6l32tbg284skio8ck38qphah.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.admin.panel",
+            "certificate_hash": "7d7a0790b4f2a00b63546c3feaae32c4aa268226"
+          }
+        },
+        {
           "client_id": "757607804857-7jaqpto6dr65t3bjjh070j17504biapb.apps.googleusercontent.com",
           "client_type": 3
         }
