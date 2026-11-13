@@ -1045,6 +1045,17 @@ fun ForceAppUpdateDialog(
     val coroutineScope = rememberCoroutineScope()
     val effectiveMandatory = isMandatory || state.forceUpdate || state.isCurrentVersionExplicitlyBlocked || (state.currentVersionCode < state.minRequiredVersionCode)
 
+    val cachedApkFile = remember { context.cacheDir.resolve("AceYourExam_update.apk") }
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) } // 0.0f to 1.0f
+    var downloadedBytesText by remember { mutableStateOf("") }
+    var downloadError by remember { mutableStateOf<String?>(null) }
+    var remoteApkSizeText by remember(state.apkDirectUrl, state.updateUrl) { mutableStateOf<String?>(null) }
+    var expectedContentLength by remember(state.apkDirectUrl, state.updateUrl) { mutableLongStateOf(-1L) }
+    var isApkDownloaded by remember {
+        mutableStateOf(cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L)
+    }
+
     BackHandler(enabled = true) {
         if (!effectiveMandatory && !isDownloading) {
             onDismissOptional()
@@ -1055,17 +1066,6 @@ fun ForceAppUpdateDialog(
                 android.widget.Toast.LENGTH_SHORT
             ).show()
         }
-    }
-
-    val cachedApkFile = remember { context.cacheDir.resolve("AceYourExam_update.apk") }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) } // 0.0f to 1.0f
-    var downloadedBytesText by remember { mutableStateOf("") }
-    var downloadError by remember { mutableStateOf<String?>(null) }
-    var remoteApkSizeText by remember(state.apkDirectUrl, state.updateUrl) { mutableStateOf<String?>(null) }
-    var expectedContentLength by remember(state.apkDirectUrl, state.updateUrl) { mutableLongStateOf(-1L) }
-    var isApkDownloaded by remember {
-        mutableStateOf(cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L)
     }
 
     val resolvedDirectApkUrl = remember(state.apkDirectUrl, state.updateUrl) {
@@ -1792,5 +1792,4 @@ fun ForceAppUpdateDialog(
             }
         }
     }
-}
 
