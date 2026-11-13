@@ -983,10 +983,11 @@ fun MainAppScreen(
     val versionControlState by repository.appVersionControlState.collectAsState()
     var dismissedVersionCode by rememberSaveable { mutableIntStateOf(-1) }
 
-    val isUpdateAlreadyInstalled = versionControlState.currentVersionCode >= versionControlState.latestVersionCode
+    val isForceOrMandatory = versionControlState.forceUpdate || versionControlState.isMandatoryForceUpdateRequired
+    val isUpdateAlreadyInstalled = !isForceOrMandatory && (versionControlState.currentVersionCode >= versionControlState.latestVersionCode)
 
     // Automatically delete downloaded APK from cache when app detects update is already installed
-    LaunchedEffect(isUpdateAlreadyInstalled, versionControlState.currentVersionCode, versionControlState.latestVersionCode) {
+    LaunchedEffect(isUpdateAlreadyInstalled) {
         if (isUpdateAlreadyInstalled) {
             try {
                 val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
@@ -1001,10 +1002,10 @@ fun MainAppScreen(
         }
     }
 
-    // Ensure update popup dialog is NEVER shown when update is already installed
-    val isMandatoryUpdate = !isUpdateAlreadyInstalled && versionControlState.isMandatoryForceUpdateRequired
-    val showVersionUpdateModal = !isUpdateAlreadyInstalled && (isMandatoryUpdate ||
-        (versionControlState.isAnyUpdateAvailable && dismissedVersionCode != versionControlState.latestVersionCode))
+    // Ensure update popup dialog is shown when mandatory/force or when an update is available
+    val isMandatoryUpdate = isForceOrMandatory
+    val showVersionUpdateModal = isMandatoryUpdate ||
+        (versionControlState.isAnyUpdateAvailable && dismissedVersionCode != versionControlState.latestVersionCode)
 
     if (showVersionUpdateModal) {
         ForceAppUpdateDialog(
@@ -1027,8 +1028,8 @@ fun ForceAppUpdateDialog(
 ) {
     val context = LocalContext.current
 
-    // Strict safety check: Never show ForceAppUpdateDialog if update is already installed
-    if (state.currentVersionCode >= state.latestVersionCode) {
+    // Strict safety check: Never show ForceAppUpdateDialog if update is already installed and NOT forced/mandatory
+    if (!isMandatory && !state.forceUpdate && !state.isMandatoryForceUpdateRequired && state.currentVersionCode >= state.latestVersionCode) {
         LaunchedEffect(Unit) {
             try {
                 val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
