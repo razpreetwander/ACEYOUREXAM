@@ -7435,6 +7435,10 @@ class AppRepository(private val context: Context) {
         if (hasStartedListeningToFileSystem) return
         hasStartedListeningToFileSystem = true
 
+        if (LocalEncryptedCacheManager.getLastSyncTimestamp() == 0L || startupCachedBundle == null) {
+            executeOneTimeServerSync(System.currentTimeMillis(), "initial_empty_cache_sync")
+        }
+
         // Proactively start listening to primary category exam subcollections in parallel right at startup
         for (defaultCatId in listOf("govt_exams", "subject_study", "subject_wise")) {
             pendingInitialCategoryExamIds.add(defaultCatId)
@@ -7594,9 +7598,13 @@ class AppRepository(private val context: Context) {
                 syncSignalDocRef.addSnapshotListener { signalSnap, err ->
                     try {
                         if (err == null && signalSnap != null && signalSnap.exists()) {
-                            val updatedTs = signalSnap.getSafeTimestamp("timestamp")
+                            val ts = signalSnap.getSafeTimestamp("timestamp")
+                            val millis = signalSnap.getSafeTimestamp("millis")
+                            val lastSyncMillis = signalSnap.getSafeTimestamp("lastSyncMillis")
+                            val updatedTs = maxOf(ts, maxOf(millis, lastSyncMillis))
                             val action = signalSnap.getString("lastAction") ?: "admin_broadcast"
-                            if (updatedTs > LocalEncryptedCacheManager.getLastSyncTimestamp()) {
+                            val lastSynced = LocalEncryptedCacheManager.getLastSyncTimestamp()
+                            if (updatedTs > lastSynced || (updatedTs > 0L && lastSynced == 0L)) {
                                 executeOneTimeServerSync(updatedTs, action)
                             }
                         }
@@ -7606,6 +7614,29 @@ class AppRepository(private val context: Context) {
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AppRepository", "Error listening to live_sync_signal: ${e.message}")
+            }
+
+            // 9. Also listen to `settings/sync_metadata` for metadata sync triggers
+            try {
+                val syncMetaDocRef = db.collection("settings").document("sync_metadata")
+                syncMetaDocRef.addSnapshotListener { metaSnap, err ->
+                    try {
+                        if (err == null && metaSnap != null && metaSnap.exists()) {
+                            val ts = metaSnap.getSafeTimestamp("lastSyncTimestamp")
+                            val millis = metaSnap.getSafeTimestamp("lastSyncMillis")
+                            val updatedTs = maxOf(ts, millis)
+                            val action = metaSnap.getString("action") ?: "metadata_change"
+                            val lastSynced = LocalEncryptedCacheManager.getLastSyncTimestamp()
+                            if (updatedTs > lastSynced || (updatedTs > 0L && lastSynced == 0L)) {
+                                executeOneTimeServerSync(updatedTs, action)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("AppRepository", "sync_metadata event notice: ${t.message}")
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error listening to sync_metadata: ${e.message}")
             }
         } catch (e: Exception) {
             android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")

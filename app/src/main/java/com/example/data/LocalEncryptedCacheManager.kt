@@ -36,7 +36,7 @@ object LocalEncryptedCacheManager {
     private const val KEY_LAST_SYNC_TIMESTAMP = "last_sync_timestamp"
     private const val KEY_LAST_SYNC_LOCAL_MILLIS = "last_sync_local_millis"
     private const val KEY_SIGNAL_ACTION = "signal_action"
-    private const val CACHE_SCHEMA_VERSION = 8
+    private const val CACHE_SCHEMA_VERSION = 10
 
     // 16-byte fixed IV for local storage (authenticated with app package secret)
     private val FIXED_IV = byteArrayOf(
@@ -68,18 +68,43 @@ object LocalEncryptedCacheManager {
         val examFoldersLockMap: Map<String, Boolean>
     )
 
-    fun init(context: Context) {
-        if (appContext != null) return
-        val app = context.applicationContext
-        appContext = app
+    fun clearAllCache() {
         try {
-            // Derive a strong 256-bit AES key bound to this app's private installation
-            val seed = "${app.packageName}_aceyourexam_vault_salt_2026_${app.filesDir.absolutePath}"
-            val sha256 = MessageDigest.getInstance("SHA-256")
-            val keyBytes = sha256.digest(seed.toByteArray(StandardCharsets.UTF_8))
-            secretKeySpec = SecretKeySpec(keyBytes, "AES")
+            val vaultDir = getVaultDir()
+            vaultDir.listFiles()?.forEach { it.delete() }
+            val prefs = appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs?.edit()?.clear()?.apply()
+            Log.d(TAG, "Local encrypted cache cleared completely")
         } catch (e: Exception) {
-            Log.e(TAG, "Error initializing encryption key", e)
+            Log.e(TAG, "Error clearing encrypted cache", e)
+        }
+    }
+
+    fun init(context: Context) {
+        val app = context.applicationContext
+        if (appContext == null) {
+            appContext = app
+            try {
+                // Derive a strong 256-bit AES key bound to this app's private installation
+                val seed = "${app.packageName}_aceyourexam_vault_salt_2026_${app.filesDir.absolutePath}"
+                val sha256 = MessageDigest.getInstance("SHA-256")
+                val keyBytes = sha256.digest(seed.toByteArray(StandardCharsets.UTF_8))
+                secretKeySpec = SecretKeySpec(keyBytes, "AES")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error initializing encryption key", e)
+            }
+        }
+
+        // Automatic clean cache wipe for this build
+        try {
+            val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val initializedVer = prefs.getInt("app_cache_initialized_ver", 0)
+            if (initializedVer < CACHE_SCHEMA_VERSION) {
+                clearAllCache()
+                prefs.edit().putInt("app_cache_initialized_ver", CACHE_SCHEMA_VERSION).apply()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error verifying cache initialization version: ${e.message}")
         }
     }
 
@@ -286,6 +311,7 @@ object LocalEncryptedCacheManager {
             val root = JSONObject(jsonString)
             if (root.optInt("schemaVersion", 0) != CACHE_SCHEMA_VERSION) {
                 Log.d(TAG, "Cache schema version mismatch, invalidating old local cache")
+                file.delete()
                 return null
             }
 

@@ -17,7 +17,7 @@ android {
     applicationId = "com.aistudio.aceyourexam.kqrzvw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
+    versionCode = 4
     versionName = "0.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
