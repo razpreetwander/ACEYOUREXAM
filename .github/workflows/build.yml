@@ -76,12 +76,14 @@ jobs:
         with:
           name: AceYourExam-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 2
 
       - name: Upload Debug AAB
         uses: actions/upload-artifact@v4
         with:
           name: AceYourExam-debug-aab
           path: app/build/outputs/bundle/debug/*.aab
+          retention-days: 2
 
       - name: Publish to Internal Private Release
         uses: softprops/action-gh-release@v2
