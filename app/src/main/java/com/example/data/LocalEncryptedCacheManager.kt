@@ -36,7 +36,7 @@ object LocalEncryptedCacheManager {
     private const val KEY_LAST_SYNC_TIMESTAMP = "last_sync_timestamp"
     private const val KEY_LAST_SYNC_LOCAL_MILLIS = "last_sync_local_millis"
     private const val KEY_SIGNAL_ACTION = "signal_action"
-    private const val CACHE_SCHEMA_VERSION = 10
+    private const val CACHE_SCHEMA_VERSION = 11
 
     // 16-byte fixed IV for local storage (authenticated with app package secret)
     private val FIXED_IV = byteArrayOf(
