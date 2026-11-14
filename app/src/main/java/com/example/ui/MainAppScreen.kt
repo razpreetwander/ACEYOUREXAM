@@ -984,8 +984,7 @@ fun MainAppScreen(
     var dismissedVersionCode by rememberSaveable { mutableIntStateOf(-1) }
 
     // If installed version is at or above latest required version, app is up to date!
-    val isUpToDate = versionControlState.currentVersionCode >= versionControlState.latestVersionCode &&
-        !versionControlState.isCurrentVersionExplicitlyBlocked
+    val isUpToDate = versionControlState.isUpToDate
 
     // Automatically delete downloaded APK from cache when app detects update is already installed
     LaunchedEffect(isUpToDate) {
@@ -1041,8 +1040,8 @@ fun ForceAppUpdateDialog(
     }
 
     // Safely clean up downloaded APK ONLY when real installed version is up to date
-    LaunchedEffect(installedBuildCode >= state.latestVersionCode && !state.isCurrentVersionExplicitlyBlocked) {
-        if (installedBuildCode >= state.latestVersionCode && !state.isCurrentVersionExplicitlyBlocked) {
+    LaunchedEffect(state.isUpToDate) {
+        if (state.isUpToDate) {
             try {
                 if (cachedApkFile.exists()) cachedApkFile.delete()
                 val legacyInternalApk = context.cacheDir.resolve("AceYourExam_update.apk")

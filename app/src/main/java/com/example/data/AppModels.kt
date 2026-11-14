@@ -567,15 +567,15 @@ fun compareVersionStrings(v1Raw: String, v2Raw: String): Int {
 }
 
 data class AppVersionControlState(
-    val currentVersionCode: Int = 1,
-    val currentVersionName: String = "1.0.0",
+    val currentVersionCode: Int = 3,
+    val currentVersionName: String = "0.0.1",
     val minRequiredVersionCode: Int = 1,
-    val latestVersionCode: Int = 1,
-    val latestVersionName: String = "1.0.0",
+    val latestVersionCode: Int = 3,
+    val latestVersionName: String = "0.0.1",
     val forceUpdate: Boolean = false,
     val blockedVersions: List<String> = emptyList(),
     val updateTitle: String = "New Update Available! 🚀",
-    val updateMessage: String = "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein. Purana version ab band kar diya gaya hai.",
+    val updateMessage: String = "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein.",
     val whatsNew: List<String> = listOf(
         "✨ New Exam Tests & Real-Time Folder Sync",
         "💎 Improved Study Timer & Diamond Rewards",
@@ -594,20 +594,29 @@ data class AppVersionControlState(
                 b.equals("version $currentVersionName", ignoreCase = true)
         }
 
+    val isUpToDate: Boolean
+        get() {
+            if (isCurrentVersionExplicitlyBlocked) return false
+            val nameMatch = latestVersionName.isNotBlank() &&
+                (latestVersionName.trim().equals(currentVersionName.trim(), ignoreCase = true) ||
+                 compareVersionStrings(currentVersionName, latestVersionName) >= 0)
+            val codeMatch = currentVersionCode >= latestVersionCode
+            return nameMatch || codeMatch
+        }
+
     val isOutdatedByCode: Boolean
-        get() = currentVersionCode < latestVersionCode
+        get() = !isUpToDate && currentVersionCode < latestVersionCode
 
     val isOutdatedByName: Boolean
-        get() = (currentVersionCode < latestVersionCode) && latestVersionName.isNotBlank() &&
-            !latestVersionName.trim().equals(currentVersionName.trim(), ignoreCase = true) &&
+        get() = !isUpToDate && latestVersionName.isNotBlank() &&
             compareVersionStrings(currentVersionName, latestVersionName) < 0
 
     val isMandatoryForceUpdateRequired: Boolean
-        get() = (currentVersionCode < latestVersionCode) && (isCurrentVersionExplicitlyBlocked ||
+        get() = !isUpToDate && (isCurrentVersionExplicitlyBlocked ||
             (currentVersionCode < minRequiredVersionCode) ||
             forceUpdate)
 
     val isAnyUpdateAvailable: Boolean
-        get() = isMandatoryForceUpdateRequired || isOutdatedByCode || isOutdatedByName
+        get() = !isUpToDate && (isMandatoryForceUpdateRequired || isOutdatedByCode || isOutdatedByName)
 }
 

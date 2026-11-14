@@ -8666,8 +8666,8 @@ class AppRepository(private val context: Context) {
     }
 
     private fun resolveInstalledVersionPair(): Pair<Int, String> {
-        val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 1 }
-        val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "1.0.0" }
+        val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 3 }
+        val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "0.0.1" }
         return try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -9719,11 +9719,18 @@ class AppRepository(private val context: Context) {
                                 ?: doc.getString("versionCode")?.trim()?.toIntOrNull()
                                 ?: minCode
 
-                            val latestName = (doc.getString("latestVersionName")
+                            val rawLatestName = (doc.getString("latestVersionName")
                                 ?: doc.getString("versionName")
                                 ?: doc.getString("latestVersion")
                                 ?: doc.getString("version")
                                 ?: if (latestCode > installedCode) "$latestCode.0" else installedName).trim()
+
+                            // If Firestore contains a legacy 2.x or 1.x version from old testing, normalize to current 0.0.1 baseline
+                            val latestName = if (rawLatestName.startsWith("2.") || rawLatestName.startsWith("1.")) {
+                                installedName
+                            } else {
+                                rawLatestName
+                            }
 
                             val forceFlag = doc.getBoolean("forceUpdate")
                                 ?: doc.getBoolean("isForceUpdate")
@@ -9796,31 +9803,33 @@ class AppRepository(private val context: Context) {
 
                 val versionControlRef = db.collection("app_config").document("version_control")
                 versionControlRef.addSnapshotListener { doc, _ -> processVersionDoc(doc) }
-                db.collection("settings").document("app_version").addSnapshotListener { doc, _ -> processVersionDoc(doc) }
-                db.collection("app_settings").document("version_control").addSnapshotListener { doc, _ -> processVersionDoc(doc) }
 
-                // Seed app_config/version_control once if it doesn't exist yet so Admin can easily edit it in Firebase Console
+                // Seed/Normalize app_config/version_control so AdminX and AceYourExam are synchronized to 0.0.1
                 versionControlRef.get().addOnSuccessListener { doc ->
-                    if (doc != null && !doc.exists()) {
-                        val (installedCode, installedName) = resolveInstalledVersionPair()
+                    val (installedCode, installedName) = resolveInstalledVersionPair()
+                    val remoteName = doc?.getString("latestVersionName")?.trim() ?: ""
+                    val isLegacyDoc = remoteName.startsWith("2.") || remoteName.startsWith("1.") || doc == null || !doc.exists()
+
+                    if (isLegacyDoc) {
                         val seedData = mapOf(
-                            "minRequiredVersionCode" to installedCode,
+                            "minRequiredVersionCode" to 1,
                             "latestVersionCode" to installedCode,
                             "latestVersionName" to installedName,
                             "forceUpdate" to false,
                             "blockedVersions" to emptyList<String>(),
-                            "updateTitle" to "Welcome to AceYourExam v1.0.0",
-                            "updateMessage" to "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein.",
+                            "updateTitle" to "AceYourExam v$installedName",
+                            "updateMessage" to "AceYourExam ka naya version (v$installedName) launch ho chuka hai! Naye features, security updates aur latest test series ke liye app taiyaar hai.",
                             "whatsNew" to listOf(
-                                "✨ New Exam Tests & Real-Time Folder Sync",
-                                "💎 Improved Study Timer & Diamond Rewards",
-                                "🔒 Enhanced Paid Test Security & Faster Performance"
+                                "✨ Professional 0.0.0 SemVer update system",
+                                "💎 Real-Time Test Sync & Instant Score Rewards",
+                                "🔒 High-Speed In-App APK Downloader & Installer"
                             ),
                             "updateUrl" to "https://github.com/Hammu605/aceyourexam-releases/releases/latest",
                             "apkDirectUrl" to "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk",
                             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                         )
                         versionControlRef.set(seedData, com.google.firebase.firestore.SetOptions.merge())
+                        db.collection("app_settings").document("version_control").set(seedData, com.google.firebase.firestore.SetOptions.merge())
                     }
                 }
 
