@@ -7087,7 +7087,9 @@ class AppRepository(private val context: Context) {
                     val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(approvedTestsDocs)
                     testReconstructedNodesFromTests = nodes
                     approvedTestsFromTestsCol = summaries
-                } else {
+                } else if (!hasInitialTestsSnapshot) {
+                    // Do not wipe out startup cache while awaiting initial Firestore network snapshot!
+                } else if (liveTestsCollectionDocs.isEmpty()) {
                     testReconstructedNodesFromTests = emptyList()
                     approvedTestsFromTestsCol = emptyList()
                 }
@@ -7449,28 +7451,27 @@ class AppRepository(private val context: Context) {
             }
         }
 
-        // Safety fallback timer: open the startup sync gate after 1800ms even if one collection is empty/offline
+        // Testbook-Style Instant 0ms Cache Startup: Emit local encrypted cache bundle immediately
+        startupCachedBundle?.let { bundle ->
+            if (bundle.fileSystemNodes.isNotEmpty()) {
+                _fileSystemNodes.value = bundle.fileSystemNodes
+                if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty()) {
+                    FolderStructureSyncService.updateCachedTests(bundle.approvedTests)
+                }
+                updateActiveExamCategories(bundle.fileSystemNodes, _selectedGoalCategory.value)
+                updateActiveSubjectCategories(bundle.fileSystemNodes)
+            }
+        }
+        _isHomeCatalogReady.value = true
+
+        // Safety fallback timer: open the startup sync gate after 250ms instead of 1800ms freeze
         repoScope.launch(Dispatchers.Default) {
-            kotlinx.coroutines.delay(1800L)
+            kotlinx.coroutines.delay(250L)
             pendingInitialCategoryExamIds.clear()
             if (!initialStartupSyncGateOpen) {
                 initialStartupSyncGateOpen = true
                 rebuildInMemoryTestsAndEmit()
             }
-            kotlinx.coroutines.delay(120L)
-            if (_fileSystemNodes.value.isEmpty()) {
-                startupCachedBundle?.let { bundle ->
-                    if (bundle.fileSystemNodes.isNotEmpty()) {
-                        _fileSystemNodes.value = bundle.fileSystemNodes
-                        if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty()) {
-                            FolderStructureSyncService.updateCachedTests(bundle.approvedTests)
-                        }
-                        updateActiveExamCategories(bundle.fileSystemNodes, _selectedGoalCategory.value)
-                        updateActiveSubjectCategories(bundle.fileSystemNodes)
-                    }
-                }
-            }
-            _isHomeCatalogReady.value = true
         }
 
         try {

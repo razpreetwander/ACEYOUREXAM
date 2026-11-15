@@ -25,10 +25,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -99,6 +104,10 @@ fun UniversalQuestionImage(
     val cleanUrl = imageUrl.trim()
     var showZoomModal by remember { mutableStateOf(false) }
 
+    val isVideo = cleanUrl.endsWith(".mp4", ignoreCase = true) ||
+            cleanUrl.endsWith(".webm", ignoreCase = true) ||
+            cleanUrl.contains("/video/upload/", ignoreCase = true)
+
     // Check if it's a Base64 data URI or raw Base64
     val isBase64 = cleanUrl.startsWith("data:image", ignoreCase = true) ||
             (!cleanUrl.startsWith("http://", ignoreCase = true) && !cleanUrl.startsWith("https://", ignoreCase = true) && cleanUrl.length > 200)
@@ -148,6 +157,25 @@ fun UniversalQuestionImage(
             contentAlignment = Alignment.Center
         ) {
             when {
+                isVideo -> {
+                    // Short 3D Video Clip (e.g. Reasoning Cube Cut) auto-looping playback
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                setVideoURI(Uri.parse(cleanUrl))
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    mp.setVolume(0f, 0f)
+                                    start()
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = minHeight, max = maxHeight)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                }
                 isDecodingBase64 -> {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -194,19 +222,19 @@ fun UniversalQuestionImage(
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .background(Color.Black.copy(alpha = 0.65f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Default.ZoomIn,
-                            contentDescription = "Tap to zoom",
+                            imageVector = if (isVideo) Icons.Default.PlayArrow else Icons.Default.ZoomIn,
+                            contentDescription = if (isVideo) "Tap to play full clip" else "Tap to zoom",
                             tint = Color.White,
                             modifier = Modifier.size(12.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = "Zoom",
+                            text = if (isVideo) "3D Clip" else "Zoom",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -217,7 +245,7 @@ fun UniversalQuestionImage(
         }
     }
 
-    // Full-Screen Pinch-to-Zoom Modal Dialog
+    // Full-Screen Pinch-to-Zoom / Full Video Modal Dialog
     if (showZoomModal) {
         PinchToZoomImageDialog(
             imageUrl = cleanUrl,
@@ -228,7 +256,8 @@ fun UniversalQuestionImage(
 }
 
 /**
- * Interactive Pinch-to-Zoom Dialog with 2-finger pinch scaling (up to 5x) and drag-panning.
+ * Interactive Pinch-to-Zoom Dialog with 2-finger pinch scaling (up to 5x), drag-panning,
+ * and full interactive video player controls for 3D reasoning clips.
  */
 @Composable
 fun PinchToZoomImageDialog(
@@ -236,6 +265,10 @@ fun PinchToZoomImageDialog(
     decodedBitmap: Bitmap? = null,
     onDismiss: () -> Unit
 ) {
+    val isVideo = imageUrl.endsWith(".mp4", ignoreCase = true) ||
+            imageUrl.endsWith(".webm", ignoreCase = true) ||
+            imageUrl.contains("/video/upload/", ignoreCase = true)
+
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
 
@@ -246,70 +279,98 @@ fun PinchToZoomImageDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
+                .background(Color.Black.copy(alpha = 0.94f))
         ) {
-            // Interactive Pinch & Pan Container
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                // Double tap resets or toggles 2x zoom
-                                if (scale > 1.2f) {
-                                    scale = 1f
-                                    offset = Offset.Zero
-                                } else {
-                                    scale = 2.2f
+            if (isVideo) {
+                // Interactive Video Player for 3D reasoning clips with scrub & pause controls
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 60.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                setVideoURI(Uri.parse(imageUrl))
+                                val controller = MediaController(ctx)
+                                controller.setAnchorView(this)
+                                setMediaController(controller)
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    start()
                                 }
                             }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                }
+            } else {
+                // Interactive Pinch & Pan Container for Diagrams & Images
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    // Double tap resets or toggles 2x zoom
+                                    if (scale > 1.2f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.2f
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(0.8f, 5.0f)
+                                if (scale > 1f) {
+                                    val maxX = (size.width * (scale - 1f)) / 2f
+                                    val maxY = (size.height * (scale - 1f)) / 2f
+                                    offset = Offset(
+                                        x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                        y = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                                    )
+                                } else {
+                                    offset = Offset.Zero
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (decodedBitmap != null) {
+                        Image(
+                            bitmap = decodedBitmap.asImageBitmap(),
+                            contentDescription = "Zoomed Image",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                }
+                        )
+                    } else {
+                        AsyncImage(
+                            model = imageUrl,
+                            contentDescription = "Zoomed Image",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                }
                         )
                     }
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(0.8f, 5.0f)
-                            if (scale > 1f) {
-                                val maxX = (size.width * (scale - 1f)) / 2f
-                                val maxY = (size.height * (scale - 1f)) / 2f
-                                offset = Offset(
-                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY)
-                                )
-                            } else {
-                                offset = Offset.Zero
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                if (decodedBitmap != null) {
-                    Image(
-                        bitmap = decodedBitmap.asImageBitmap(),
-                        contentDescription = "Zoomed Image",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = offset.x
-                                translationY = offset.y
-                            }
-                    )
-                } else {
-                    AsyncImage(
-                        model = imageUrl,
-                        contentDescription = "Zoomed Image",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = offset.x
-                                translationY = offset.y
-                            }
-                    )
                 }
             }
 
@@ -322,7 +383,7 @@ fun PinchToZoomImageDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Scale indicator
+                // Mode indicator
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -330,7 +391,7 @@ fun PinchToZoomImageDialog(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = "Zoom: ${(scale * 100).toInt()}% • Pinch to zoom",
+                        text = if (isVideo) "3D Clip • Interactive Player" else "Zoom: ${(scale * 100).toInt()}% • Pinch to zoom",
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
