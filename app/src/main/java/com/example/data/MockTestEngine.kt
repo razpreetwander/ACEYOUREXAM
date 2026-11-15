@@ -65,6 +65,7 @@ data class MockTestQuestion(
     val explanationByLang: Map<String, String> = emptyMap(),
     val imageUrl: String = "",
     val optionImages: List<String> = emptyList(),
+    val explanationImageUrl: String = "",
     val questionNumber: Int = 0
 ) {
     /**
@@ -1829,6 +1830,15 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             ?: (qObj["order"] as? Number)?.toInt()
             ?: (index + 1)
 
+        val explanationImageUrl = (
+            qObj["explanationImageUrl"]
+                ?: qObj["solutionImageUrl"]
+                ?: qObj["explanationImage"]
+                ?: qObj["solutionImage"]
+                ?: qObj["expImage"]
+                ?: qObj["solImage"]
+            )?.toString()?.trim().orEmpty()
+
         return MockTestQuestion(
             id = rawId,
             baseId = baseId,
@@ -1840,6 +1850,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             explanationByLang = expMap,
             imageUrl = imageUrl,
             optionImages = parsedOptionImages,
+            explanationImageUrl = explanationImageUrl,
             questionNumber = questionNumber
         )
     }
@@ -1874,6 +1885,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
 
             val qId = qJson.optString("id", "q${i + 1}")
             val qImg = qJson.optString("imageUrl", qJson.optString("questionImageUrl", qJson.optString("image", "")))
+            val expImg = qJson.optString("explanationImageUrl", qJson.optString("solutionImageUrl", qJson.optString("explanationImage", "")))
             val optImgArr = qJson.optJSONArray("optionImages") ?: qJson.optJSONArray("optionImageUrls")
             val optImgs = mutableListOf<String>()
             if (optImgArr != null) {
@@ -1915,6 +1927,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 explanationByLang = expMap,
                 imageUrl = qImg,
                 optionImages = optImgs,
+                explanationImageUrl = expImg,
                 questionNumber = qNum
             )
         }
