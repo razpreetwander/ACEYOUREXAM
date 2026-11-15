@@ -234,7 +234,7 @@ fun SideDrawerContent(
 
         // App Version
         Text(
-            text = "App version 3.0.24 (126)",
+            text = "App version ${com.example.BuildConfig.VERSION_NAME}",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = Color(0xFF1E293B),

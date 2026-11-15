@@ -26,6 +26,21 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+fun DocumentSnapshot.getSafeTimestamp(fieldName: String): Long {
+    return try {
+        val raw = get(fieldName)
+        when (raw) {
+            is Timestamp -> raw.toDate().time
+            is Number -> raw.toLong()
+            is String -> raw.trim().toLongOrNull() ?: 0L
+            is Date -> raw.time
+            else -> 0L
+        }
+    } catch (_: Throwable) {
+        0L
+    }
+}
+
 class AppRepository(private val context: Context) {
     val db: com.google.firebase.firestore.FirebaseFirestore by lazy {
         try {
@@ -1030,7 +1045,7 @@ class AppRepository(private val context: Context) {
     ): Pair<Double, Long> {
         val existingDocs = docs.filterNotNull().filter { it.exists() }
         if (existingDocs.any { it.getBoolean("adminResetDiamonds") == true }) {
-            val resetTs = existingDocs.maxOfOrNull { it.getLong("diamondsUpdatedAt") ?: 0L } ?: System.currentTimeMillis()
+            val resetTs = existingDocs.maxOfOrNull { it.getSafeTimestamp("diamondsUpdatedAt") } ?: System.currentTimeMillis()
             return 0.0 to resetTs
         }
 
@@ -1043,7 +1058,7 @@ class AppRepository(private val context: Context) {
 
         for (d in existingDocs) {
             val dExact = parseDocDiamondsExact(d) ?: continue
-            val dTs = d.getLong("diamondsUpdatedAt") ?: d.getLong("updatedAt") ?: 0L
+            val dTs = d.getSafeTimestamp("diamondsUpdatedAt").takeIf { it > 0L } ?: d.getSafeTimestamp("updatedAt")
             val dSpentZero = d.getBoolean("diamondsSpentToZero") == true
             candidates.add(DiamondCandidate(dExact, dTs, dSpentZero))
         }
@@ -2644,7 +2659,7 @@ class AppRepository(private val context: Context) {
                         }
                     }
 
-                    val remoteDiamondsUpdatedAt = snapshot.getLong("diamondsUpdatedAt") ?: 0L
+                    val remoteDiamondsUpdatedAt = snapshot.getSafeTimestamp("diamondsUpdatedAt")
                     val localDiamondsUpdatedAt = readScopedDiamondsUpdatedAt(uid, emailKey)
                     val parsedDiamondsExact = parseDocDiamondsExact(snapshot)
 
@@ -4320,9 +4335,7 @@ class AppRepository(private val context: Context) {
             docIdLower == "competitive" ||
             docIdLower == "govt_exams" ||
             docIdLower == "subject_study" ||
-            docIdLower == "subject_wise" ||
-            docIdLower == "mock_tests" ||
-            docIdLower == "mock_test"
+            docIdLower == "subject_wise"
         ) return null
         if (FolderStructureSyncService.isFolderDocDeleted(doc)) return null
 
@@ -5549,8 +5562,11 @@ class AppRepository(private val context: Context) {
 
                 val subMeaningful = meaningfulSegs.subList(0, i + 1)
                 val fPath = "$rootCat / ${subMeaningful.joinToString(" / ")}"
-                val canonKey = "$secType::${FolderStructureSyncService.canonicalizeFolderPath(fPath)}"
+                val fCanon = FolderStructureSyncService.canonicalizeFolderPath(fPath)
+                val canonKey = "$secType::$fCanon"
                 if (!seenPaths.add(canonKey)) continue
+                val allDelCanons = explicitDeletedFolderCanonPaths + deletedFolderCanonPathsBySource.values.flatten()
+                if (isCanonPathOrAncestorDeleted(fCanon, "", allDelCanons, explicitDeletedFolderIds)) continue
 
                 val pPath = if (i > 0) "$rootCat / ${meaningfulSegs.subList(0, i).joinToString(" / ")}" else rootCat
                 val pName = if (i > 0) meaningfulSegs[i - 1] else rootCat
@@ -5599,7 +5615,10 @@ class AppRepository(private val context: Context) {
         allDeletedCanonPaths: Set<String>,
         allDeletedIds: Set<String>
     ): Boolean {
-        if (nodeId.isNotBlank() && nodeId.lowercase(java.util.Locale.ROOT) in allDeletedIds) return true
+        val cleanNodeId = nodeId.trim().lowercase(java.util.Locale.ROOT)
+        if (cleanNodeId.isNotBlank() && !FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanNodeId) && cleanNodeId in allDeletedIds) {
+            return true
+        }
         if (canonPath.isBlank()) return false
         for (delCanon in allDeletedCanonPaths) {
             if (delCanon.isBlank()) continue
@@ -5636,11 +5655,9 @@ class AppRepository(private val context: Context) {
                 val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
                 if (canon.isNotBlank()) add(canon)
             }
-            removeAll(activeCanonPaths)
         }
         val allDeletedIds = HashSet<String>(explicitDeletedFolderIds).apply {
             addAll(_deletedItemsRegistrySet.value.map { it.lowercase(java.util.Locale.ROOT) })
-            removeAll(activeIds)
         }
 
         // 0. Discover known SUBJECT_WISE root folders vs explicit GOVERNMENT_COMPETITIVE root folders
@@ -6955,7 +6972,20 @@ class AppRepository(private val context: Context) {
 
         for (doc in snapshot.documents) {
             val docIdLower = doc.id.trim().lowercase(java.util.Locale.ROOT)
-            if (docIdLower == "deleted_folders" || docIdLower == "folder_structure") {
+            if (docIdLower == "deleted_folders") {
+                val paths = (doc.get("deletedPaths") as? List<*>) ?: emptyList<Any>()
+                for (p in paths) {
+                    val c = FolderStructureSyncService.canonicalizeFolderPath(p?.toString() ?: "")
+                    if (c.isNotBlank()) localDeletedCanons.add(c)
+                }
+                val ids = (doc.get("deletedIds") as? List<*>) ?: emptyList<Any>()
+                for (id in ids) {
+                    val idStr = id?.toString()?.trim()?.lowercase(java.util.Locale.ROOT) ?: ""
+                    if (idStr.isNotBlank()) localDeletedIds.add(idStr)
+                }
+                continue
+            }
+            if (docIdLower == "folder_structure") {
                 continue
             }
             if (docIdLower == "makerx_folder_registry") {
@@ -6986,10 +7016,14 @@ class AppRepository(private val context: Context) {
             }
         }
 
-        for (activeNode in parsedNodes) {
-            val activeCanon = FolderStructureSyncService.canonicalizeFolderPath(activeNode.fullPath)
-            if (activeCanon.isNotBlank()) localDeletedCanons.remove(activeCanon)
-            localDeletedIds.remove(activeNode.id.lowercase(java.util.Locale.ROOT))
+        // Filter out any parsed nodes that match explicit deletions from deleted_folders
+        parsedNodes.removeAll { node ->
+            val nodeCanon = FolderStructureSyncService.canonicalizeFolderPath(node.fullPath)
+            val nodeId = node.id.trim().lowercase(java.util.Locale.ROOT)
+            (!FolderStructureSyncService.isGenericLeafOrFormatSlug(nodeId) && nodeId in localDeletedIds) ||
+                (nodeCanon.isNotBlank() && localDeletedCanons.any { del ->
+                    nodeCanon == del || nodeCanon.startsWith("$del/")
+                })
         }
 
         explicitDeletedFolderCanonPaths = localDeletedCanons
@@ -7053,7 +7087,9 @@ class AppRepository(private val context: Context) {
                     val (nodes, summaries) = parseApprovedTestDocsForFoldersAndCounts(approvedTestsDocs)
                     testReconstructedNodesFromTests = nodes
                     approvedTestsFromTestsCol = summaries
-                } else {
+                } else if (!hasInitialTestsSnapshot) {
+                    // Do not wipe out startup cache while awaiting initial Firestore network snapshot!
+                } else if (liveTestsCollectionDocs.isEmpty()) {
                     testReconstructedNodesFromTests = emptyList()
                     approvedTestsFromTestsCol = emptyList()
                 }
@@ -7401,6 +7437,10 @@ class AppRepository(private val context: Context) {
         if (hasStartedListeningToFileSystem) return
         hasStartedListeningToFileSystem = true
 
+        if (LocalEncryptedCacheManager.getLastSyncTimestamp() == 0L || startupCachedBundle == null) {
+            executeOneTimeServerSync(System.currentTimeMillis(), "initial_empty_cache_sync")
+        }
+
         // Proactively start listening to primary category exam subcollections in parallel right at startup
         for (defaultCatId in listOf("govt_exams", "subject_study", "subject_wise")) {
             pendingInitialCategoryExamIds.add(defaultCatId)
@@ -7411,28 +7451,27 @@ class AppRepository(private val context: Context) {
             }
         }
 
-        // Safety fallback timer: open the startup sync gate after 1800ms even if one collection is empty/offline
+        // Testbook-Style Instant 0ms Cache Startup: Emit local encrypted cache bundle immediately
+        startupCachedBundle?.let { bundle ->
+            if (bundle.fileSystemNodes.isNotEmpty()) {
+                _fileSystemNodes.value = bundle.fileSystemNodes
+                if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty()) {
+                    FolderStructureSyncService.updateCachedTests(bundle.approvedTests)
+                }
+                updateActiveExamCategories(bundle.fileSystemNodes, _selectedGoalCategory.value)
+                updateActiveSubjectCategories(bundle.fileSystemNodes)
+            }
+        }
+        _isHomeCatalogReady.value = true
+
+        // Safety fallback timer: open the startup sync gate after 250ms instead of 1800ms freeze
         repoScope.launch(Dispatchers.Default) {
-            kotlinx.coroutines.delay(1800L)
+            kotlinx.coroutines.delay(250L)
             pendingInitialCategoryExamIds.clear()
             if (!initialStartupSyncGateOpen) {
                 initialStartupSyncGateOpen = true
                 rebuildInMemoryTestsAndEmit()
             }
-            kotlinx.coroutines.delay(120L)
-            if (_fileSystemNodes.value.isEmpty()) {
-                startupCachedBundle?.let { bundle ->
-                    if (bundle.fileSystemNodes.isNotEmpty()) {
-                        _fileSystemNodes.value = bundle.fileSystemNodes
-                        if (FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty()) {
-                            FolderStructureSyncService.updateCachedTests(bundle.approvedTests)
-                        }
-                        updateActiveExamCategories(bundle.fileSystemNodes, _selectedGoalCategory.value)
-                        updateActiveSubjectCategories(bundle.fileSystemNodes)
-                    }
-                }
-            }
-            _isHomeCatalogReady.value = true
         }
 
         try {
@@ -7558,16 +7597,47 @@ class AppRepository(private val context: Context) {
             try {
                 val syncSignalDocRef = db.collection("admin_sync_registry").document("live_sync_signal")
                 syncSignalDocRef.addSnapshotListener { signalSnap, err ->
-                    if (err == null && signalSnap != null && signalSnap.exists()) {
-                        val updatedTs = signalSnap.getLong("timestamp") ?: 0L
-                        val action = signalSnap.getString("lastAction") ?: "admin_broadcast"
-                        if (updatedTs > LocalEncryptedCacheManager.getLastSyncTimestamp()) {
-                            executeOneTimeServerSync(updatedTs, action)
+                    try {
+                        if (err == null && signalSnap != null && signalSnap.exists()) {
+                            val ts = signalSnap.getSafeTimestamp("timestamp")
+                            val millis = signalSnap.getSafeTimestamp("millis")
+                            val lastSyncMillis = signalSnap.getSafeTimestamp("lastSyncMillis")
+                            val updatedTs = maxOf(ts, maxOf(millis, lastSyncMillis))
+                            val action = signalSnap.getString("lastAction") ?: "admin_broadcast"
+                            val lastSynced = LocalEncryptedCacheManager.getLastSyncTimestamp()
+                            if (updatedTs > lastSynced || (updatedTs > 0L && lastSynced == 0L)) {
+                                executeOneTimeServerSync(updatedTs, action)
+                            }
                         }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("AppRepository", "live_sync_signal event notice: ${t.message}")
                     }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AppRepository", "Error listening to live_sync_signal: ${e.message}")
+            }
+
+            // 9. Also listen to `settings/sync_metadata` for metadata sync triggers
+            try {
+                val syncMetaDocRef = db.collection("settings").document("sync_metadata")
+                syncMetaDocRef.addSnapshotListener { metaSnap, err ->
+                    try {
+                        if (err == null && metaSnap != null && metaSnap.exists()) {
+                            val ts = metaSnap.getSafeTimestamp("lastSyncTimestamp")
+                            val millis = metaSnap.getSafeTimestamp("lastSyncMillis")
+                            val updatedTs = maxOf(ts, millis)
+                            val action = metaSnap.getString("action") ?: "metadata_change"
+                            val lastSynced = LocalEncryptedCacheManager.getLastSyncTimestamp()
+                            if (updatedTs > lastSynced || (updatedTs > 0L && lastSynced == 0L)) {
+                                executeOneTimeServerSync(updatedTs, action)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("AppRepository", "sync_metadata event notice: ${t.message}")
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error listening to sync_metadata: ${e.message}")
             }
         } catch (e: Exception) {
             android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
@@ -8128,7 +8198,7 @@ class AppRepository(private val context: Context) {
                 } catch (_: Exception) {
                     null
                 }
-                val signalTs = signalSnap?.getLong("timestamp") ?: 0L
+                val signalTs = signalSnap?.getSafeTimestamp("timestamp") ?: 0L
                 val signalAction = signalSnap?.getString("lastAction") ?: "on_resume_sync"
                 val lastSyncedTs = LocalEncryptedCacheManager.getLastSyncTimestamp()
 
@@ -8610,10 +8680,10 @@ class AppRepository(private val context: Context) {
 
     // Real-time App Version Control & Mandatory Force Update State
     fun markUpdateInstalled(versionCode: Int) {
-        val safeCode = maxOf(versionCode, 5)
+        val (installedCode, _) = resolveInstalledVersionPair()
+        val safeCode = maxOf(versionCode, installedCode)
         prefs.edit()
             .putBoolean("user_installed_update_$versionCode", true)
-            .putBoolean("user_installed_update_5", true)
             .putInt("locally_confirmed_installed_version_code", safeCode)
             .apply()
         val current = _appVersionControlState.value
@@ -8623,16 +8693,13 @@ class AppRepository(private val context: Context) {
     }
 
     fun isUpdateDismissedOrInstalled(versionCode: Int): Boolean {
-        if (versionCode <= 5) return true
-        val confirmed = prefs.getInt("locally_confirmed_installed_version_code", 5)
-        if (confirmed >= versionCode) return true
-        return prefs.getBoolean("user_installed_update_$versionCode", false)
+        val (installedCode, _) = resolveInstalledVersionPair()
+        return installedCode >= versionCode
     }
 
     private fun resolveInstalledVersionPair(): Pair<Int, String> {
-        val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 5 }
-        val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "5.0" }
-        val confirmedCode = prefs.getInt("locally_confirmed_installed_version_code", 5)
+        val buildCode = try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 3 }
+        val buildName = try { com.example.BuildConfig.VERSION_NAME } catch (_: Exception) { "0.0.1" }
         return try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -8642,11 +8709,12 @@ class AppRepository(private val context: Context) {
                 pInfo.versionCode
             }
             val name = pInfo.versionName?.takeIf { it.isNotBlank() } ?: buildName
-            val resolvedCode = maxOf(code, buildCode, confirmedCode, 5)
-            val resolvedName = if (compareVersionStrings(name, buildName) >= 0) name else buildName
-            Pair(resolvedCode, resolvedName)
+            val actualCode = if (code > 0) code else buildCode
+            prefs.edit().putInt("locally_confirmed_installed_version_code", actualCode).apply()
+            Pair(actualCode, name)
         } catch (_: Exception) {
-            Pair(maxOf(buildCode, confirmedCode, 4), buildName)
+            prefs.edit().putInt("locally_confirmed_installed_version_code", buildCode).apply()
+            Pair(buildCode, buildName)
         }
     }
 
@@ -8692,9 +8760,12 @@ class AppRepository(private val context: Context) {
                     ),
                     updateUrl = obj.optString(
                         "updateUrl",
-                        "https://play.google.com/store/apps/details?id=${context.packageName}"
+                        "https://github.com/Hammu605/aceyourexam-releases/releases/latest"
                     ),
-                    apkDirectUrl = obj.optString("apkDirectUrl", "")
+                    apkDirectUrl = obj.optString(
+                        "apkDirectUrl",
+                        "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
+                    )
                 )
             } catch (_: Exception) {}
         }
@@ -8704,7 +8775,8 @@ class AppRepository(private val context: Context) {
             minRequiredVersionCode = installedCode,
             latestVersionCode = installedCode,
             latestVersionName = installedName,
-            updateUrl = "https://play.google.com/store/apps/details?id=${context.packageName}"
+            updateUrl = "https://github.com/Hammu605/aceyourexam-releases/releases/latest",
+            apkDirectUrl = "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
         )
     }
 
@@ -9054,7 +9126,7 @@ class AppRepository(private val context: Context) {
             val adminReset = snapshot.getBoolean("adminResetDiamonds") == true
             val spentToZero = snapshot.getBoolean("diamondsSpentToZero") == true || wasScopedDiamondsSpentToZero(uid, emailKey)
             if (!adminReset && !spentToZero) {
-                val remoteTs = snapshot.getLong("diamondsUpdatedAt") ?: System.currentTimeMillis()
+                val remoteTs = snapshot.getSafeTimestamp("diamondsUpdatedAt").takeIf { it > 0L } ?: System.currentTimeMillis()
                 saveScopedDiamondsState(
                     exact = snapDiamondsExact,
                     updatedAtMs = remoteTs,
@@ -9679,11 +9751,18 @@ class AppRepository(private val context: Context) {
                                 ?: doc.getString("versionCode")?.trim()?.toIntOrNull()
                                 ?: minCode
 
-                            val latestName = (doc.getString("latestVersionName")
+                            val rawLatestName = (doc.getString("latestVersionName")
                                 ?: doc.getString("versionName")
                                 ?: doc.getString("latestVersion")
                                 ?: doc.getString("version")
                                 ?: if (latestCode > installedCode) "$latestCode.0" else installedName).trim()
+
+                            // If Firestore contains a legacy 2.x or 1.x version from old testing, normalize to current 0.0.1 baseline
+                            val latestName = if (rawLatestName.startsWith("2.") || rawLatestName.startsWith("1.")) {
+                                installedName
+                            } else {
+                                rawLatestName
+                            }
 
                             val forceFlag = doc.getBoolean("forceUpdate")
                                 ?: doc.getBoolean("isForceUpdate")
@@ -9719,12 +9798,16 @@ class AppRepository(private val context: Context) {
                                 ?: doc.getString("storeUrl")
                                 ?: doc.getString("downloadUrl")
                                 ?: doc.getString("link")
-                                ?: "https://play.google.com/store/apps/details?id=${context.packageName}").trim()
+                                ?: "https://github.com/Hammu605/aceyourexam-releases/releases/latest").trim().ifBlank {
+                                "https://github.com/Hammu605/aceyourexam-releases/releases/latest"
+                            }
 
                             val apkDirectUrl = (doc.getString("apkDirectUrl")
                                 ?: doc.getString("apkUrl")
                                 ?: doc.getString("directDownloadUrl")
-                                ?: "").trim()
+                                ?: "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk").trim().ifBlank {
+                                "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
+                            }
 
                             val newState = AppVersionControlState(
                                 currentVersionCode = installedCode,
@@ -9752,31 +9835,33 @@ class AppRepository(private val context: Context) {
 
                 val versionControlRef = db.collection("app_config").document("version_control")
                 versionControlRef.addSnapshotListener { doc, _ -> processVersionDoc(doc) }
-                db.collection("settings").document("app_version").addSnapshotListener { doc, _ -> processVersionDoc(doc) }
-                db.collection("app_settings").document("version_control").addSnapshotListener { doc, _ -> processVersionDoc(doc) }
 
-                // Seed app_config/version_control once if it doesn't exist yet so Admin can easily edit it in Firebase Console
+                // Seed/Normalize app_config/version_control so AdminX and AceYourExam are synchronized to 0.0.1
                 versionControlRef.get().addOnSuccessListener { doc ->
-                    if (doc != null && !doc.exists()) {
-                        val (installedCode, installedName) = resolveInstalledVersionPair()
+                    val (installedCode, installedName) = resolveInstalledVersionPair()
+                    val remoteName = doc?.getString("latestVersionName")?.trim() ?: ""
+                    val isLegacyDoc = remoteName.startsWith("2.") || remoteName.startsWith("1.") || doc == null || !doc.exists()
+
+                    if (isLegacyDoc) {
                         val seedData = mapOf(
-                            "minRequiredVersionCode" to installedCode,
+                            "minRequiredVersionCode" to 1,
                             "latestVersionCode" to installedCode,
                             "latestVersionName" to installedName,
-                            "forceUpdate" to true,
+                            "forceUpdate" to false,
                             "blockedVersions" to emptyList<String>(),
-                            "updateTitle" to "New Update Available! 🚀",
-                            "updateMessage" to "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein. Purana version ab band kar diya gaya hai.",
+                            "updateTitle" to "AceYourExam v$installedName",
+                            "updateMessage" to "AceYourExam ka naya version (v$installedName) launch ho chuka hai! Naye features, security updates aur latest test series ke liye app taiyaar hai.",
                             "whatsNew" to listOf(
-                                "✨ New Exam Tests & Real-Time Folder Sync",
-                                "💎 Improved Study Timer & Diamond Rewards",
-                                "🔒 Enhanced Paid Test Security & Faster Performance"
+                                "✨ Professional 0.0.0 SemVer update system",
+                                "💎 Real-Time Test Sync & Instant Score Rewards",
+                                "🔒 High-Speed In-App APK Downloader & Installer"
                             ),
-                            "updateUrl" to "https://play.google.com/store/apps/details?id=${context.packageName}",
-                            "apkDirectUrl" to "",
+                            "updateUrl" to "https://github.com/Hammu605/aceyourexam-releases/releases/latest",
+                            "apkDirectUrl" to "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk",
                             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                         )
                         versionControlRef.set(seedData, com.google.firebase.firestore.SetOptions.merge())
+                        db.collection("app_settings").document("version_control").set(seedData, com.google.firebase.firestore.SetOptions.merge())
                     }
                 }
 
@@ -10016,9 +10101,9 @@ class AppRepository(private val context: Context) {
                                 val duration = (doc.getString("duration") ?: doc.getString("time") ?: "").trim()
                                 val subject = (doc.getString("subject") ?: doc.getString("section") ?: "General").trim()
                                 val instructor = (doc.getString("instructor") ?: doc.getString("teacher") ?: doc.getString("faculty") ?: "Faculty").trim()
-                                val timeMillis = try {
-                                    doc.getTimestamp("createdAt")?.toDate()?.time ?: doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
-                                } catch (_: Exception) { System.currentTimeMillis() }
+                                val timeMillis = doc.getSafeTimestamp("createdAt").takeIf { it > 0L }
+                                    ?: doc.getSafeTimestamp("createdAtMillis").takeIf { it > 0L }
+                                    ?: System.currentTimeMillis()
 
                                 if (videoUrl.isNotBlank() || title.isNotBlank()) {
                                     list.add(
@@ -11443,8 +11528,8 @@ class AppRepository(private val context: Context) {
                             val senderName = doc.getString("senderName") ?: "User"
                             val text = doc.getString("text") ?: ""
                             val isFromUser = (senderId == liveCurrentUid)
-                            val ts = doc.getTimestamp("timestamp")?.toDate()
-                            val docTimeMs = ts?.time ?: doc.getLong("timestampMs") ?: 0L
+                            val docTimeMs = doc.getSafeTimestamp("timestamp").takeIf { it > 0L } ?: doc.getSafeTimestamp("timestampMs")
+                            val ts = if (docTimeMs > 0L) Date(docTimeMs) else null
                             if (clearedTs > 0L && (docTimeMs == 0L || docTimeMs <= clearedTs)) {
                                 return@mapNotNull null
                             }

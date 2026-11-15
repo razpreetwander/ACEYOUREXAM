@@ -1988,32 +1988,11 @@ private fun ActiveMockTestQuestionScreen(
                     // Question Image (with tap-to-zoom support)
                     if (!currentQ?.imageUrl.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFF8FAFC),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { zoomImageUrl = currentQ?.imageUrl }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 120.dp, max = 240.dp)
-                                    .padding(6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AsyncImage(
-                                    model = currentQ?.imageUrl,
-                                    contentDescription = "Question Image",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 120.dp, max = 240.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                            }
-                        }
+                        UniversalQuestionImage(
+                            imageUrl = currentQ?.imageUrl,
+                            contentDescription = "Question Image",
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
@@ -2096,32 +2075,13 @@ private fun ActiveMockTestQuestionScreen(
                                 // Option Image (if present)
                                 if (!optImg.isNullOrBlank()) {
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFFF8FAFC),
-                                        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { zoomImageUrl = optImg }
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(max = 120.dp)
-                                                .padding(4.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            AsyncImage(
-                                                model = optImg,
-                                                contentDescription = "Option $optionLabel Image",
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(max = 120.dp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                            )
-                                        }
-                                    }
+                                    UniversalQuestionImage(
+                                        imageUrl = optImg,
+                                        contentDescription = "Option $optionLabel Image",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minHeight = 80.dp,
+                                        maxHeight = 160.dp
+                                    )
                                 }
                             }
                         }
@@ -3033,32 +2993,11 @@ private fun TestResultReviewScreen(
                         // Question Image (if present, with tap-to-zoom)
                         if (q.imageUrl.isNotBlank()) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFF8FAFC),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { zoomImageUrl = q.imageUrl }
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 120.dp, max = 240.dp)
-                                        .padding(6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AsyncImage(
-                                        model = q.imageUrl,
-                                        contentDescription = "Question Image",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 120.dp, max = 240.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                    )
-                                }
-                            }
+                            UniversalQuestionImage(
+                                imageUrl = q.imageUrl,
+                                contentDescription = "Question Image",
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
@@ -3140,32 +3079,13 @@ private fun TestResultReviewScreen(
                                     // Option Image (if present)
                                     if (!optImg.isNullOrBlank()) {
                                         Spacer(modifier = Modifier.height(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFFF8FAFC),
-                                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { zoomImageUrl = optImg }
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(max = 120.dp)
-                                                    .padding(4.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                AsyncImage(
-                                                    model = optImg,
-                                                    contentDescription = "Option ${('A'.code + optIndex).toChar()} Image",
-                                                    contentScale = ContentScale.Fit,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .heightIn(max = 120.dp)
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                )
-                                            }
-                                        }
+                                        UniversalQuestionImage(
+                                            imageUrl = optImg,
+                                            contentDescription = "Option ${('A'.code + optIndex).toChar()} Image",
+                                            modifier = Modifier.fillMaxWidth(),
+                                            minHeight = 80.dp,
+                                            maxHeight = 160.dp
+                                        )
                                     }
                                 }
                             }
@@ -3212,6 +3132,34 @@ private fun TestResultReviewScreen(
                                     color = AceTextDark,
                                     lineHeight = 19.sp
                                 )
+
+                                // Solution Media / Clip (3D Cube Clip / Diagram)
+                                if (q.explanationImageUrl.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.Image,
+                                            contentDescription = null,
+                                            tint = AceGreen,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Solution Media / 3D Clip (Tap to Zoom):",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = AceGreenDark
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    UniversalQuestionImage(
+                                        imageUrl = q.explanationImageUrl,
+                                        contentDescription = "Solution Media",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minHeight = 120.dp,
+                                        maxHeight = 260.dp
+                                    )
+                                }
                             }
                         }
                     }

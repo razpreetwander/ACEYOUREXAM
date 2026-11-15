@@ -2,7 +2,7 @@ name: Build Android APK & AAB
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feature/**" ]
   workflow_dispatch:
 
 permissions:
@@ -73,19 +73,23 @@ jobs:
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: AceYourExam-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 2
 
       - name: Upload Debug AAB
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: AceYourExam-debug-aab
           path: app/build/outputs/bundle/debug/*.aab
+          retention-days: 2
 
       - name: Publish to Internal Private Release
         uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main'
+        if: always()
         with:
           tag_name: latest
           name: "AceYourExam Latest Build"
@@ -99,7 +103,7 @@ jobs:
 
       - name: Publish to Public Distribution Repository (aceyourexam-releases)
         uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main'
+        if: always()
         with:
           repository: Hammu605/aceyourexam-releases
           token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}

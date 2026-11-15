@@ -16,6 +16,19 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+      try {
+        val stackTrace = android.util.Log.getStackTraceString(throwable)
+        val msg = "FATAL CRASH on thread [${thread.name}]: ${throwable.message}\n$stackTrace"
+        android.util.Log.e("AceYourExamCrash", msg)
+        val file = java.io.File(getExternalFilesDir(null), "last_crash.txt")
+        file.writeText(msg)
+        val publicLog = java.io.File("/sdcard/Download/AceYourExam_crash.log")
+        publicLog.writeText(msg)
+      } catch (_: Throwable) {}
+      defaultHandler?.uncaughtException(thread, throwable)
+    }
     enableEdgeToEdge()
     val repository = AppRepository(applicationContext)
     appRepository = repository

@@ -38,6 +38,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.*
+import com.example.features.home.HomeScreenFeature
+import com.example.features.focus.FocusScreenFeature
+import com.example.features.world.WorldScreenFeature
+import com.example.features.chat.ChatScreenFeature
+import com.example.features.you.YouScreenFeature
+import com.example.features.mocktest.MockTestScreenFeature
 import com.example.ui.components.*
 import com.example.ui.screens.*
 import com.example.ui.theme.*
@@ -419,7 +425,7 @@ fun MainAppScreen(
                     ) {
                         when (currentTab) {
                             AppTab.HOME -> {
-                                LessonScreen(
+                                HomeScreenFeature(
                                     repository = repository,
                                     onExamClick = { exam ->
                                         activeExamName = exam.name
@@ -480,7 +486,7 @@ fun MainAppScreen(
                             }
 
                             AppTab.FOCUS -> {
-                                FocusScreen(
+                                FocusScreenFeature(
                                     repository = repository,
                                     onNavigateToTests = {
                                         launchTestWithRewardAd("Speed Test Practice")
@@ -489,7 +495,7 @@ fun MainAppScreen(
                             }
 
                             AppTab.WORLD -> {
-                                WorldScreen(
+                                WorldScreenFeature(
                                     repository = repository,
                                     onBackClick = { currentTab = AppTab.HOME },
                                     onNavigateToChat = { userId ->
@@ -504,7 +510,7 @@ fun MainAppScreen(
                             }
 
                             AppTab.CHAT -> {
-                                FriendsScreen(
+                                ChatScreenFeature(
                                     repository = repository,
                                     initialActiveUserId = activeChatUserIdFromProfile,
                                     onClearInitialActiveUser = { activeChatUserIdFromProfile = null },
@@ -519,7 +525,7 @@ fun MainAppScreen(
                             }
 
                             AppTab.YOU -> {
-                                YouScreen(
+                                YouScreenFeature(
                                     repository = repository,
                                     onNavigate = { dest ->
                                         when (dest) {
@@ -736,7 +742,7 @@ fun MainAppScreen(
             when (currentRoute) {
                 ScreenRoute.MOCK_TEST -> {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        MockTestScreen(
+                        MockTestScreenFeature(
                             repository = repository,
                             testId = activeTestId,
                             onClose = {
@@ -975,16 +981,14 @@ fun MainAppScreen(
 
     // Global Real-Time Force Update & Version Gate Modal
     val versionControlState by repository.appVersionControlState.collectAsState()
-    var dismissedOptionalVersion by remember { mutableStateOf("") }
-    var userDismissedDialog by rememberSaveable { mutableStateOf(false) }
+    var dismissedVersionCode by rememberSaveable { mutableIntStateOf(-1) }
 
-    val isUpdateAlreadyInstalled = userDismissedDialog ||
-        versionControlState.currentVersionCode >= versionControlState.latestVersionCode ||
-        repository.isUpdateDismissedOrInstalled(versionControlState.latestVersionCode)
+    // If installed version is at or above latest required version, app is up to date!
+    val isUpToDate = versionControlState.isUpToDate
 
     // Automatically delete downloaded APK from cache when app detects update is already installed
-    LaunchedEffect(isUpdateAlreadyInstalled, versionControlState.currentVersionCode, versionControlState.latestVersionCode) {
-        if (isUpdateAlreadyInstalled) {
+    LaunchedEffect(isUpToDate) {
+        if (isUpToDate) {
             try {
                 val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
                 if (apkFile.exists()) {
@@ -998,10 +1002,10 @@ fun MainAppScreen(
         }
     }
 
-    // Ensure update popup dialog is NEVER shown when update is already installed
-    val isMandatoryUpdate = !isUpdateAlreadyInstalled && versionControlState.isMandatoryForceUpdateRequired
-    val showVersionUpdateModal = !isUpdateAlreadyInstalled && (isMandatoryUpdate ||
-        (versionControlState.isAnyUpdateAvailable && dismissedOptionalVersion != versionControlState.latestVersionName))
+    // Ensure update popup dialog is shown only for outdated users
+    val isMandatoryUpdate = !isUpToDate && versionControlState.isMandatoryForceUpdateRequired
+    val showVersionUpdateModal = !isUpToDate && (isMandatoryUpdate ||
+        (versionControlState.isAnyUpdateAvailable && dismissedVersionCode != versionControlState.latestVersionCode))
 
     if (showVersionUpdateModal) {
         ForceAppUpdateDialog(
@@ -1009,9 +1013,7 @@ fun MainAppScreen(
             isMandatory = isMandatoryUpdate,
             repository = repository,
             onDismissOptional = {
-                userDismissedDialog = true
-                dismissedOptionalVersion = versionControlState.latestVersionName
-                repository.markUpdateInstalled(versionControlState.latestVersionCode)
+                dismissedVersionCode = versionControlState.latestVersionCode
             }
         )
     }
@@ -1026,29 +1028,35 @@ fun ForceAppUpdateDialog(
 ) {
     val context = LocalContext.current
 
-    // Strict safety check: Never show ForceAppUpdateDialog if update is already installed
-    if (state.currentVersionCode >= state.latestVersionCode ||
-        (repository != null && repository.isUpdateDismissedOrInstalled(state.latestVersionCode))
-    ) {
-        LaunchedEffect(Unit) {
+    val installedBuildCode = remember {
+        try { com.example.BuildConfig.VERSION_CODE } catch (_: Exception) { 1 }
+    }
+
+    val cachedApkFile = remember {
+        val baseDir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+            ?: context.externalCacheDir
+            ?: context.cacheDir
+        baseDir.resolve("AceYourExam_update.apk")
+    }
+
+    // Safely clean up downloaded APK ONLY when real installed version is up to date
+    LaunchedEffect(state.isUpToDate) {
+        if (state.isUpToDate) {
             try {
-                val apkFile = context.cacheDir.resolve("AceYourExam_update.apk")
-                if (apkFile.exists()) apkFile.delete()
-                val tmpFile = context.cacheDir.resolve("AceYourExam_update.apk.tmp")
-                if (tmpFile.exists()) tmpFile.delete()
+                if (cachedApkFile.exists()) cachedApkFile.delete()
+                val legacyInternalApk = context.cacheDir.resolve("AceYourExam_update.apk")
+                if (legacyInternalApk.exists()) legacyInternalApk.delete()
+                val tmpFile = cachedApkFile.parentFile?.resolve("AceYourExam_update.apk.tmp")
+                if (tmpFile != null && tmpFile.exists()) tmpFile.delete()
+                val legacyTmp = context.cacheDir.resolve("AceYourExam_update.apk.tmp")
+                if (legacyTmp.exists()) legacyTmp.delete()
             } catch (_: Exception) {}
         }
-        return
     }
 
     val coroutineScope = rememberCoroutineScope()
-    val effectiveMandatory = isMandatory || state.forceUpdate
+    val effectiveMandatory = isMandatory || state.forceUpdate || state.isCurrentVersionExplicitlyBlocked || (state.currentVersionCode < state.minRequiredVersionCode)
 
-    BackHandler(enabled = !isMandatory) {
-        onDismissOptional()
-    }
-
-    val cachedApkFile = remember { context.cacheDir.resolve("AceYourExam_update.apk") }
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) } // 0.0f to 1.0f
     var downloadedBytesText by remember { mutableStateOf("") }
@@ -1062,7 +1070,13 @@ fun ForceAppUpdateDialog(
     val resolvedDirectApkUrl = remember(state.apkDirectUrl, state.updateUrl) {
         val rawDirect = state.apkDirectUrl.trim()
         val rawFallback = state.updateUrl.trim()
-        val chosen = if (rawDirect.isNotBlank()) rawDirect else rawFallback
+        val fallbackDefault = "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
+        val chosen = when {
+            rawDirect.isNotBlank() -> rawDirect
+            rawFallback.isNotBlank() && rawFallback.endsWith(".apk", ignoreCase = true) -> rawFallback
+            rawFallback.isNotBlank() && !rawFallback.contains("play.google.com", ignoreCase = true) -> rawFallback
+            else -> fallbackDefault
+        }
         if (chosen.isNotBlank() && !chosen.startsWith("http://", true) && !chosen.startsWith("https://", true)) {
             "https://$chosen"
         } else {
@@ -1118,6 +1132,32 @@ fun ForceAppUpdateDialog(
     fun triggerNativeApkInstaller(apkFile: java.io.File) {
         try {
             downloadError = null
+            if (!apkFile.exists() || apkFile.length() < 1024L) {
+                downloadError = "APK file is missing or corrupted. Please tap to download again."
+                isApkDownloaded = false
+                return
+            }
+
+            apkFile.setReadable(true, false)
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                if (!context.packageManager.canRequestPackageInstalls()) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Please allow 'Install unknown apps' permission to update AceYourExam",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    val manageIntent = android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:${context.packageName}")
+                    ).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(manageIntent)
+                    return
+                }
+            }
+
             val apkUri = androidx.core.content.FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -1126,7 +1166,9 @@ fun ForceAppUpdateDialog(
             val installIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(android.content.Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             context.startActivity(installIntent)
         } catch (e: Exception) {
@@ -1212,7 +1254,8 @@ fun ForceAppUpdateDialog(
                 }
 
                 val apkFile = cachedApkFile
-                val tempFile = context.cacheDir.resolve("AceYourExam_update.apk.tmp")
+                val tempFile = apkFile.parentFile?.resolve("AceYourExam_update.apk.tmp")
+                    ?: context.cacheDir.resolve("AceYourExam_update.apk.tmp")
                 if (tempFile.exists()) tempFile.delete()
 
                 var bytesReadTotal = 0L
@@ -1271,6 +1314,7 @@ fun ForceAppUpdateDialog(
                     tempFile.copyTo(apkFile, overwrite = true)
                     tempFile.delete()
                 }
+                apkFile.setReadable(true, false)
 
                 val finalMb = bytesReadTotal.toDouble() / (1024.0 * 1024.0)
                 val finalStatusText = java.lang.String.format(
@@ -1285,7 +1329,6 @@ fun ForceAppUpdateDialog(
                     downloadedBytesText = finalStatusText
                     isDownloading = false
                     isApkDownloaded = true
-                    repository?.markUpdateInstalled(state.latestVersionCode)
                     triggerNativeApkInstaller(apkFile)
                 }
             } catch (e: Exception) {
@@ -1301,14 +1344,13 @@ fun ForceAppUpdateDialog(
 
     androidx.compose.ui.window.Dialog(
         onDismissRequest = {
-            if (!isDownloading) {
-                repository?.markUpdateInstalled(state.latestVersionCode)
+            if (!effectiveMandatory && !isDownloading) {
                 onDismissOptional()
             }
         },
         properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = !isDownloading,
-            dismissOnClickOutside = !isDownloading,
+            dismissOnBackPress = !effectiveMandatory && !isDownloading,
+            dismissOnClickOutside = !effectiveMandatory && !isDownloading,
             usePlatformDefaultWidth = false
         )
     ) {
@@ -1633,7 +1675,6 @@ fun ForceAppUpdateDialog(
                                         if (!isDownloading) {
                                             Modifier.bouncyClick {
                                                 if (isApkDownloaded && cachedApkFile.exists() && cachedApkFile.length() > 10L * 1024L * 1024L) {
-                                                    repository?.markUpdateInstalled(state.latestVersionCode)
                                                     triggerNativeApkInstaller(cachedApkFile)
                                                 } else {
                                                     startInAppApkDownload(forceRedownload = false)

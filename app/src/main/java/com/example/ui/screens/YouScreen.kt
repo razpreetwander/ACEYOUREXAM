@@ -2926,7 +2926,7 @@ fun FullSettingsScreen(
                         }
 
                         Text(
-                            text = "AceYourExam v2.4.0 • Joined on $joinedDate",
+                            text = "AceYourExam v${com.example.BuildConfig.VERSION_NAME} • Joined on $joinedDate",
                             fontSize = 12.sp,
                             fontFamily = MinecraftFontFamily,
                             color = Color(0xFF64748B),
