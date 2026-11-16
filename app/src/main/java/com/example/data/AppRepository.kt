@@ -5466,6 +5466,15 @@ class AppRepository(private val context: Context) {
             val secTitle = if (secType == "SUBJECT_WISE") "Subject Wise Study Matrix" else "Government & Competitive Exams"
             val mainExamOrSubj = meaningfulSegs.first()
 
+            val allDelCanons = explicitDeletedFolderCanonPaths + deletedFolderCanonPathsBySource.values.flatten()
+            val fullTestPath = "$rootCat / ${meaningfulSegs.joinToString(" / ")}"
+            val fullTestCanon = FolderStructureSyncService.canonicalizeFolderPath(fullTestPath)
+            val mainExamCanon = FolderStructureSyncService.canonicalizeFolderPath("$rootCat / $mainExamOrSubj")
+            if (isCanonPathOrAncestorDeleted(fullTestCanon, "", allDelCanons, explicitDeletedFolderIds) ||
+                isCanonPathOrAncestorDeleted(mainExamCanon, "", allDelCanons, explicitDeletedFolderIds)) {
+                continue
+            }
+
             val meaningfulSlugs = meaningfulSegs.mapIndexed { idx, seg ->
                 if (idx == meaningfulSegs.lastIndex) {
                     FolderStructureSyncService.normalizeFormatSlug(seg)
