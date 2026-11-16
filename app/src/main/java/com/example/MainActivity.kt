@@ -33,6 +33,23 @@ class MainActivity : ComponentActivity() {
     val repository = AppRepository(applicationContext)
     appRepository = repository
     com.example.util.UnityAdManager.init(application)
+
+    // Configure global Coil ImageLoader for smooth GIF animations and video frame poster decoding
+    try {
+      val imageLoader = coil.ImageLoader.Builder(applicationContext)
+        .components {
+          if (android.os.Build.VERSION.SDK_INT >= 28) {
+            add(coil.decode.ImageDecoderDecoder.Factory())
+          } else {
+            add(coil.decode.GifDecoder.Factory())
+          }
+          add(coil.decode.VideoFrameDecoder.Factory())
+        }
+        .crossfade(true)
+        .build()
+      coil.Coil.setImageLoader(imageLoader)
+    } catch (_: Throwable) {}
+
     val navigateTo = intent?.getStringExtra("navigate_to")
     setContent {
       AceYourExamTheme {

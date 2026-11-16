@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.aceyourexam.kqrzvw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "0.0.2"
+    versionCode = 9
+    versionName = "0.0.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -102,6 +102,8 @@ dependencies {
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
+  implementation("io.coil-kt:coil-gif:2.7.0")
+  implementation("io.coil-kt:coil-video:2.7.0")
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
