@@ -252,7 +252,6 @@ fun ExamTestsListScreen(
     val revokedFolderIds by repository?.revokedFolderIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
     val accessExpiryTimestamps by repository?.accessExpiryTimestamps?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
     val latestUserDocSnapshot by repository?.latestUserDocSnapshot?.collectAsState() ?: remember { mutableStateOf(null) }
-    var activePdfViewerTest by remember { mutableStateOf<TestItem?>(null) }
 
     val rootExamNode = remember(cleanInitialExam, allNodes, isRootExplorer, isSubjectMode) {
         if (isRootExplorer) {
@@ -1945,6 +1944,7 @@ private fun TestsListView(
     val studentDiamonds by repository?.userDiamonds?.collectAsState() ?: remember { mutableStateOf(0) }
     val paymentConfig by repository?.paymentConfig?.collectAsState() ?: remember { mutableStateOf(PaymentConfig()) }
     var paidTestToUnlock by remember { mutableStateOf<TestItem?>(null) }
+    var activePdfViewerTest by remember { mutableStateOf<TestItem?>(null) }
     var showDiamondStoreSheet by remember { mutableStateOf(false) }
     var selectedFilter by remember(paidOnlyMode) { mutableStateOf(if (paidOnlyMode) "Paid" else "All") } // "All", "Free", "Paid"
     var isRefreshing by remember { mutableStateOf(false) }
