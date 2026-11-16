@@ -2348,6 +2348,7 @@ object FolderStructureSyncService {
             ).trim()
 
         val bundleFolderId = (doc.getString("bundleFolderId") ?: rawFolderId).trim()
+        val bundleFolderPath = (doc.getString("bundleFolderPath") ?: effectiveFolderPath).trim()
         val rawPdfUrl = (doc.getString("pdfUrl") ?: doc.getString("pdf") ?: doc.getString("url") ?: "").trim()
         val isPdfExplicit = (doc.getSafeBoolean("isPdf", "isDocument") ?: false) ||
             rawPdfUrl.endsWith(".pdf", ignoreCase = true) ||
