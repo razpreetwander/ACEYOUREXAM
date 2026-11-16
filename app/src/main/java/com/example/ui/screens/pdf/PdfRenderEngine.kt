@@ -107,7 +107,7 @@ class PdfRenderEngine(
             try {
                 val page = renderer.openPage(pageIndex)
                 val aspect = page.height.toFloat() / page.width.toFloat()
-                val width = targetWidthPx.coerceIn(720, 1440)
+                val width = targetWidthPx.coerceIn(720, 2400)
                 val height = (width * aspect).toInt().coerceAtLeast(300)
 
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
