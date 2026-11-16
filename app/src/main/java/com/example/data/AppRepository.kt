@@ -6507,6 +6507,16 @@ class AppRepository(private val context: Context) {
         }
     }
 
+    private fun formatCleanDisplayTitle(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.contains("_")) return trimmed
+        return trimmed.split("_")
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                word.uppercase(java.util.Locale.ROOT)
+            }
+    }
+
     private fun cleanSlug(raw: String?): String =
         raw?.trim()?.lowercase(java.util.Locale.ROOT)?.replace(SLUG_REGEX, "_")?.trim('_') ?: ""
 
@@ -6566,11 +6576,12 @@ class AppRepository(private val context: Context) {
             .distinctBy { cleanSlug(it.title) }
             .sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
             .map { node ->
+                val displayName = formatCleanDisplayTitle(node.title)
                 ExamCategory(
                     id = node.id,
-                    name = node.title,
+                    name = displayName,
                     subtitle = node.subtitle.ifBlank { node.sectionTitle },
-                    iconType = inferIconForFolder(node.title, "GOVERNMENT_COMPETITIVE", node.iconType),
+                    iconType = inferIconForFolder(displayName, "GOVERNMENT_COMPETITIVE", node.iconType),
                     questionCount = if (node.testCount > 0) node.testCount else 100,
                     timeMinutes = 90
                 )
@@ -6593,9 +6604,10 @@ class AppRepository(private val context: Context) {
         }.distinctBy { cleanSlug(it.title) }
         .sortedWith(compareBy<FileSystemNode> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.thenBy { it.title })
         .map { node ->
+            val displayName = formatCleanDisplayTitle(node.title)
             ExamCategory(
                 id = node.id,
-                name = node.title,
+                name = displayName,
                 subtitle = node.subtitle.ifBlank { node.examName },
                 iconType = node.iconType,
                 questionCount = if (node.testCount > 0) node.testCount else 100,
@@ -9625,7 +9637,10 @@ class AppRepository(private val context: Context) {
         } catch (e: Throwable) {
             android.util.Log.w("AppRepository", "Error loading encrypted cache on startup: ${e.message}")
         } finally {
-            _isHomeCatalogReady.value = true
+            repoScope.launch(Dispatchers.Default) {
+                kotlinx.coroutines.delay(1000L)
+                _isHomeCatalogReady.value = true
+            }
         }
 
         // Priority 1: Run background server synchronization asynchronously on Dispatchers.IO so the UI thread stays 100% free at 60 FPS

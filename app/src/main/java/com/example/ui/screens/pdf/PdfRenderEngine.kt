@@ -74,9 +74,9 @@ class PdfRenderEngine(
             } catch (_: Exception) { "" }
 
             if (code == 401 && errorText.contains("ACL failure", ignoreCase = true)) {
-                throw Exception("Cloudinary Access Restricted: Cloudinary Security settings ਵਿੱਚ 'PDF and ZIP files delivery' ਨੂੰ Allow ਕਰੋ। (401 ACL failure)")
+                throw Exception("Document Cloud Storage access restricted or delivery disabled on host server (401 ACL).")
             } else {
-                throw Exception("Failed to download PDF (HTTP $code): $errorText")
+                throw Exception("Failed to load document from Cloud Storage (HTTP $code)")
             }
         }
 

@@ -14,7 +14,7 @@ object PdfDownloadHelper {
         documentTitle: String
     ): Boolean {
         if (pdfUrl.isBlank()) {
-            Toast.makeText(context, "ਅਵੈਧ PDF URL", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Invalid document URL", Toast.LENGTH_SHORT).show()
             return false
         }
 
@@ -37,14 +37,14 @@ object PdfDownloadHelper {
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
             if (manager != null) {
                 manager.enqueue(request)
-                Toast.makeText(context, "✓ ਡਾਊਨਲੋਡ ਸ਼ੁਰੂ ਹੋ ਗਿਆ ਹੈ! (Notifications ਚੈੱਕ ਕਰੋ)", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "✓ Download started! Check notification tray.", Toast.LENGTH_LONG).show()
                 true
             } else {
-                Toast.makeText(context, "DownloadManager ਉਪਲਬਧ ਨਹੀਂ ਹੈ", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "DownloadManager is unavailable on this device", Toast.LENGTH_SHORT).show()
                 false
             }
         } catch (e: Exception) {
-            Toast.makeText(context, "ਡਾਊਨਲੋਡ ਵਿੱਚ ਗਲਤੀ: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Download failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
             false
         }
     }

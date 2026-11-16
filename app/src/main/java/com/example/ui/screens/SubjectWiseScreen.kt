@@ -807,7 +807,7 @@ private fun SubjectTestsListView(
                         color = AceTextDark
                     )
                     Text(
-                        text = "No approved tests found in Firebase for:\n${folder.fullPath}",
+                        text = "No approved tests found in Cloud for:\n${folder.fullPath}",
                         fontSize = 13.sp,
                         color = AceTextMuted,
                         textAlign = TextAlign.Center

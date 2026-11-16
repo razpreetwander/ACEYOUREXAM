@@ -900,7 +900,7 @@ fun DuolingoStreakModalDialog(
                                             onClick = {
                                                 repository.saveDailyNote(dStr, noteInputText)
                                                 noteSavedFeedback = true
-                                                Toast.makeText(context, "Note saved to Firebase! ☁️", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Note saved to Cloud! ☁️", Toast.LENGTH_SHORT).show()
                                             },
                                             shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))

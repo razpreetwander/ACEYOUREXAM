@@ -1889,7 +1889,7 @@ private fun SubExamsListView(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "No test folders available in Firebase for $examName yet.",
+                text = "No test folders available in Cloud for $examName yet.",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color(0xFF94A3B8),

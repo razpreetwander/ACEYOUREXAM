@@ -1039,7 +1039,7 @@ fun FocusScreen(
                                         color = AceTextDark
                                     )
                                     Text(
-                                        text = "Firebase Cloud & Custom Streams",
+                                        text = "Cloud & Custom Streams",
                                         fontSize = 11.sp,
                                         color = Color(0xFF64748B)
                                     )
@@ -1126,7 +1126,7 @@ fun FocusScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Save to Firebase & Play", fontWeight = FontWeight.Bold, color = Color.White)
+                                    Text("Save to Cloud & Play", fontWeight = FontWeight.Bold, color = Color.White)
                                 }
                             }
                         }

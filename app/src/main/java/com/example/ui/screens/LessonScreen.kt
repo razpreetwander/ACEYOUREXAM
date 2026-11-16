@@ -362,7 +362,7 @@ fun LessonScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "No competitive exams available in Firebase yet",
+                                    text = "No competitive exams available in Cloud yet",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Color(0xFF94A3B8)
@@ -483,7 +483,7 @@ fun LessonScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "No subjects available in Firebase yet",
+                                    text = "No subjects available in Cloud yet",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Color(0xFF94A3B8)

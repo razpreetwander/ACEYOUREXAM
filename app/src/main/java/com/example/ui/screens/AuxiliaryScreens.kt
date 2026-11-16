@@ -1013,7 +1013,7 @@ fun VideoSessionsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Firebase 'video_sessions' me video add hote hi yahan show honge.",
+                        text = "New video sessions will appear here as soon as they are added to Cloud.",
                         fontSize = 12.sp,
                         color = Color(0xFF94A3B8)
                     )
@@ -3079,7 +3079,7 @@ fun NotificationSettingsDialog(
 
                 NotificationToggleRow(
                     title = "New Mock Test Uploads",
-                    subtitle = "Instant alert when new tests are added to Firebase",
+                    subtitle = "Instant alert when new tests are added to Cloud",
                     checked = newTestsAlerts,
                     onCheckedChange = {
                         newTestsAlerts = it

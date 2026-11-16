@@ -279,13 +279,13 @@ fun PdfViewerDialog(
                                     color = Color(0xFF0284C7)
                                 )
                                 Text(
-                                    text = "ਸਟੱਡੀ ਨੋਟਸ ਲੋਡ ਹੋ ਰਹੇ ਹਨ...",
+                                    text = "Loading Study Notes...",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = if (isNightMode) Color.White else Color(0xFF1E293B)
                                 )
                                 Text(
-                                    text = "PDF ਡਾਊਨਲੋਡ ਕਰਕੇ ਪੇਜ ਤਿਆਰ ਕੀਤੇ ਜਾ ਰਹੇ ਹਨ",
+                                    text = "Retrieving pages from Cloud Storage...",
                                     fontSize = 12.sp,
                                     color = if (isNightMode) Color(0xFF94A3B8) else Color(0xFF64748B)
                                 )
@@ -315,7 +315,7 @@ fun PdfViewerDialog(
                                         modifier = Modifier.size(48.dp)
                                     )
                                     Text(
-                                        text = "PDF ਖੋਲ੍ਹਣ ਵਿੱਚ ਸਮੱਸਿਆ",
+                                        text = "Unable to Open Document",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp,
                                         color = Color(0xFFEF4444)
@@ -326,14 +326,14 @@ fun PdfViewerDialog(
                                         color = if (isNightMode) Color(0xFFCBD5E1) else Color(0xFF475569)
                                     )
 
-                                    if (errorMessage?.contains("ACL failure", ignoreCase = true) == true) {
+                                    if (errorMessage?.contains("ACL", ignoreCase = true) == true) {
                                         Card(
                                             modifier = Modifier.fillMaxWidth(),
                                             colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
                                             Text(
-                                                text = "ਸੁਝਾਅ: Cloudinary Dashboard -> Settings -> Security -> 'PDF and ZIP files delivery' ਨੂੰ Allow/Uncheck ਕਰੋ।",
+                                                text = "Notice: Document delivery is restricted on host server. Please contact admin or verify server security settings.",
                                                 fontSize = 11.sp,
                                                 color = Color(0xFF92400E),
                                                 modifier = Modifier.padding(10.dp)
@@ -348,7 +348,7 @@ fun PdfViewerDialog(
                                     ) {
                                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ (Retry)")
+                                        Text("Retry")
                                     }
                                 }
                             }

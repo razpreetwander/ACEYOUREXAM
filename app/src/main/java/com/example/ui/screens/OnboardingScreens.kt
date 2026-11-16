@@ -169,7 +169,7 @@ fun OnboardingFlow(
 
         isSendingOtp = true
         phoneAuthErrorMessage = null
-        phoneAuthStatusMessage = "Sending 6-digit OTP to $fullPhoneNumber via Firebase..."
+        phoneAuthStatusMessage = "Sending 6-digit OTP to $fullPhoneNumber..."
 
         try {
             val firebaseAuth = FirebaseAuth.getInstance()
@@ -207,7 +207,7 @@ fun OnboardingFlow(
                     }
                     isOtpSent = true
                     resendCountdown = 30
-                    phoneAuthErrorMessage = "Firebase Notice: $reason"
+                    phoneAuthErrorMessage = "Notice: $reason"
                     phoneAuthStatusMessage = "📲 Enter the 6-digit OTP sent to $fullPhoneNumber below to verify."
                 }
 
@@ -286,7 +286,7 @@ fun OnboardingFlow(
                         isPhoneVerified = true
                         isOtpSent = false
                         phoneAuthErrorMessage = null
-                        phoneAuthStatusMessage = "✅ Mobile Number ($fullPhoneNumber) Verified via Firebase!"
+                        phoneAuthStatusMessage = "✅ Mobile Number ($fullPhoneNumber) Verified!"
                         repository.setUserPhone(fullPhoneNumber, verified = true)
                         Toast.makeText(context, "Phone number verified successfully!", Toast.LENGTH_SHORT).show()
                     } else {
