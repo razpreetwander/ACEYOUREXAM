@@ -94,7 +94,9 @@ data class TestItem(
     val demoTestIds: List<String> = emptyList(),
     val paymentMode: String = "",
     val allowCash: Boolean = true,
-    val allowDiamonds: Boolean = true
+    val allowDiamonds: Boolean = true,
+    val pdfUrl: String = "",
+    val isPdf: Boolean = pdfUrl.isNotBlank() || type.equals("Study Notes", ignoreCase = true)
 ) {
     val marksPerCorrectFormatted: String
         get() = try { if (marksPerCorrect % 1.0 == 0.0) marksPerCorrect.toInt().toString() else String.format(Locale.US, "%.2f", marksPerCorrect).trimEnd('0').trimEnd('.') } catch (_: Exception) { "1" }
@@ -2493,6 +2495,15 @@ fun TestCard(
             .clickable {
                 if (isLocked) {
                     onUnlockPaidTest?.invoke() ?: onLockedClick?.invoke() ?: onClick()
+                } else if ((test.isPdf || test.pdfUrl.isNotBlank()) && test.pdfUrl.isNotBlank()) {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(test.pdfUrl)).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        onClick()
+                    }
                 } else if (isPaused) {
                     onResumeTest?.invoke() ?: onClick()
                 } else {
@@ -2851,6 +2862,61 @@ fun TestCard(
                             Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Re-attempt", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.White, maxLines = 1)
+                        }
+                    }
+                } else if (test.isPdf || test.pdfUrl.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 3.dp)
+                            .clickable {
+                                if (test.pdfUrl.isNotBlank()) {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(test.pdfUrl)).apply {
+                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        onClick()
+                                    }
+                                } else {
+                                    onClick()
+                                }
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .offset(y = 3.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF991B1B))
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFDC2626)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PictureAsPdf,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Open PDF",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {

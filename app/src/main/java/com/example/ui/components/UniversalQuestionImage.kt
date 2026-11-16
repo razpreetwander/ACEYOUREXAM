@@ -40,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -104,9 +105,7 @@ fun UniversalQuestionImage(
     val cleanUrl = imageUrl.trim()
     var showZoomModal by remember { mutableStateOf(false) }
 
-    val isVideo = cleanUrl.endsWith(".mp4", ignoreCase = true) ||
-            cleanUrl.endsWith(".webm", ignoreCase = true) ||
-            cleanUrl.contains("/video/upload/", ignoreCase = true)
+    val isVideo = isVideoMediaUrl(cleanUrl)
 
     // Check if it's a Base64 data URI or raw Base64
     val isBase64 = cleanUrl.startsWith("data:image", ignoreCase = true) ||
@@ -158,22 +157,15 @@ fun UniversalQuestionImage(
         ) {
             when {
                 isVideo -> {
-                    // Short 3D Video Clip (e.g. Reasoning Cube Cut) auto-looping playback
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                setVideoURI(Uri.parse(cleanUrl))
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = true
-                                    mp.setVolume(0f, 0f)
-                                    start()
-                                }
-                            }
-                        },
+                    // Short 3D Video Clip (e.g. Reasoning Cube Cut) auto-looping playback via TextureView
+                    VideoClipPlayer(
+                        videoUrl = cleanUrl,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = minHeight, max = maxHeight)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(8.dp)),
+                        isMuted = true,
+                        autoPlay = true
                     )
                 }
                 isDecodingBase64 -> {
@@ -265,9 +257,7 @@ fun PinchToZoomImageDialog(
     decodedBitmap: Bitmap? = null,
     onDismiss: () -> Unit
 ) {
-    val isVideo = imageUrl.endsWith(".mp4", ignoreCase = true) ||
-            imageUrl.endsWith(".webm", ignoreCase = true) ||
-            imageUrl.contains("/video/upload/", ignoreCase = true)
+    val isVideo = isVideoMediaUrl(imageUrl)
 
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -282,29 +272,21 @@ fun PinchToZoomImageDialog(
                 .background(Color.Black.copy(alpha = 0.94f))
         ) {
             if (isVideo) {
-                // Interactive Video Player for 3D reasoning clips with scrub & pause controls
+                // Interactive Video Player for 3D reasoning clips via TextureView
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 12.dp, vertical = 60.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                setVideoURI(Uri.parse(imageUrl))
-                                val controller = MediaController(ctx)
-                                controller.setAnchorView(this)
-                                setMediaController(controller)
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = true
-                                    start()
-                                }
-                            }
-                        },
+                    VideoClipPlayer(
+                        videoUrl = imageUrl,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .heightIn(max = 500.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        isMuted = false,
+                        autoPlay = true
                     )
                 }
             } else {
@@ -423,6 +405,158 @@ fun PinchToZoomImageDialog(
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                     }
                 }
+            }
+        }
+    }
+}
+
+fun isVideoMediaUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val clean = url.trim().lowercase(java.util.Locale.ROOT)
+    return clean.endsWith(".mp4") ||
+            clean.endsWith(".webm") ||
+            clean.endsWith(".mkv") ||
+            clean.endsWith(".mov") ||
+            clean.contains(".mp4?") ||
+            clean.contains(".webm?") ||
+            clean.contains("/video/upload/") ||
+            clean.contains("/video/")
+}
+
+@Composable
+fun VideoClipPlayer(
+    videoUrl: String,
+    modifier: Modifier = Modifier,
+    isMuted: Boolean = true,
+    autoPlay: Boolean = true
+) {
+    var isBuffering by remember { mutableStateOf(true) }
+    var hasError by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(autoPlay) }
+    var mediaPlayerRef by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+
+    DisposableEffect(videoUrl) {
+        onDispose {
+            try {
+                mediaPlayerRef?.stop()
+                mediaPlayerRef?.release()
+            } catch (_: Exception) {}
+            mediaPlayerRef = null
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            .clickable {
+                mediaPlayerRef?.let { mp ->
+                    try {
+                        if (mp.isPlaying) {
+                            mp.pause()
+                            isPlaying = false
+                        } else {
+                            mp.start()
+                            isPlaying = true
+                        }
+                    } catch (_: Exception) {}
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                android.view.TextureView(ctx).apply {
+                    surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                            try {
+                                val surface = android.view.Surface(st)
+                                val mp = android.media.MediaPlayer().apply {
+                                    setSurface(surface)
+                                    setDataSource(ctx, Uri.parse(videoUrl))
+                                    isLooping = true
+                                    val vol = if (isMuted) 0f else 1f
+                                    setVolume(vol, vol)
+                                    setOnPreparedListener { prepared ->
+                                        isBuffering = false
+                                        hasError = false
+                                        if (autoPlay) {
+                                            prepared.start()
+                                            isPlaying = true
+                                        }
+                                    }
+                                    setOnInfoListener { _, what, _ ->
+                                        if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) isBuffering = true
+                                        if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END) isBuffering = false
+                                        true
+                                    }
+                                    setOnErrorListener { _, _, _ ->
+                                        hasError = true
+                                        isBuffering = false
+                                        true
+                                    }
+                                    prepareAsync()
+                                }
+                                mediaPlayerRef = mp
+                            } catch (_: Exception) {
+                                hasError = true
+                                isBuffering = false
+                            }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                            try {
+                                mediaPlayerRef?.stop()
+                                mediaPlayerRef?.release()
+                            } catch (_: Exception) {}
+                            mediaPlayerRef = null
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (isBuffering) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp),
+                strokeWidth = 2.dp,
+                color = Color.White
+            )
+        }
+
+        if (hasError) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text("Video unavailable", color = Color.White, fontSize = 10.sp)
+            }
+        }
+
+        if (!isPlaying && !isBuffering && !hasError) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Play",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
             }
         }
     }
