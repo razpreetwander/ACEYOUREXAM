@@ -250,8 +250,8 @@ fun PdfViewerDialog(
                                         .padding(end = 4.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color(0xFFEF4444).copy(alpha = 0.15f))
-                                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                                Sommers = Alignment.Center
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
