@@ -96,7 +96,8 @@ data class TestItem(
     val allowCash: Boolean = true,
     val allowDiamonds: Boolean = true,
     val pdfUrl: String = "",
-    val isPdf: Boolean = pdfUrl.isNotBlank() || type.equals("Study Notes", ignoreCase = true)
+    val isPdf: Boolean = pdfUrl.isNotBlank() || type.equals("Study Notes", ignoreCase = true),
+    val isDownloadable: Boolean = true
 ) {
     val marksPerCorrectFormatted: String
         get() = try { if (marksPerCorrect % 1.0 == 0.0) marksPerCorrect.toInt().toString() else String.format(Locale.US, "%.2f", marksPerCorrect).trimEnd('0').trimEnd('.') } catch (_: Exception) { "1" }
@@ -251,6 +252,7 @@ fun ExamTestsListScreen(
     val revokedFolderIds by repository?.revokedFolderIds?.collectAsState() ?: remember { mutableStateOf(emptySet()) }
     val accessExpiryTimestamps by repository?.accessExpiryTimestamps?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
     val latestUserDocSnapshot by repository?.latestUserDocSnapshot?.collectAsState() ?: remember { mutableStateOf(null) }
+    var activePdfViewerTest by remember { mutableStateOf<TestItem?>(null) }
 
     val rootExamNode = remember(cleanInitialExam, allNodes, isRootExplorer, isSubjectMode) {
         if (isRootExplorer) {
@@ -2441,11 +2443,21 @@ private fun TestsListView(
                     isPaused = isTestPaused,
                     isExpired = isTestExpired,
                     onLockedClick = { paidTestToUnlock = test },
-                    onUnlockPaidTest = { paidTestToUnlock = test }
+                    onUnlockPaidTest = { paidTestToUnlock = test },
+                    onOpenPdf = { activePdfViewerTest = it }
                 )
             }
         }
     }
+    }
+
+    if (activePdfViewerTest != null) {
+        com.example.ui.screens.pdf.PdfViewerDialog(
+            pdfUrl = activePdfViewerTest!!.pdfUrl,
+            title = activePdfViewerTest!!.title,
+            isDownloadable = activePdfViewerTest!!.isDownloadable,
+            onDismiss = { activePdfViewerTest = null }
+        )
     }
 }
 
@@ -2465,7 +2477,8 @@ fun TestCard(
     isPaused: Boolean = false,
     isExpired: Boolean = false,
     onLockedClick: (() -> Unit)? = null,
-    onUnlockPaidTest: (() -> Unit)? = null
+    onUnlockPaidTest: (() -> Unit)? = null,
+    onOpenPdf: ((TestItem) -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? android.app.Activity
@@ -2496,13 +2509,17 @@ fun TestCard(
                 if (isLocked) {
                     onUnlockPaidTest?.invoke() ?: onLockedClick?.invoke() ?: onClick()
                 } else if ((test.isPdf || test.pdfUrl.isNotBlank()) && test.pdfUrl.isNotBlank()) {
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(test.pdfUrl)).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    if (onOpenPdf != null) {
+                        onOpenPdf(test)
+                    } else {
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(test.pdfUrl)).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            onClick()
                         }
-                        context.startActivity(intent)
-                    } catch (_: Exception) {
-                        onClick()
                     }
                 } else if (isPaused) {
                     onResumeTest?.invoke() ?: onClick()
@@ -2870,13 +2887,17 @@ fun TestCard(
                             .padding(bottom = 3.dp)
                             .clickable {
                                 if (test.pdfUrl.isNotBlank()) {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(test.pdfUrl)).apply {
-                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    if (onOpenPdf != null) {
+                                        onOpenPdf(test)
+                                    } else {
+                                        try {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(test.pdfUrl)).apply {
+                                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                            }
+                                            context.startActivity(intent)
+                                        } catch (_: Exception) {
+                                            onClick()
                                         }
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {
-                                        onClick()
                                     }
                                 } else {
                                     onClick()

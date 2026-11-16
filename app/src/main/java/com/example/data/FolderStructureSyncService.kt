@@ -2404,7 +2404,8 @@ object FolderStructureSyncService {
             allowCash = allowCashResolved,
             allowDiamonds = allowDiamondsResolved,
             pdfUrl = rawPdfUrl,
-            isPdf = isPdfExplicit
+            isPdf = isPdfExplicit,
+            isDownloadable = doc.getBoolean("isDownloadable") ?: true
         )
     }
 }
