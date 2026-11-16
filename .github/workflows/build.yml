@@ -2,7 +2,7 @@ name: Build Android APK & AAB
 
 on:
   push:
-    branches: [ "main", "feature/**" ]
+    branches: [ "main", "feature/**", "test" ]
   workflow_dispatch:
 
 permissions:
