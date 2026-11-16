@@ -3134,18 +3134,22 @@ private fun TestResultReviewScreen(
                                 )
 
                                 // Solution Media / Clip (3D Cube Clip / Diagram)
-                                if (q.explanationImageUrl.isNotBlank()) {
+                                val solMediaUrl = q.explanationImageUrl.ifBlank {
+                                    if (isVideoMediaUrl(q.imageUrl)) q.imageUrl else ""
+                                }
+                                if (solMediaUrl.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(8.dp))
+                                    val isSolVideo = isVideoMediaUrl(solMediaUrl)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
-                                            Icons.Default.Image,
+                                            imageVector = if (isSolVideo) Icons.Default.PlayArrow else Icons.Default.Image,
                                             contentDescription = null,
                                             tint = AceGreen,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "Solution Media / 3D Clip (Tap to Zoom):",
+                                            text = if (isSolVideo) "Solution Video / 3D Clip (Tap to Play):" else "Solution Media (Tap to Zoom):",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 11.sp,
                                             color = AceGreenDark
@@ -3153,10 +3157,10 @@ private fun TestResultReviewScreen(
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     UniversalQuestionImage(
-                                        imageUrl = q.explanationImageUrl,
+                                        imageUrl = solMediaUrl,
                                         contentDescription = "Solution Media",
                                         modifier = Modifier.fillMaxWidth(),
-                                        minHeight = 120.dp,
+                                        minHeight = 140.dp,
                                         maxHeight = 260.dp
                                     )
                                 }

@@ -101,8 +101,14 @@ fun isVideoMediaUrl(url: String?): Boolean {
             clean.endsWith(".3gp") ||
             clean.contains(".mp4?") ||
             clean.contains(".webm?") ||
+            clean.contains(".mkv?") ||
+            clean.contains(".mov?") ||
+            clean.contains(".3gp?") ||
             clean.contains("/video/upload/") ||
-            clean.contains("/video/")
+            clean.contains("/video/") ||
+            clean.contains("resource_type=video") ||
+            clean.contains("content_type=video") ||
+            clean.contains("video_url")
 }
 
 /**
@@ -221,12 +227,40 @@ fun UniversalQuestionImage(
                         contentAlignment = Alignment.Center
                     ) {
                         // Poster image layer (always loads first so screen is never blank)
-                        AsyncImage(
-                            model = posterUrl,
-                            contentDescription = "Video Poster",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        if (posterUrl != cleanUrl || !isVideoMediaUrl(posterUrl)) {
+                            AsyncImage(
+                                model = posterUrl,
+                                contentDescription = "Video Poster",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFF1E293B)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Solution Video Clip",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
 
                         if (isPlayingInline) {
                             // Active inline player

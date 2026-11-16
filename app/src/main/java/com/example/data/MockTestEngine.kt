@@ -1792,6 +1792,10 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 ?: qObj["questionImageUrl"]
                 ?: qObj["image"]
                 ?: qObj["questionImage"]
+                ?: qObj["videoUrl"]
+                ?: qObj["questionVideoUrl"]
+                ?: qObj["questionVideo"]
+                ?: qObj["clipUrl"]
                 ?: qObj["img"]
                 ?: qObj["pic"]
                 ?: qObj["photo"]
@@ -1833,6 +1837,20 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         val explanationImageUrl = (
             qObj["explanationImageUrl"]
                 ?: qObj["solutionImageUrl"]
+                ?: qObj["explanationVideoUrl"]
+                ?: qObj["solutionVideoUrl"]
+                ?: qObj["videoUrl"]
+                ?: qObj["solutionVideo"]
+                ?: qObj["explanationVideo"]
+                ?: qObj["video"]
+                ?: qObj["clipUrl"]
+                ?: qObj["solutionClipUrl"]
+                ?: qObj["explanationClipUrl"]
+                ?: qObj["animationUrl"]
+                ?: qObj["solutionAnimationUrl"]
+                ?: qObj["mediaUrl"]
+                ?: qObj["solutionMediaUrl"]
+                ?: qObj["explanationMediaUrl"]
                 ?: qObj["explanationImage"]
                 ?: qObj["solutionImage"]
                 ?: qObj["expImage"]
@@ -1884,8 +1902,48 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             }
 
             val qId = qJson.optString("id", "q${i + 1}")
-            val qImg = qJson.optString("imageUrl", qJson.optString("questionImageUrl", qJson.optString("image", "")))
-            val expImg = qJson.optString("explanationImageUrl", qJson.optString("solutionImageUrl", qJson.optString("explanationImage", "")))
+            val qImg = qJson.optString("imageUrl",
+                qJson.optString("questionImageUrl",
+                    qJson.optString("image",
+                        qJson.optString("videoUrl",
+                            qJson.optString("questionVideoUrl",
+                                qJson.optString("clipUrl", "")
+                            )
+                        )
+                    )
+                )
+            )
+            val expImg = qJson.optString("explanationImageUrl",
+                qJson.optString("solutionImageUrl",
+                    qJson.optString("explanationVideoUrl",
+                        qJson.optString("solutionVideoUrl",
+                            qJson.optString("videoUrl",
+                                qJson.optString("solutionVideo",
+                                    qJson.optString("explanationVideo",
+                                        qJson.optString("video",
+                                            qJson.optString("clipUrl",
+                                                qJson.optString("solutionClipUrl",
+                                                    qJson.optString("explanationClipUrl",
+                                                        qJson.optString("mediaUrl",
+                                                            qJson.optString("solutionMediaUrl",
+                                                                qJson.optString("explanationMediaUrl",
+                                                                    qJson.optString("explanationImage",
+                                                                        qJson.optString("solutionImage", "")
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
             val optImgArr = qJson.optJSONArray("optionImages") ?: qJson.optJSONArray("optionImageUrls")
             val optImgs = mutableListOf<String>()
             if (optImgArr != null) {
