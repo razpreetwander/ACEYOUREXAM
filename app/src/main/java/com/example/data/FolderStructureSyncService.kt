@@ -32,6 +32,9 @@ object FolderStructureSyncService {
     var liveDeletedRegistryIds: Set<String> = emptySet()
 
     @Volatile
+    var liveDeletedCanonPaths: Set<String> = emptySet()
+
+    @Volatile
     var inMemoryTestDocs: List<DocumentSnapshot> = emptyList()
 
     private val _cachedApprovedTestItems = kotlinx.coroutines.flow.MutableStateFlow<List<TestItem>>(emptyList())
@@ -239,7 +242,39 @@ object FolderStructureSyncService {
         val status = (doc.getString("status") ?: "ACTIVE")
             .trim()
             .uppercase(Locale.ROOT)
-        return isDeleted || status == "DELETED"
+        if (isDeleted || status == "DELETED") return true
+
+        val docId = doc.id.trim().lowercase(Locale.ROOT)
+        if (docId.isNotBlank() && !isGenericLeafOrFormatSlug(docId) && docId in liveDeletedRegistryIds) {
+            return true
+        }
+        val rawPath = (doc.getString("fullPath") ?: doc.getString("displayPath") ?: doc.getString("folderPath") ?: doc.getString("name") ?: "").trim()
+        if (rawPath.isNotBlank()) {
+            val canon = canonicalizeFolderPath(rawPath)
+            if (canon.isNotBlank()) {
+                val segs = canon.split("/").map { cleanSlug(it) }.filter { it.isNotBlank() }
+                for (s in segs) {
+                    if (!isGenericLeafOrFormatSlug(s) && (s in liveDeletedRegistryIds || s.lowercase(Locale.ROOT) in liveDeletedRegistryIds)) {
+                        return true
+                    }
+                }
+                for (del in liveDeletedCanonPaths) {
+                    if (del.isNotBlank() && (canon == del || canon.startsWith("$del/"))) {
+                        return true
+                    }
+                }
+            }
+        }
+        val name = (doc.getString("name") ?: doc.getString("title") ?: "").trim()
+        if (name.isNotBlank()) {
+            val nameSlug = cleanSlug(name)
+            if (nameSlug.isNotBlank() && !isGenericLeafOrFormatSlug(nameSlug) &&
+                (nameSlug in liveDeletedRegistryIds || nameSlug.lowercase(Locale.ROOT) in liveDeletedRegistryIds)
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     /**
@@ -1348,6 +1383,11 @@ object FolderStructureSyncService {
             for (item in currentItems) {
                 val tid = item.id.trim()
                 if (tid.isNotBlank() && (tid in liveDeletedRegistryIds || tid.lowercase(Locale.ROOT) in liveDeletedRegistryIds)) continue
+                val fPath = item.folderPath.trim()
+                if (fPath.isNotBlank()) {
+                    val c = canonicalizeFolderPath(fPath)
+                    if (c.isNotBlank() && liveDeletedCanonPaths.any { c == it || c.startsWith("$it/") }) continue
+                }
                 if (doesCachedTestBelongToFolder(
                         item = item,
                         targetFullPath = normTargetPath,
@@ -1768,6 +1808,34 @@ object FolderStructureSyncService {
         val altId = (doc.getString("testId") ?: doc.getString("originalDocId") ?: doc.getString("id") ?: "").trim()
         if (altId.isNotBlank()) {
             if (altId in liveDeletedRegistryIds || altId.lowercase(Locale.ROOT) in liveDeletedRegistryIds) return false
+        }
+
+        // Check if the test's folder path or any parent folder is deleted
+        val rawFolderPath = (doc.getString("folderPath") ?: doc.getString("displayPath") ?: doc.getString("fullPath") ?: "").trim()
+        if (rawFolderPath.isNotBlank()) {
+            val testCanon = canonicalizeFolderPath(rawFolderPath)
+            if (testCanon.isNotBlank()) {
+                val segs = testCanon.split("/").map { cleanSlug(it) }.filter { it.isNotBlank() }
+                for (s in segs) {
+                    if (!isGenericLeafOrFormatSlug(s) && (s in liveDeletedRegistryIds || s.lowercase(Locale.ROOT) in liveDeletedRegistryIds)) {
+                        return false
+                    }
+                }
+                for (del in liveDeletedCanonPaths) {
+                    if (del.isNotBlank() && (testCanon == del || testCanon.startsWith("$del/"))) {
+                        return false
+                    }
+                }
+            }
+        }
+        val examName = (doc.getString("examName") ?: doc.getString("subExam") ?: doc.getString("category") ?: "").trim()
+        if (examName.isNotBlank()) {
+            val examSlug = cleanSlug(examName)
+            if (examSlug.isNotBlank() && !isGenericLeafOrFormatSlug(examSlug) &&
+                (examSlug in liveDeletedRegistryIds || examSlug.lowercase(Locale.ROOT) in liveDeletedRegistryIds)
+            ) {
+                return false
+            }
         }
 
         val isDeleted = doc.getBoolean("isDeleted") == true ||

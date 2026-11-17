@@ -4151,6 +4151,28 @@ class AppRepository(private val context: Context) {
     private var explicitDeletedFolderCanonPaths = emptySet<String>()
     private var explicitDeletedFolderIds = emptySet<String>()
 
+    private var _deletedItemsRegistryIds = HashSet<String>()
+    private var _deletedItemsRegistryCanons = HashSet<String>()
+    private var _recycleBinDeletedIds = HashSet<String>()
+    private var _recycleBinDeletedCanons = HashSet<String>()
+
+    private fun updateLiveDeletedSets() {
+        val allIds = HashSet<String>().apply {
+            addAll(_deletedItemsRegistryIds)
+            addAll(_recycleBinDeletedIds)
+            addAll(explicitDeletedFolderIds)
+        }
+        val allCanons = HashSet<String>().apply {
+            addAll(_deletedItemsRegistryCanons)
+            addAll(_recycleBinDeletedCanons)
+            addAll(explicitDeletedFolderCanonPaths)
+            deletedFolderCanonPathsBySource.values.forEach { addAll(it) }
+        }
+        _deletedItemsRegistrySet.value = allIds
+        FolderStructureSyncService.liveDeletedRegistryIds = allIds
+        FolderStructureSyncService.liveDeletedCanonPaths = allCanons
+    }
+
     private val _deletedItemsRegistrySet = MutableStateFlow<Set<String>>(emptySet())
     val deletedItemsRegistrySet: StateFlow<Set<String>> = _deletedItemsRegistrySet.asStateFlow()
 
@@ -5628,6 +5650,12 @@ class AppRepository(private val context: Context) {
         if (cleanNodeId.isNotBlank() && !FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanNodeId) && cleanNodeId in allDeletedIds) {
             return true
         }
+        val segs = canonPath.split("/").map { cleanSlug(it) }.filter { it.isNotBlank() }
+        for (s in segs) {
+            if (!FolderStructureSyncService.isGenericLeafOrFormatSlug(s) && s in allDeletedIds) {
+                return true
+            }
+        }
         if (canonPath.isBlank()) return false
         for (delCanon in allDeletedCanonPaths) {
             if (delCanon.isBlank()) continue
@@ -5660,6 +5688,8 @@ class AppRepository(private val context: Context) {
         val allDeletedCanonPaths = HashSet<String>().apply {
             addAll(explicitDeletedFolderCanonPaths)
             deletedFolderCanonPathsBySource.values.forEach { addAll(it) }
+            addAll(_deletedItemsRegistryCanons)
+            addAll(_recycleBinDeletedCanons)
             _deletedItemsRegistrySet.value.forEach {
                 val canon = FolderStructureSyncService.canonicalizeFolderPath(it)
                 if (canon.isNotBlank()) add(canon)
@@ -5667,6 +5697,7 @@ class AppRepository(private val context: Context) {
         }
         val allDeletedIds = HashSet<String>(explicitDeletedFolderIds).apply {
             addAll(_deletedItemsRegistrySet.value.map { it.lowercase(java.util.Locale.ROOT) })
+            addAll(_recycleBinDeletedIds.map { it.lowercase(java.util.Locale.ROOT) })
         }
 
         // 0. Discover known SUBJECT_WISE root folders vs explicit GOVERNMENT_COMPETITIVE root folders
@@ -6862,8 +6893,15 @@ class AppRepository(private val context: Context) {
                     val eName = (eDoc.getString("name") ?: eDoc.getString("title") ?: eDoc.id).trim()
                     val eFullPath = if (eName.isNotBlank()) normalizeFolderPath("$rootCat / $eName") else ""
                     val eCanon = FolderStructureSyncService.canonicalizeFolderPath(eFullPath)
+                    val eSlug = cleanSlug(eName)
+                    val eDocIdLower = eDoc.id.trim().lowercase(java.util.Locale.ROOT)
 
-                    if (FolderStructureSyncService.isFolderDocDeleted(eDoc) || eName.isBlank()) {
+                    val isExplicitlyDeleted = FolderStructureSyncService.isFolderDocDeleted(eDoc) ||
+                        eDocIdLower in FolderStructureSyncService.liveDeletedRegistryIds ||
+                        (eSlug.isNotBlank() && !FolderStructureSyncService.isGenericLeafOrFormatSlug(eSlug) && eSlug in FolderStructureSyncService.liveDeletedRegistryIds) ||
+                        (eCanon.isNotBlank() && FolderStructureSyncService.liveDeletedCanonPaths.any { eCanon == it || eCanon.startsWith("$it/") })
+
+                    if (isExplicitlyDeleted || eName.isBlank()) {
                         if (eCanon.isNotBlank()) deletedExamCanons.add(eCanon)
                         purgeDescendantListenersAndNodes("$catDocId::${eDoc.id}")
                         continue
@@ -6926,7 +6964,16 @@ class AppRepository(private val context: Context) {
             val rawFullPath = (catDoc.getString("fullPath") ?: catDoc.getString("displayPath") ?: catDoc.getString("folderPath") ?: "").trim()
             val rawParentPath = (catDoc.getString("parentPath") ?: catDoc.getString("parentDisplayPath") ?: "").trim()
 
-            if (FolderStructureSyncService.isFolderDocDeleted(catDoc)) {
+            val catSlug = cleanSlug(catName)
+            val catDocIdLower = catDoc.id.trim().lowercase(java.util.Locale.ROOT)
+            val isExplicitlyDeleted = FolderStructureSyncService.isFolderDocDeleted(catDoc) ||
+                (catDoc.id !in protectedCatIds && (
+                    catDocIdLower in FolderStructureSyncService.liveDeletedRegistryIds ||
+                    (catSlug.isNotBlank() && !FolderStructureSyncService.isGenericLeafOrFormatSlug(catSlug) && catSlug in FolderStructureSyncService.liveDeletedRegistryIds) ||
+                    (catName.lowercase(java.util.Locale.ROOT) in FolderStructureSyncService.liveDeletedRegistryIds)
+                ))
+
+            if (isExplicitlyDeleted) {
                 val canon = FolderStructureSyncService.canonicalizeFolderPath(rawFullPath.ifBlank { catName })
                 if (canon.isNotBlank()) deletedCatCanons.add(canon)
                 continue
@@ -7220,44 +7267,121 @@ class AppRepository(private val context: Context) {
     }
 
     private fun processDeletedItemsSnapshotInternal(snap: com.google.firebase.firestore.QuerySnapshot) {
-        val deletedSet = HashSet<String>()
+        val deletedIds = HashSet<String>()
+        val deletedCanons = HashSet<String>()
         for (doc in snap.documents) {
             val isDeleted = doc.getBoolean("isDeleted") ?: true
             val status = doc.getString("status")?.trim()?.uppercase(java.util.Locale.ROOT) ?: "DELETED"
             if (isDeleted || status == "DELETED" || status == "REJECTED") {
                 val dId = doc.id.trim()
                 if (dId.isNotBlank()) {
-                    deletedSet.add(dId)
-                    deletedSet.add(dId.lowercase(java.util.Locale.ROOT))
+                    deletedIds.add(dId)
+                    deletedIds.add(dId.lowercase(java.util.Locale.ROOT))
                 }
                 doc.getString("id")?.trim()?.let {
                     if (it.isNotBlank()) {
-                        deletedSet.add(it)
-                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                        deletedIds.add(it)
+                        deletedIds.add(it.lowercase(java.util.Locale.ROOT))
                     }
                 }
                 doc.getString("itemId")?.trim()?.let {
                     if (it.isNotBlank()) {
-                        deletedSet.add(it)
-                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                        deletedIds.add(it)
+                        deletedIds.add(it.lowercase(java.util.Locale.ROOT))
                     }
                 }
                 doc.getString("testId")?.trim()?.let {
                     if (it.isNotBlank()) {
-                        deletedSet.add(it)
-                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                        deletedIds.add(it)
+                        deletedIds.add(it.lowercase(java.util.Locale.ROOT))
                     }
                 }
                 doc.getString("submissionId")?.trim()?.let {
                     if (it.isNotBlank()) {
-                        deletedSet.add(it)
-                        deletedSet.add(it.lowercase(java.util.Locale.ROOT))
+                        deletedIds.add(it)
+                        deletedIds.add(it.lowercase(java.util.Locale.ROOT))
+                    }
+                }
+                val title = (doc.getString("title") ?: doc.getString("name") ?: "").trim()
+                if (title.isNotBlank()) {
+                    val slug = cleanSlug(title)
+                    if (slug.isNotBlank() && !FolderStructureSyncService.isGenericLeafOrFormatSlug(slug)) {
+                        deletedIds.add(slug)
+                        deletedIds.add(title.lowercase(java.util.Locale.ROOT))
+                    }
+                }
+                val rawPaths = listOfNotNull(
+                    doc.getString("displayPath"),
+                    doc.getString("fullPath"),
+                    doc.getString("folderPath")
+                )
+                for (p in rawPaths) {
+                    val canon = FolderStructureSyncService.canonicalizeFolderPath(p)
+                    if (canon.isNotBlank()) {
+                        deletedCanons.add(canon)
                     }
                 }
             }
         }
-        _deletedItemsRegistrySet.value = deletedSet
-        FolderStructureSyncService.liveDeletedRegistryIds = deletedSet
+        _deletedItemsRegistryIds = deletedIds
+        _deletedItemsRegistryCanons = deletedCanons
+        updateLiveDeletedSets()
+    }
+
+    private fun processRecycleBinSnapshotInternal(snap: com.google.firebase.firestore.QuerySnapshot) {
+        val deletedIds = HashSet<String>()
+        val deletedCanons = HashSet<String>()
+
+        for (doc in snap.documents) {
+            val isRestored = doc.getBoolean("isRestored") == true
+            if (isRestored) continue
+
+            val docId = doc.id.trim()
+            if (docId.isNotBlank()) {
+                deletedIds.add(docId)
+                deletedIds.add(docId.lowercase(java.util.Locale.ROOT))
+            }
+            val altId = (doc.getString("id") ?: doc.getString("itemId") ?: doc.getString("testId") ?: "").trim()
+            if (altId.isNotBlank()) {
+                deletedIds.add(altId)
+                deletedIds.add(altId.lowercase(java.util.Locale.ROOT))
+            }
+
+            val title = (doc.getString("title") ?: doc.getString("name") ?: "").trim()
+            if (title.isNotBlank()) {
+                val slug = cleanSlug(title)
+                if (slug.isNotBlank() && !FolderStructureSyncService.isGenericLeafOrFormatSlug(slug)) {
+                    deletedIds.add(slug)
+                    deletedIds.add(title.lowercase(java.util.Locale.ROOT))
+                }
+            }
+
+            val rawPaths = listOfNotNull(
+                doc.getString("displayPath"),
+                doc.getString("fullPath"),
+                doc.getString("folderPath"),
+                doc.getString("originalFirestorePath")
+            )
+            for (p in rawPaths) {
+                val canon = FolderStructureSyncService.canonicalizeFolderPath(p)
+                if (canon.isNotBlank()) {
+                    deletedCanons.add(canon)
+                }
+            }
+
+            val childIds = (doc.get("childItemIds") as? List<*>) ?: emptyList<Any>()
+            for (c in childIds) {
+                val cId = c?.toString()?.trim() ?: ""
+                if (cId.isNotBlank()) {
+                    deletedIds.add(cId)
+                    deletedIds.add(cId.lowercase(java.util.Locale.ROOT))
+                }
+            }
+        }
+
+        _recycleBinDeletedIds = deletedIds
+        _recycleBinDeletedCanons = deletedCanons
+        updateLiveDeletedSets()
     }
 
     private val pendingSyncCallbacks = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
@@ -7378,6 +7502,16 @@ class AppRepository(private val context: Context) {
                     if (deletedSnap != null) processDeletedItemsSnapshotInternal(deletedSnap)
                 } catch (e: Exception) {
                     android.util.Log.w("AppRepository", "Error fetching deleted_items_registry: ${e.message}")
+                }
+
+                // 7b. Recycle Bin: recycle_bin
+                try {
+                    val rbSnap = com.google.android.gms.tasks.Tasks.await(
+                        db.collection("recycle_bin").get(com.google.firebase.firestore.Source.SERVER)
+                    )
+                    if (rbSnap != null) processRecycleBinSnapshotInternal(rbSnap)
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error fetching recycle_bin: ${e.message}")
                 }
 
                 // 8. Categories collection
@@ -7607,11 +7741,27 @@ class AppRepository(private val context: Context) {
                         repoScope.launch(Dispatchers.Default) {
                             processDeletedItemsSnapshotInternal(snap)
                             rebuildInMemoryTestsAndEmit()
+                            combineAndEmitFileSystem()
                         }
                     }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AppRepository", "Error listening to deleted_items_registry: ${e.message}")
+            }
+
+            // 7b. Attach real-time listener to `recycle_bin` for instant hiding / restoring of soft-deleted items (processed on background thread)
+            try {
+                db.collection("recycle_bin").addSnapshotListener { snap, err ->
+                    if (err == null && snap != null) {
+                        repoScope.launch(Dispatchers.Default) {
+                            processRecycleBinSnapshotInternal(snap)
+                            rebuildInMemoryTestsAndEmit()
+                            combineAndEmitFileSystem()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppRepository", "Error listening to recycle_bin: ${e.message}")
             }
 
             // 8. Also listen to `admin_sync_registry/live_sync_signal` for broadcast sync triggers
@@ -9635,9 +9785,16 @@ class AppRepository(private val context: Context) {
                     _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
                 }
                 if (cachedBundle.fileSystemNodes.isNotEmpty()) {
-                    _fileSystemNodes.value = cachedBundle.fileSystemNodes
-                    updateActiveExamCategories(cachedBundle.fileSystemNodes, _selectedGoalCategory.value)
-                    updateActiveSubjectCategories(cachedBundle.fileSystemNodes)
+                    val delIds = cachedBundle.deletedItems
+                    val filteredNodes = cachedBundle.fileSystemNodes.filterNot { n ->
+                        val cleanId = n.id.trim().lowercase(java.util.Locale.ROOT)
+                        val cleanTitle = cleanSlug(n.title)
+                        (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanId) && cleanId in delIds) ||
+                            (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanTitle) && cleanTitle in delIds)
+                    }
+                    _fileSystemNodes.value = filteredNodes
+                    updateActiveExamCategories(filteredNodes, _selectedGoalCategory.value)
+                    updateActiveSubjectCategories(filteredNodes)
                 }
                 if (cachedBundle.approvedTests.isNotEmpty()) {
                     FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
