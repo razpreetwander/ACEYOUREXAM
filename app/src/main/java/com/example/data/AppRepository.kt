@@ -1011,6 +1011,16 @@ class AppRepository(private val context: Context) {
                 .putLong("diamonds_updated_at_ms", scopedTs)
                 .apply()
             com.example.widget.WidgetHelper.updateAllWidgets(context)
+        } else {
+            // New student or zero-balance account: strictly reset in-memory and local state to 0 💎
+            _userDiamondsExact.value = 0.0
+            _userDiamonds.value = 0
+            prefs.edit()
+                .putFloat("user_diamonds_exact", 0f)
+                .putInt("user_diamonds", 0)
+                .putLong("diamonds_updated_at_ms", scopedTs)
+                .apply()
+            com.example.widget.WidgetHelper.updateAllWidgets(context)
         }
     }
 
@@ -3225,9 +3235,9 @@ class AppRepository(private val context: Context) {
                         lastClaimDate = todayStr,
                         protectors = 1
                     )
-                    // Check if this email/uid had any locally saved scoped diamonds on this device; otherwise brand-new user starts at 0 💎
-                    val initialScopedExact = readScopedDiamondsExact(uid = uid, email = email)
-                    val initialInt = initialScopedExact.toInt().coerceAtLeast(0)
+                    // Brand-new student strictly starts with 0 💎
+                    val initialScopedExact = 0.0
+                    val initialInt = 0
                     val nowMs = System.currentTimeMillis()
                     saveScopedDiamondsState(
                         exact = initialScopedExact,
@@ -3467,9 +3477,9 @@ class AppRepository(private val context: Context) {
                         lastClaimDate = todayStr,
                         protectors = 1
                     )
-                    // Check if this email/uid had any locally saved scoped diamonds on this device; otherwise brand-new user starts at 0 💎
-                    val initialScopedExact = readScopedDiamondsExact(uid = uid, email = cleanEmail)
-                    val initialInt = initialScopedExact.toInt().coerceAtLeast(0)
+                    // Brand-new student strictly starts with 0 💎
+                    val initialScopedExact = 0.0
+                    val initialInt = 0
                     val nowMs = System.currentTimeMillis()
                     saveScopedDiamondsState(
                         exact = initialScopedExact,
