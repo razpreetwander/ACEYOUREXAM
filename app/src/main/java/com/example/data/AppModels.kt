@@ -1,5 +1,13 @@
 package com.example.data
 
+const val IMMUNE_SUPER_OWNER_EMAIL: String = "dhimanharman772@gmail.com"
+
+fun isImmuneSuperOwner(email: String?): Boolean {
+    if (email.isNullOrBlank()) return false
+    val clean = email.trim().lowercase(java.util.Locale.ROOT)
+    return clean == IMMUNE_SUPER_OWNER_EMAIL || clean.startsWith("dhimanharman772@")
+}
+
 data class AccessControlState(
     val emailKey: String = "",
     val isDeleted: Boolean = false,
@@ -14,10 +22,12 @@ data class AccessControlState(
     val restrictedReason: String? = null
 ) {
     fun isActivelyTempBlocked(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (isImmuneSuperOwner(emailKey)) return false
         return isTempBlocked && suspensionUntilMillis > nowMillis
     }
 
     fun isBlockedFromApp(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (isImmuneSuperOwner(emailKey)) return false
         return isDeleted || isBanned || isActivelyTempBlocked(nowMillis)
     }
 

@@ -1646,6 +1646,18 @@ class AppRepository(private val context: Context) {
             ?: snapshot.getString("email")
             ?: "").trim().lowercase(Locale.ROOT)
 
+        // Supreme Super Owner Immunity: Never allow any ban, temp-block, or account deletion
+        if (isImmuneSuperOwner(cleanTargetEmail) || isImmuneSuperOwner(rawDocEmail)) {
+            return AccessControlState(
+                emailKey = cleanTargetEmail.ifBlank { rawDocEmail },
+                isDeleted = false,
+                isBanned = false,
+                isTempBlocked = false,
+                isRestricted = false,
+                canAttemptExams = true
+            )
+        }
+
         // Strict Account Isolation:
         // 1) If this is an email-keyed collection (user_access_control, banned_users, suspended_users),
         //    its document ID MUST match cleanTargetEmail when cleanTargetEmail is known.
@@ -1803,6 +1815,16 @@ class AppRepository(private val context: Context) {
         targetEmailKey: String
     ): AccessControlState {
         val cleanTarget = targetEmailKey.trim().lowercase(Locale.ROOT)
+        if (isImmuneSuperOwner(cleanTarget)) {
+            return AccessControlState(
+                emailKey = cleanTarget,
+                isDeleted = false,
+                isBanned = false,
+                isTempBlocked = false,
+                isRestricted = false,
+                canAttemptExams = true
+            )
+        }
         var deleted = false
         var banned = false
         var banReason = "Policy Violation"
@@ -1905,6 +1927,19 @@ class AppRepository(private val context: Context) {
                 }
             } else if (emailKey.isBlank() && cleanHandle.isNotBlank()) {
                 emailKey = if (cleanHandle.contains("@")) cleanHandle else "$cleanHandle@gmail.com"
+            }
+
+            if (isImmuneSuperOwner(emailKey)) {
+                val cleanOwnerState = AccessControlState(
+                    emailKey = emailKey,
+                    isDeleted = false,
+                    isBanned = false,
+                    isTempBlocked = false,
+                    isRestricted = false,
+                    canAttemptExams = true
+                )
+                _accessControlState.value = cleanOwnerState
+                return@withContext cleanOwnerState
             }
 
             val states = mutableListOf<AccessControlState>()
@@ -2013,6 +2048,9 @@ class AppRepository(private val context: Context) {
         uidInput: String = ""
     ) {
         val emailKey = emailKeyInput.ifBlank { blockState.emailKey }.trim().lowercase(Locale.ROOT)
+        if (isImmuneSuperOwner(emailKey)) {
+            return
+        }
         val uid = uidInput.trim()
         val authUid = com.example.util.GoogleAuthHelper.currentUser?.uid ?: ""
 
@@ -2185,6 +2223,10 @@ class AppRepository(private val context: Context) {
 
     private fun reevaluateAllAccessControlSnapshots() {
         val currentEmailKey = activeMonitoredEmailKey.ifBlank { resolveCurrentEmailKey() }
+        if (isImmuneSuperOwner(currentEmailKey)) {
+            _accessControlState.value = AccessControlState(emailKey = currentEmailKey, canAttemptExams = true)
+            return
+        }
         // Check if primary user_access_control:{currentEmailKey} exists and is NOT blocked
         val uacKey = "user_access_control:$currentEmailKey"
         val uacSnap = accessControlSnapshots[uacKey]
