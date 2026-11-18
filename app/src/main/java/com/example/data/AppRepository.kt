@@ -1156,6 +1156,22 @@ class AppRepository(private val context: Context) {
         return true
     }
 
+    fun addDiamonds(amount: Int): Boolean {
+        if (amount <= 0) return true
+        val nowMs = System.currentTimeMillis()
+        lastLocalDiamondMutationMs = nowMs
+        val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
+        val newExact = baseExact + amount.toDouble()
+        saveScopedDiamondsState(
+            exact = newExact,
+            updatedAtMs = nowMs,
+            spentToZero = false
+        )
+        syncUserDataToFirestore()
+        com.example.widget.WidgetHelper.updateAllWidgets(context)
+        return true
+    }
+
     // Advertisement Carousel Banners (Admin configurable / linkable)
     private val _adBanners = MutableStateFlow<List<AdBanner>>(loadInitialAdBanners())
     val adBanners: StateFlow<List<AdBanner>> = _adBanners.asStateFlow()

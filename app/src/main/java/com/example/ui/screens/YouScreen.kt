@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import com.example.util.PlayBillingManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -2757,6 +2758,18 @@ fun FullSettingsScreen(
                                 title = "Study Medium",
                                 subtitle = studyMedium,
                                 onClick = { showLanguageDialog = true }
+                            )
+                            HorizontalDivider(color = Color(0xFFF1F5F9))
+                            SettingsActionRow(
+                                icon = Icons.Default.Refresh,
+                                title = "Restore Purchases",
+                                subtitle = "Restore previously purchased test passes & diamonds",
+                                onClick = {
+                                    Toast.makeText(context, "Checking Google Play for previous purchases...", Toast.LENGTH_SHORT).show()
+                                    PlayBillingManager.restorePurchases { _, msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                }
                             )
                         }
 

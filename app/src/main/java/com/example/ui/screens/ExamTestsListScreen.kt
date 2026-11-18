@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import com.example.util.PlayBillingManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -3631,25 +3633,36 @@ fun BuyDiamondsStoreDialog(
             Button(
                 onClick = {
                     pendingPack = selectedPack
-                    launchAdminUpiPaymentIntent(
-                        context = context,
-                        upiLauncher = upiLauncher,
-                        adminUpiId = paymentConfig.adminUpiId,
-                        merchantName = paymentConfig.merchantName,
-                        priceInr = selectedPack.priceInr,
-                        itemTitle = "${selectedPack.diamonds} Diamonds (${selectedPack.label})",
-                        onFallbackDirectSuccess = {
-                            pendingPack = null
-                            onPackagePurchased(selectedPack)
+                    val act = context as? Activity
+                    if (act != null && PlayBillingManager.isConnected.value) {
+                        PlayBillingManager.launchDiamondPurchase(act, selectedPack) { success, msg ->
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                            if (success) {
+                                pendingPack = null
+                                onPackagePurchased(selectedPack)
+                            }
                         }
-                    )
+                    } else {
+                        launchAdminUpiPaymentIntent(
+                            context = context,
+                            upiLauncher = upiLauncher,
+                            adminUpiId = paymentConfig.adminUpiId,
+                            merchantName = paymentConfig.merchantName,
+                            priceInr = selectedPack.priceInr,
+                            itemTitle = "${selectedPack.diamonds} Diamonds (${selectedPack.label})",
+                            onFallbackDirectSuccess = {
+                                pendingPack = null
+                                onPackagePurchased(selectedPack)
+                            }
+                        )
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Buy Now • Pay ₹${selectedPack.priceInr} (Google Pay / UPI)",
+                    text = "Buy Now • Pay ₹${selectedPack.priceInr} (Google Play / UPI)",
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )

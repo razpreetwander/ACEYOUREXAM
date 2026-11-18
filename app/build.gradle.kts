@@ -98,6 +98,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation("androidx.lifecycle:lifecycle-process:2.8.4")
   implementation("com.unity3d.ads:unity-ads:4.12.2")
+  implementation("com.android.billingclient:billing-ktx:7.1.1")
   implementation(libs.androidx.navigation.compose)
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)

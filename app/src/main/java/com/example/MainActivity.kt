@@ -31,8 +31,8 @@ class MainActivity : ComponentActivity() {
     }
     enableEdgeToEdge()
     val repository = AppRepository(applicationContext)
-    appRepository = repository
     com.example.util.UnityAdManager.init(application)
+    com.example.util.PlayBillingManager.initialize(applicationContext, repository)
 
     // Configure global Coil ImageLoader for smooth GIF animations and video frame poster decoding
     try {
