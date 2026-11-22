@@ -591,8 +591,8 @@ data class AppVersionControlState(
         "💎 Improved Study Timer & Diamond Rewards",
         "🔒 Enhanced Paid Test Security & Faster Performance"
     ),
-    val updateUrl: String = "https://github.com/Hammu605/aceyourexam-releases/releases/latest",
-    val apkDirectUrl: String = "https://github.com/Hammu605/aceyourexam-releases/releases/download/latest/AceYourExam.apk"
+    val updateUrl: String = "https://play.google.com/store/apps/details?id=com.aistudio.aceyourexam.kqrzvw",
+    val apkDirectUrl: String = ""
 ) {
     val isCurrentVersionExplicitlyBlocked: Boolean
         get() = blockedVersions.any {
