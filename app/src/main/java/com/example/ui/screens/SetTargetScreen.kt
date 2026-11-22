@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import com.example.util.PlayBillingManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -86,30 +88,6 @@ fun SetTargetScreen(
         mutableStateOf(packages.getOrNull(1)?.id ?: packages.first().id)
     }
     val selectedPack = packages.firstOrNull { it.id == selectedPackId } ?: packages.first()
-    var pendingPack by remember { mutableStateOf<DiamondPackage?>(null) }
-
-    val upiLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val pack = pendingPack
-        if (pack != null && isUpiResultSuccessful(result.resultCode, result.data)) {
-            pendingPack = null
-            repository.creditPurchasedDiamonds(pack.diamonds, pack.id, pack.priceInr)
-            lastPurchasedDiamondsBanner = pack.diamonds
-            android.widget.Toast.makeText(
-                context,
-                "🎉 Payment Successful! +${pack.diamonds} 💎 Diamonds added to your wallet!",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
-        } else {
-            pendingPack = null
-            android.widget.Toast.makeText(
-                context,
-                "UPI payment was not completed or cancelled.",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
 
     var selectedMins by remember { mutableIntStateOf(dailyStudyTargetMinutes) }
     // false = Minutes (मिनट), true = Hours (घंटे)
@@ -591,33 +569,24 @@ fun SetTargetScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // Prominent 3D Buy Now Button via Google Pay / UPI
+                    // Prominent 3D Buy Now Button via Google Play (In-App Billing)
                     Tactile3DButton(
-                        text = "Buy Now • Pay ₹${selectedPack.priceInr} (Google Pay / UPI)",
+                        text = "Buy Now • Pay ₹${selectedPack.priceInr} (Google Play)",
                         onClick = {
-                            pendingPack = selectedPack
-                            launchAdminUpiPaymentIntent(
-                                context = context,
-                                upiLauncher = upiLauncher,
-                                adminUpiId = paymentConfig.adminUpiId,
-                                merchantName = paymentConfig.merchantName,
-                                priceInr = selectedPack.priceInr,
-                                itemTitle = "${selectedPack.diamonds} Diamonds (${selectedPack.label})",
-                                onFallbackDirectSuccess = {
-                                    pendingPack = null
-                                    repository.creditPurchasedDiamonds(
-                                        selectedPack.diamonds,
-                                        selectedPack.id,
-                                        selectedPack.priceInr
-                                    )
-                                    lastPurchasedDiamondsBanner = selectedPack.diamonds
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "🎉 Payment Successful! +${selectedPack.diamonds} 💎 Diamonds added to your wallet!",
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
+                            val act = context as? Activity
+                            if (act != null) {
+                                PlayBillingManager.launchDiamondPurchase(act, selectedPack) { success, msg ->
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                    if (success) {
+                                        repository.creditPurchasedDiamonds(
+                                            selectedPack.diamonds,
+                                            selectedPack.id,
+                                            selectedPack.priceInr
+                                        )
+                                        lastPurchasedDiamondsBanner = selectedPack.diamonds
+                                    }
                                 }
-                            )
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()

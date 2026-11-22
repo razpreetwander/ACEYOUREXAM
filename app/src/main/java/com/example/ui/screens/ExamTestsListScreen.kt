@@ -2073,6 +2073,10 @@ private fun TestsListView(
         DualUnlockItemDialog(
             itemTitle = dialogTitle,
             itemSubtitle = dialogSubtitle,
+            testId = test.id,
+            bundleTestIds = allBatchTestIds,
+            bundleFolderId = batchFolderId,
+            bundleFolderPath = batchFolderPath,
             isFolder = isBatchUnlock,
             priceInr = effectivePriceInr,
             diamondPrice = effectiveDiamondPrice,
@@ -2104,7 +2108,7 @@ private fun TestsListView(
             onOpenDiamondStore = {
                 showDiamondStoreSheet = true
             },
-            onUpiPaymentSuccess = { expMillis, pricePaid ->
+            onPlayBillingSuccess = { expMillis, pricePaid ->
                 repository?.unlockTestPurchase(
                     testId = test.id,
                     price = pricePaid,
@@ -2997,97 +3001,18 @@ private fun cleanSlug(raw: String): String {
 }
 
 /**
- * Builds the exact UPI payment URI (`upi://pay`) using `adminUpiId` and `merchantName` from `payment_config`.
- */
-fun buildUpiPaymentUri(
-    adminUpiId: String,
-    merchantName: String,
-    amountInr: Int,
-    note: String
-): Uri {
-    val txnId = "AYE${System.currentTimeMillis()}"
-    return Uri.parse("upi://pay").buildUpon()
-        .appendQueryParameter("pa", adminUpiId.trim())
-        .appendQueryParameter("pn", merchantName.trim().ifBlank { "AceYourExam" })
-        .appendQueryParameter("tr", txnId)
-        .appendQueryParameter("tn", note)
-        .appendQueryParameter("am", String.format(Locale.US, "%.2f", amountInr.toDouble()))
-        .appendQueryParameter("cu", "INR")
-        .build()
-}
-
-/**
- * Launches Android's UPI Payment Intent (`upi://pay`) using `adminUpiId` and `merchantName` from `payment_config`.
- * Prefers Google Pay (`com.google.android.apps.nbu.paisa.user`) if installed, with fallback chooser for PhonePe / Paytm / BHIM / any UPI app.
- */
-fun launchAdminUpiPaymentIntent(
-    context: android.content.Context,
-    upiLauncher: androidx.activity.result.ActivityResultLauncher<Intent>,
-    adminUpiId: String,
-    merchantName: String,
-    priceInr: Int,
-    itemTitle: String,
-    onFallbackDirectSuccess: () -> Unit = {}
-) {
-    val cleanUpi = adminUpiId.trim()
-    if (cleanUpi.isBlank()) {
-        android.widget.Toast.makeText(
-            context,
-            "Admin UPI ID is not configured in AdminX yet. Please set Admin UPI ID in AdminX first.",
-            android.widget.Toast.LENGTH_LONG
-        ).show()
-        return
-    }
-
-    val uri = buildUpiPaymentUri(
-        adminUpiId = cleanUpi,
-        merchantName = merchantName,
-        amountInr = priceInr,
-        note = "Unlock $itemTitle"
-    )
-
-    val gpayIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-        setPackage("com.google.android.apps.nbu.paisa.user")
-    }
-    try {
-        upiLauncher.launch(gpayIntent)
-    } catch (_: Exception) {
-        try {
-            val fallbackIntent = Intent(Intent.ACTION_VIEW, uri)
-            upiLauncher.launch(Intent.createChooser(fallbackIntent, "Pay ₹$priceInr via UPI App"))
-        } catch (_: Exception) {
-            android.widget.Toast.makeText(
-                context,
-                "No UPI payment app (Google Pay / PhonePe / Paytm) found on this device.",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-}
-
-fun isUpiResultSuccessful(resultCode: Int, data: Intent?): Boolean {
-    if (resultCode != android.app.Activity.RESULT_OK) return false
-    val responseStr = (data?.getStringExtra("response") ?: data?.getStringExtra("Status") ?: "").uppercase(Locale.ROOT)
-    if (responseStr.contains("FAILURE") || responseStr.contains("FAILED") || responseStr.contains("CANCEL") || responseStr.contains("SUBMITTED")) {
-        return false
-    }
-    if (responseStr.contains("STATUS=SUCCESS") || responseStr == "SUCCESS" || responseStr.contains("TXN_SUCCESS")) {
-        return true
-    }
-    return false
-}
-
-/**
  * Dual Unlock Dialog for both Locked Mock Tests and Locked Folders:
- * - Option A: Unlock Now with 💎 <diamondPrice> Diamonds
- *   - If student has enough diamonds (`studentDiamonds >= diamondPrice`), deducts diamonds & unlocks immediately.
- *   - If student does NOT have enough diamonds, automatically opens the 💎 Buy Diamonds Store Plans sheet.
- * - Option B: Buy Now • Pay ₹<price> via Google Pay / UPI
+ * - Option A: Unlock Now with 💎 <diamondPrice> Diamonds (for students using cosmetic/reward diamonds)
+ * - Option B: Buy Now • Pay ₹<price> in Rupees via Google Play In-App Billing (100% Play Store Compliant)
  */
 @Composable
 fun DualUnlockItemDialog(
     itemTitle: String,
     itemSubtitle: String,
+    testId: String = "",
+    bundleTestIds: List<String> = emptyList(),
+    bundleFolderId: String = "",
+    bundleFolderPath: String = "",
     isFolder: Boolean,
     priceInr: Int,
     diamondPrice: Int,
@@ -3100,7 +3025,7 @@ fun DualUnlockItemDialog(
     onDismiss: () -> Unit,
     onUnlockWithDiamonds: (expiryMillis: Long, diamondCost: Int) -> Unit = { _, _ -> },
     onOpenDiamondStore: () -> Unit,
-    onUpiPaymentSuccess: (expiryMillis: Long, pricePaid: Int) -> Unit = { _, _ -> },
+    onPlayBillingSuccess: (expiryMillis: Long, pricePaid: Int) -> Unit = { _, _ -> },
     onBrowseFreeDemos: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -3141,20 +3066,6 @@ fun DualUnlockItemDialog(
 
     val hasEnoughDiamonds = studentDiamonds >= planDiamonds
     val diamondsShortfall = (planDiamonds - studentDiamonds).coerceAtLeast(0)
-
-    val upiLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (isUpiResultSuccessful(result.resultCode, result.data)) {
-            onUpiPaymentSuccess(planExpiryMillis, planRupees)
-        } else {
-            android.widget.Toast.makeText(
-                context,
-                "UPI payment was not completed or cancelled.",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3366,18 +3277,27 @@ fun DualUnlockItemDialog(
             ) {
                 if (showCashOption && showDiamondOption) {
                     // CASE C — BOTH ("BOTH" / allowCash && allowDiamonds):
-                    // Button 1 (Full Width, min 48.dp height): 💵 Buy with Real Money (₹[price] via UPI)
+                    // Button 1 (Full Width, min 48.dp height): 💳 Buy with Google Play (₹[price] in INR)
                     Button(
                         onClick = {
-                            launchAdminUpiPaymentIntent(
-                                context = context,
-                                upiLauncher = upiLauncher,
-                                adminUpiId = paymentConfig.adminUpiId,
-                                merchantName = paymentConfig.merchantName,
-                                priceInr = planRupees,
-                                itemTitle = "$itemTitle (${selectedPlan.label})",
-                                onFallbackDirectSuccess = { onUpiPaymentSuccess(planExpiryMillis, planRupees) }
-                            )
+                            val act = context as? Activity
+                            if (act != null) {
+                                PlayBillingManager.launchSeriesPurchase(
+                                    activity = act,
+                                    plan = selectedPlan,
+                                    testId = testId,
+                                    priceInr = planRupees,
+                                    bundleTestIds = bundleTestIds,
+                                    bundleFolderId = bundleFolderId,
+                                    bundleFolderPath = bundleFolderPath
+                                ) { success, msg ->
+                                    if (success) {
+                                        onPlayBillingSuccess(planExpiryMillis, planRupees)
+                                    } else {
+                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
                         shape = RoundedCornerShape(12.dp),
@@ -3387,7 +3307,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "💵 Buy with Real Money (₹$planRupees via UPI)",
+                            text = "💳 Buy with Google Play (₹$planRupees • ${selectedPlan.label})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -3421,18 +3341,27 @@ fun DualUnlockItemDialog(
                     }
                 } else if (showCashOption) {
                     // CASE A — CASH_ONLY (allowCash == true && allowDiamonds == false):
-                    // Show ONLY the UPI payment button, HIDE the Diamond unlock button completely
+                    // Show ONLY the Google Play payment button, HIDE the Diamond unlock button completely
                     Button(
                         onClick = {
-                            launchAdminUpiPaymentIntent(
-                                context = context,
-                                upiLauncher = upiLauncher,
-                                adminUpiId = paymentConfig.adminUpiId,
-                                merchantName = paymentConfig.merchantName,
-                                priceInr = planRupees,
-                                itemTitle = "$itemTitle (${selectedPlan.label})",
-                                onFallbackDirectSuccess = { onUpiPaymentSuccess(planExpiryMillis, planRupees) }
-                            )
+                            val act = context as? Activity
+                            if (act != null) {
+                                PlayBillingManager.launchSeriesPurchase(
+                                    activity = act,
+                                    plan = selectedPlan,
+                                    testId = testId,
+                                    priceInr = planRupees,
+                                    bundleTestIds = bundleTestIds,
+                                    bundleFolderId = bundleFolderId,
+                                    bundleFolderPath = bundleFolderPath
+                                ) { success, msg ->
+                                    if (success) {
+                                        onPlayBillingSuccess(planExpiryMillis, planRupees)
+                                    } else {
+                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
                         shape = RoundedCornerShape(12.dp),
@@ -3442,7 +3371,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Pay ₹$planRupees via UPI Apps (${selectedPlan.label})",
+                            text = "Pay ₹$planRupees via Google Play (${selectedPlan.label})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp,
                             maxLines = 1,
@@ -3526,24 +3455,6 @@ fun BuyDiamondsStoreDialog(
         mutableStateOf(packages.getOrNull(1)?.id ?: packages.first().id)
     }
     val selectedPack = packages.firstOrNull { it.id == selectedPackId } ?: packages.first()
-    var pendingPack by remember { mutableStateOf<DiamondPackage?>(null) }
-
-    val upiLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val pack = pendingPack
-        if (pack != null && isUpiResultSuccessful(result.resultCode, result.data)) {
-            pendingPack = null
-            onPackagePurchased(pack)
-        } else {
-            pendingPack = null
-            android.widget.Toast.makeText(
-                context,
-                "UPI payment was not completed or cancelled.",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3632,29 +3543,14 @@ fun BuyDiamondsStoreDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    pendingPack = selectedPack
                     val act = context as? Activity
-                    if (act != null && PlayBillingManager.isConnected.value) {
+                    if (act != null) {
                         PlayBillingManager.launchDiamondPurchase(act, selectedPack) { success, msg ->
                             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
                             if (success) {
-                                pendingPack = null
                                 onPackagePurchased(selectedPack)
                             }
                         }
-                    } else {
-                        launchAdminUpiPaymentIntent(
-                            context = context,
-                            upiLauncher = upiLauncher,
-                            adminUpiId = paymentConfig.adminUpiId,
-                            merchantName = paymentConfig.merchantName,
-                            priceInr = selectedPack.priceInr,
-                            itemTitle = "${selectedPack.diamonds} Diamonds (${selectedPack.label})",
-                            onFallbackDirectSuccess = {
-                                pendingPack = null
-                                onPackagePurchased(selectedPack)
-                            }
-                        )
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = AceGreenDark),
@@ -3662,7 +3558,7 @@ fun BuyDiamondsStoreDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Buy Now • Pay ₹${selectedPack.priceInr} (Google Play / UPI)",
+                    text = "Buy Now • Pay ₹${selectedPack.priceInr} (Google Play)",
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
