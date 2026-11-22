@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
     val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
     Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
       try {
+        com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().recordException(throwable)
         val stackTrace = android.util.Log.getStackTraceString(throwable)
         val msg = "FATAL CRASH on thread [${thread.name}]: ${throwable.message}\n$stackTrace"
         android.util.Log.e("AceYourExamCrash", msg)
@@ -31,7 +32,11 @@ class MainActivity : ComponentActivity() {
     }
     enableEdgeToEdge()
     val repository = AppRepository(applicationContext)
-    com.example.util.UnityAdManager.init(application)
+    try {
+      com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.let { uid ->
+        com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setUserId(uid)
+      }
+    } catch (_: Throwable) {}
     com.example.util.PlayBillingManager.initialize(applicationContext, repository)
 
     // Configure global Coil ImageLoader for smooth GIF animations and video frame poster decoding

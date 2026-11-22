@@ -7,6 +7,7 @@ plugins {
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+  alias(libs.plugins.firebase.crashlytics)
 }
 
 android {
@@ -97,7 +98,6 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation("androidx.lifecycle:lifecycle-process:2.8.4")
-  implementation("com.unity3d.ads:unity-ads:4.12.2")
   implementation("com.android.billingclient:billing-ktx:7.1.1")
   implementation(libs.androidx.navigation.compose)
   // implementation(libs.androidx.room.ktx)
@@ -123,9 +123,8 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
-  implementation(libs.play.services.ads) {
-    exclude(group = "androidx.privacysandbox.ads")
-  }
+  // Firebase Crashlytics for production real-time crash tracking:
+  implementation(libs.firebase.crashlytics)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

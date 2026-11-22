@@ -2377,64 +2377,7 @@ fun AdminBannerManagerDialog(
                         }
                     }
 
-                    // 4. AdMob Live SDK Tester Controls
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFFFEF3C7),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "📱 Google AdMob Live SDK Tester",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF92400E)
-                                )
 
-                                Text(
-                                    text = "Test the exact ad formats integrated into the app flow:",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF78350F)
-                                )
-
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Button(
-                                        onClick = {
-                                            if (activity != null) {
-                                                com.example.util.UnityAdManager.showRewardedAdToStartTest(activity) {
-                                                    Toast.makeText(context, "Unity Rewarded Ad Finished!", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309)),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("🎁 Unity Rewarded", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            if (activity != null) {
-                                                com.example.util.UnityAdManager.showInterstitialAd(activity) {
-                                                    Toast.makeText(context, "Unity Interstitial Ad Closed", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("⏹️ Unity Interstitial", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
