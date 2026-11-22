@@ -139,7 +139,7 @@ fun LessonScreen(
             onOpenDiamondStore = {
                 showHomeDiamondStore = true
             },
-            onUpiPaymentSuccess = { expMillis, _ ->
+            onPlayBillingSuccess = { expMillis, _ ->
                 folderIdsToGrant.forEach { id ->
                     repository.unlockFolderPurchase(
                         folderIdOrPath = id,

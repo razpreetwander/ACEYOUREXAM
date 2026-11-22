@@ -757,7 +757,7 @@ fun ExamTestsListScreen(
             onOpenDiamondStore = {
                 showDiamondStoreForFolder = true
             },
-            onUpiPaymentSuccess = { expMillis, _ ->
+            onPlayBillingSuccess = { expMillis, _ ->
                 folderIdsToGrant.forEach { id ->
                     repository?.unlockFolderPurchase(
                         folderIdOrPath = id,
@@ -3026,9 +3026,14 @@ fun DualUnlockItemDialog(
     onUnlockWithDiamonds: (expiryMillis: Long, diamondCost: Int) -> Unit = { _, _ -> },
     onOpenDiamondStore: () -> Unit,
     onPlayBillingSuccess: (expiryMillis: Long, pricePaid: Int) -> Unit = { _, _ -> },
+    onUpiPaymentSuccess: ((expiryMillis: Long, pricePaid: Int) -> Unit)? = null,
     onBrowseFreeDemos: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val handleBillingSuccess: (Long, Int) -> Unit = { exp, paid ->
+        onPlayBillingSuccess(exp, paid)
+        onUpiPaymentSuccess?.invoke(exp, paid)
+    }
     val resolvedMode = resolvePaymentMode(
         rawPaymentMode = paymentMode,
         allowCash = allowCash,
@@ -3292,7 +3297,7 @@ fun DualUnlockItemDialog(
                                     bundleFolderPath = bundleFolderPath
                                 ) { success, msg ->
                                     if (success) {
-                                        onPlayBillingSuccess(planExpiryMillis, planRupees)
+                                        handleBillingSuccess(planExpiryMillis, planRupees)
                                     } else {
                                         android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
                                     }
@@ -3356,7 +3361,7 @@ fun DualUnlockItemDialog(
                                     bundleFolderPath = bundleFolderPath
                                 ) { success, msg ->
                                     if (success) {
-                                        onPlayBillingSuccess(planExpiryMillis, planRupees)
+                                        handleBillingSuccess(planExpiryMillis, planRupees)
                                     } else {
                                         android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
                                     }
