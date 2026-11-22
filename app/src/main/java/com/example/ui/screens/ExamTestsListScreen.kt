@@ -602,7 +602,7 @@ fun ExamTestsListScreen(
     // Propagate locked folder pricing (₹ / 💎) to tests inside the folder when a folder bundle price is set in AdminX
     val liveFolderTests = remember(rawLiveFolderTests, selectedSubExam, rootExamNode, isPaidCoursesOnlyMode) {
         val activeFolder = selectedSubExam
-        val folderIsPaid = activeFolder != null && activeFolder.isLocked && (activeFolder.effectiveBundlePrice > 0 || activeFolder.effectiveBundleDiamondPrice > 0)
+        val folderIsPaid = activeFolder != null && (activeFolder.isLocked || activeFolder.effectiveBundlePrice > 0 || activeFolder.effectiveBundleDiamondPrice > 0)
         val folderDemoIdsLower = activeFolder?.demoTestIds?.map { it.trim().lowercase(Locale.ROOT) }?.toSet() ?: emptySet()
 
         val enriched = if (!folderIsPaid || activeFolder == null) {
@@ -616,10 +616,19 @@ fun ExamTestsListScreen(
             val folderExplicitBundleIdsLower = activeFolder.bundleTestIds.map { it.trim().lowercase(Locale.ROOT) }.toSet()
             rawLiveFolderTests.map { t ->
                 val isExplicitlyInFolderDemoList = (listOf(t.id) + t.alternateIds).any { it.trim().lowercase(Locale.ROOT) in folderDemoIdsLower }
-                val isExplicitlyInFolderBundleList = folderExplicitBundleIdsLower.isNotEmpty() &&
-                    (listOf(t.id) + t.alternateIds).any { it.trim().lowercase(Locale.ROOT) in folderExplicitBundleIdsLower }
-                if (isExplicitlyInFolderDemoList || t.hasAnyLockPrice || (t.isFreeDemoTest && !isExplicitlyInFolderBundleList)) {
-                    t
+                val isExplicitDemo = isExplicitlyInFolderDemoList || t.isDemo || t.isFreeDemo
+                if (isExplicitDemo) {
+                    t.copy(
+                        isLocked = false,
+                        isPaid = false,
+                        isFree = true,
+                        isDemo = true,
+                        isFreeDemo = true,
+                        price = 0,
+                        diamondPrice = 0,
+                        bundlePrice = 0,
+                        bundleDiamondPrice = 0
+                    )
                 } else {
                     t.copy(
                         isLocked = true,
@@ -628,8 +637,8 @@ fun ExamTestsListScreen(
                         isDemo = false,
                         isFreeDemo = false,
                         isBatchBundle = true,
-                        price = fPrice,
-                        diamondPrice = fDiamonds,
+                        price = if (t.price > 0) t.price else fPrice,
+                        diamondPrice = if (t.diamondPrice > 0) t.diamondPrice else fDiamonds,
                         bundlePrice = fPrice,
                         bundleDiamondPrice = fDiamonds,
                         bundleFolderId = activeFolder.id.ifBlank { t.bundleFolderId },
@@ -1014,10 +1023,10 @@ fun ExamTestsListScreen(
                             selectedSubExam = subExam
                         },
                         onLockedFolderClick = { folder ->
-                            lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
+                            selectedSubExam = folder
                         },
                         onUnlockPaidFolder = { folder ->
-                            folderToUnlock = folder
+                            selectedSubExam = folder
                         },
                         revokedFolderIds = revokedFolderIds,
                         accessExpiryTimestamps = accessExpiryTimestamps,
@@ -1047,10 +1056,10 @@ fun ExamTestsListScreen(
                             selectedSubExam = subExam
                         },
                         onLockedFolderClick = { folder ->
-                            lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
+                            selectedSubExam = folder
                         },
                         onUnlockPaidFolder = { folder ->
-                            folderToUnlock = folder
+                            selectedSubExam = folder
                         },
                         revokedFolderIds = revokedFolderIds,
                         accessExpiryTimestamps = accessExpiryTimestamps,
@@ -1070,10 +1079,12 @@ fun ExamTestsListScreen(
                             selectedSubExam = childFolder
                         },
                         onLockedFolderClick = { folder ->
-                            lockedAlertMessage = "This folder ('${folder.name}') is locked by Admin. Access is currently restricted."
+                            currentSubExam?.let { subjectStack.add(it) }
+                            selectedSubExam = folder
                         },
                         onUnlockPaidFolder = { folder ->
-                            folderToUnlock = folder
+                            currentSubExam?.let { subjectStack.add(it) }
+                            selectedSubExam = folder
                         },
                         revokedFolderIds = revokedFolderIds,
                         accessExpiryTimestamps = accessExpiryTimestamps,
@@ -1619,9 +1630,16 @@ fun isTestUnlockedForStudent(
     }
 
     // STEP 2: Free Demo Test Check
-    // If it's a demo or marked free, it must play without paying - even inside a locked folder!
-    val isDemoInParentFolder = parentFolder != null && (test.id in parentFolder.demoTestIds || (parentFolder.hasDemoTests && test.testNumber <= 1))
-    if (!test.isPaid || test.isDemo || test.isFree || test.isFreeDemo || test.isFreeDemoTest || isDemoInParentFolder) {
+    // A test is free ONLY if explicitly marked demo/free or listed in the parent folder's demoTestIds
+    val isDemoInParentFolder = parentFolder != null && (
+        test.id in parentFolder.demoTestIds ||
+        test.alternateIds.any { it in parentFolder.demoTestIds }
+    )
+    val isExplicitFreeDemo = test.isDemo || test.isFreeDemo || isDemoInParentFolder
+    if (isExplicitFreeDemo) {
+        return true
+    }
+    if (!test.isPaid && !test.isLocked && !test.hasAnyLockPrice) {
         return true
     }
 
@@ -3063,10 +3081,11 @@ fun DualUnlockItemDialog(
         paymentConfig.baseDiamonds
     }
 
+    val isBatchSeries = isFolder || bundleTestIds.isNotEmpty() || bundleFolderId.isNotBlank()
     var selectedPlan by remember { mutableStateOf(ValidityPlan.TWELVE_MONTHS) }
 
-    val planRupees = if (!showCashOption) 0 else selectedPlan.calculatePrice(baseRupees)
-    val planDiamonds = if (!showDiamondOption) 0 else selectedPlan.calculateDiamondPrice(baseDiamonds)
+    val planRupees = if (!showCashOption) 0 else if (isBatchSeries) baseRupees else selectedPlan.calculatePrice(baseRupees)
+    val planDiamonds = if (!showDiamondOption) 0 else if (isBatchSeries) baseDiamonds else selectedPlan.calculateDiamondPrice(baseDiamonds)
     val planExpiryMillis = selectedPlan.calculateExpiryMillis()
 
     val hasEnoughDiamonds = studentDiamonds >= planDiamonds
@@ -3084,7 +3103,7 @@ fun DualUnlockItemDialog(
         },
         title = {
             Text(
-                text = if (isExpired) "Renew Expired Access" else if (isFolder) "Unlock Folder Bundle" else "Unlock Mock Test",
+                text = if (isExpired) "Renew Expired Access" else if (isFolder || isBatchSeries) "Unlock Full Test Series" else "Unlock Mock Test",
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 color = AceTextDark
@@ -3122,64 +3141,66 @@ fun DualUnlockItemDialog(
                     )
                 }
 
-                // Validity Plan Selection Row / Chips (1 Month, 3 Months, 6 Months, 12 Months, Lifetime)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Choose Validity Plan:",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AceTextDark
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val plans = listOf(
-                            ValidityPlan.ONE_MONTH,
-                            ValidityPlan.THREE_MONTHS,
-                            ValidityPlan.SIX_MONTHS,
-                            ValidityPlan.TWELVE_MONTHS,
-                            ValidityPlan.LIFETIME
+                // Validity Plan Selection Row / Chips (shown only for standalone individual tests)
+                if (!isBatchSeries) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Choose Validity Plan:",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AceTextDark
                         )
-                        plans.forEach { plan ->
-                            val isSelected = selectedPlan == plan
-                            val chipLabel = when (plan) {
-                                ValidityPlan.ONE_MONTH -> "1M"
-                                ValidityPlan.THREE_MONTHS -> "3M"
-                                ValidityPlan.SIX_MONTHS -> "6M"
-                                ValidityPlan.TWELVE_MONTHS -> "1 Yr"
-                                ValidityPlan.LIFETIME -> "♾️ Life"
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) AceGreenDark else Color(0xFFF1F5F9),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (isSelected) AceGreenDark else Color(0xFFCBD5E1)
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { selectedPlan = plan }
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 5.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val plans = listOf(
+                                ValidityPlan.ONE_MONTH,
+                                ValidityPlan.THREE_MONTHS,
+                                ValidityPlan.SIX_MONTHS,
+                                ValidityPlan.TWELVE_MONTHS,
+                                ValidityPlan.LIFETIME
+                            )
+                            plans.forEach { plan ->
+                                val isSelected = selectedPlan == plan
+                                val chipLabel = when (plan) {
+                                    ValidityPlan.ONE_MONTH -> "1M"
+                                    ValidityPlan.THREE_MONTHS -> "3M"
+                                    ValidityPlan.SIX_MONTHS -> "6M"
+                                    ValidityPlan.TWELVE_MONTHS -> "1 Yr"
+                                    ValidityPlan.LIFETIME -> "♾️ Life"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSelected) AceGreenDark else Color(0xFFF1F5F9),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isSelected) AceGreenDark else Color(0xFFCBD5E1)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { selectedPlan = plan }
                                 ) {
-                                    Text(
-                                        text = chipLabel,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isSelected) Color.White else Color(0xFF334155),
-                                        maxLines = 1
-                                    )
-                                    val chipPrice = if (showCashOption) "₹${plan.calculatePrice(baseRupees)}" else "💎${plan.calculateDiamondPrice(baseDiamonds)}"
-                                    Text(
-                                        text = chipPrice,
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) Color(0xFFD1FAE5) else Color(0xFF64748B),
-                                        maxLines = 1
-                                    )
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 5.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = chipLabel,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isSelected) Color.White else Color(0xFF334155),
+                                            maxLines = 1
+                                        )
+                                        val chipPrice = if (showCashOption) "₹${plan.calculatePrice(baseRupees)}" else "💎${plan.calculateDiamondPrice(baseDiamonds)}"
+                                        Text(
+                                            text = chipPrice,
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) Color(0xFFD1FAE5) else Color(0xFF64748B),
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3188,10 +3209,10 @@ fun DualUnlockItemDialog(
 
                 // Price Summary Card reflecting selected validity plan
                 val summaryPriceLabel = when {
-                    showCashOption && showDiamondOption -> "₹$planRupees • 💎 $planDiamonds (${selectedPlan.label})"
-                    showCashOption -> "₹$planRupees (${selectedPlan.label})"
-                    showDiamondOption -> "💎 $planDiamonds (${selectedPlan.label})"
-                    else -> "₹$planRupees (${selectedPlan.label})"
+                    showCashOption && showDiamondOption -> if (isBatchSeries) "₹$planRupees • 💎 $planDiamonds" else "₹$planRupees • 💎 $planDiamonds (${selectedPlan.label})"
+                    showCashOption -> if (isBatchSeries) "₹$planRupees" else "₹$planRupees (${selectedPlan.label})"
+                    showDiamondOption -> if (isBatchSeries) "💎 $planDiamonds" else "💎 $planDiamonds (${selectedPlan.label})"
+                    else -> "₹$planRupees"
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -3213,7 +3234,7 @@ fun DualUnlockItemDialog(
                                 color = Color(0xFF92400E)
                             )
                             Text(
-                                text = "Access: ${selectedPlan.label}",
+                                text = if (isBatchSeries) "Access: Full Test Series (All Batch Tests)" else "Access: ${selectedPlan.label}",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Color(0xFFB45309)
@@ -3312,7 +3333,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "💳 Buy with Google Play (₹$planRupees • ${selectedPlan.label})",
+                            text = if (isBatchSeries) "💳 Buy Full Series (₹$planRupees) via Google Play" else "💳 Buy with Google Play (₹$planRupees • ${selectedPlan.label})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -3376,7 +3397,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Pay ₹$planRupees via Google Play (${selectedPlan.label})",
+                            text = if (isBatchSeries) "Pay ₹$planRupees via Google Play (Full Series)" else "Pay ₹$planRupees via Google Play (${selectedPlan.label})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp,
                             maxLines = 1,

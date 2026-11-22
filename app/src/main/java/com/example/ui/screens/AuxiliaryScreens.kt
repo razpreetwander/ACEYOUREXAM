@@ -1518,7 +1518,7 @@ fun SupportScreen(
             onClick = { sendFeedbackEmail(context, "Direct App Feedback & Improvement Ideas") },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
+                .height(50.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = AceGreen)
         ) {
@@ -1526,9 +1526,37 @@ fun SupportScreen(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "Submit App Feedback (xsupreme@gmail.com)",
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedButton(
+            onClick = {
+                try {
+                    val intent = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://xsupreme.world/#feedback")
+                    ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    context.startActivity(intent)
+                } catch (_: Exception) {}
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+            shape = RoundedCornerShape(16.dp),
+            border = androidx.compose.foundation.BorderStroke(1.5.dp, AceGreenDark)
+        ) {
+            Icon(Icons.Default.OpenInBrowser, contentDescription = null, tint = AceGreenDark)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Feedback via Website (xsupreme.world)",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = AceGreenDark
             )
         }
 
@@ -3189,6 +3217,31 @@ fun LegalDocumentDialog(
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
+
+                val onlineDocUrl = if (isPrivacyPolicy) "https://xsupreme.world/#privacy-policy" else "https://xsupreme.world/#terms"
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(onlineDocUrl)).apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            ctx.startActivity(intent)
+                        } catch (_: Exception) {}
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.2.dp, AceGreenDark)
+                ) {
+                    Text(
+                        text = if (isPrivacyPolicy) "🌐 View Privacy Policy on xsupreme.world" else "🌐 View Terms on xsupreme.world",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AceGreenDark
+                    )
+                }
 
                 com.example.ui.components.Tactile3DButton(
                     text = "Close",
