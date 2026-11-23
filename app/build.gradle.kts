@@ -26,11 +26,12 @@ android {
 
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val defaultPath = "${rootDir}/my-upload-key.jks"
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: (if (file(defaultPath).exists()) defaultPath else "${rootDir}/debug.keystore")
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storePassword = System.getenv("STORE_PASSWORD") ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "aceyourexam123" else "android")
+      keyAlias = System.getenv("KEY_ALIAS") ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "upload" else "androiddebugkey")
+      keyPassword = System.getenv("KEY_PASSWORD") ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "aceyourexam123" else "android")
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
