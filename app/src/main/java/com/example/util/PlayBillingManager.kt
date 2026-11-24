@@ -147,9 +147,10 @@ object PlayBillingManager : PurchasesUpdatedListener {
             .setProductList(productList)
             .build()
 
-        client.queryProductDetailsAsync(params) { billingResult, productDetailsList ->
+        client.queryProductDetailsAsync(params) { billingResult, queryProductDetailsResult ->
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                val map = productDetailsList.associateBy { it.productId }
+                val list = queryProductDetailsResult.productDetailsList ?: emptyList()
+                val map = list.associateBy { it.productId }
                 _productDetailsMap.value = map
                 Log.d(TAG, "Successfully loaded ${map.size} products from Google Play Console.")
             } else {
