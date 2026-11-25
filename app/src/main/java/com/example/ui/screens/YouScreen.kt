@@ -819,7 +819,12 @@ fun YouScreen(
             onOpenPosePicker = {
                 showPosePickerDialog = true
             },
-            onOpenBackgroundPicker = { showBackgroundPickerDialog = true }
+            onOpenBackgroundPicker = { showBackgroundPickerDialog = true },
+            onAccountDeleted = {
+                showFullEditProfile = false
+                showFullSettingsScreen = false
+                onNavigate("login")
+            }
         )
     }
 
@@ -1630,9 +1635,7 @@ fun YouScreen(
                 showSelectExamDialog = true
             },
             onNavigate = { dest ->
-                if (dest == "login") {
-                    showFullSettingsScreen = false
-                }
+                showFullSettingsScreen = false
                 onNavigate(dest)
             }
         )
@@ -1768,7 +1771,8 @@ fun EditProfileFullScreen(
     onDismiss: () -> Unit,
     onOpenCharacterPicker: () -> Unit,
     onOpenPosePicker: () -> Unit,
-    onOpenBackgroundPicker: () -> Unit
+    onOpenBackgroundPicker: () -> Unit,
+    onAccountDeleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val userName by repository.userName.collectAsState()
@@ -2178,6 +2182,96 @@ fun EditProfileFullScreen(
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
+
+                var showDeleteAccountDialog by remember { mutableStateOf(false) }
+                var isDeletingAccount by remember { mutableStateOf(false) }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFEF2F2),
+                    border = BorderStroke(1.dp, Color(0xFFFECACA)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isDeletingAccount) { showDeleteAccountDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp, horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteForever,
+                            contentDescription = "Delete Account",
+                            tint = Color(0xFFDC2626),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isDeletingAccount) "Scheduling Deletion..." else "Delete Account",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDC2626)
+                        )
+                    }
+                }
+
+                if (showDeleteAccountDialog) {
+                    AlertDialog(
+                        onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
+                        containerColor = Color.White,
+                        title = {
+                            Text(
+                                text = "Delete Account?",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFDC2626)
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "Your account will be signed out and scheduled for permanent deletion.\n\nIf you do not log in again within 90 days, all your Firebase data (profile, tests, streaks, and progress) will be permanently deleted.\n\nLogging back in within 90 days will automatically cancel deletion and restore your account.",
+                                fontSize = 13.5.sp,
+                                color = Color(0xFF334155),
+                                lineHeight = 19.sp
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                enabled = !isDeletingAccount,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                onClick = {
+                                    isDeletingAccount = true
+                                    com.example.util.AccountDeletionManager.requestAccountDeletion(
+                                        context = context,
+                                        repository = repository,
+                                        onComplete = {
+                                            isDeletingAccount = false
+                                            showDeleteAccountDialog = false
+                                            onAccountDeleted()
+                                        },
+                                        onError = { err ->
+                                            isDeletingAccount = false
+                                            Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                                        }
+                                    )
+                                }
+                            ) {
+                                Text("Delete Account", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !isDeletingAccount,
+                                onClick = { showDeleteAccountDialog = false }
+                            ) {
+                                Text("Cancel", color = Color(0xFF475569))
+                            }
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
 
                 Text(
                     text = "Free Plan • Joined on $joinedDate",

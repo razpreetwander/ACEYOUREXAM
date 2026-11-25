@@ -3218,7 +3218,11 @@ fun LegalDocumentDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                val onlineDocUrl = if (isPrivacyPolicy) "https://xsupreme.world/#privacy-policy" else "https://xsupreme.world/#terms"
+                val onlineDocUrl = if (isPrivacyPolicy) {
+                    "https://hammu605.github.io/AceYourExam-Web/privacy-policy.html"
+                } else {
+                    "https://hammu605.github.io/AceYourExam-Web/terms.html"
+                }
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 OutlinedButton(
                     onClick = {
@@ -3236,7 +3240,7 @@ fun LegalDocumentDialog(
                     border = androidx.compose.foundation.BorderStroke(1.2.dp, AceGreenDark)
                 ) {
                     Text(
-                        text = if (isPrivacyPolicy) "🌐 View Privacy Policy on xsupreme.world" else "🌐 View Terms on xsupreme.world",
+                        text = if (isPrivacyPolicy) "🌐 View Privacy Policy Online" else "🌐 View Terms of Use Online",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = AceGreenDark

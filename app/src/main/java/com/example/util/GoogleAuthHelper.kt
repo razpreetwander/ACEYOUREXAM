@@ -205,6 +205,17 @@ object GoogleAuthHelper {
                                 return@launch
                             }
 
+                            val deletionCheck = AccountDeletionManager.checkAndHandlePendingDeletionOnLogin(
+                                context = context,
+                                repository = repository,
+                                rawUid = user.uid,
+                                rawEmail = cleanEmail
+                            )
+                            if (deletionCheck == AccountDeletionManager.LoginCheckResult.PERMANENTLY_DELETED_AFTER_90_DAYS) {
+                                onError("This account was permanently deleted after 90 days of inactivity.")
+                                return@launch
+                            }
+
                             _currentUserState.value = user
                             saveGoogleSessionPrefs(context, cleanEmail, displayName, user.uid)
                             _signedInEmailState.value = cleanEmail
@@ -231,6 +242,17 @@ object GoogleAuthHelper {
                         if (gateState != null && gateState.isBlockedFromApp()) {
                             forceSignOutPreservingBlockState(context, repository)
                             onError(gateState.formatBlockMessage())
+                            return@launch
+                        }
+
+                        val deletionCheck = AccountDeletionManager.checkAndHandlePendingDeletionOnLogin(
+                            context = context,
+                            repository = repository,
+                            rawUid = deterministicUid,
+                            rawEmail = cleanEmail
+                        )
+                        if (deletionCheck == AccountDeletionManager.LoginCheckResult.PERMANENTLY_DELETED_AFTER_90_DAYS) {
+                            onError("This account was permanently deleted after 90 days of inactivity.")
                             return@launch
                         }
 
