@@ -899,8 +899,7 @@ fun YouScreen(
                                     .clickable {
                                         if (isUnlocked) {
                                             repository.setDinoCharacterAndPose(choice.id, 0)
-                                            Toast.makeText(context, "${choice.name} equipped!", Toast.LENGTH_SHORT).show()
-                                            showCharacterPickerDialog = false
+                                            Toast.makeText(context, "${choice.name} equipped! Tap Done when finished.", Toast.LENGTH_SHORT).show()
                                         } else {
                                             val bought = repository.purchaseDinoCharacter(choice.id, choice.diamondPrice, 0)
                                             if (bought) {
@@ -909,11 +908,10 @@ fun YouScreen(
                                                     "🎉 ${choice.name} purchased for ${choice.diamondPrice} Diamonds!",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
-                                                showCharacterPickerDialog = false
                                             } else {
                                                 Toast.makeText(
                                                     context,
-                                                    "Need ${choice.diamondPrice} 💎 to buy ${choice.name} (You have $userDiamonds 💎). Attempt tests to earn Diamonds!",
+                                                    "Need ${choice.diamondPrice} 💎 to buy ${choice.name} (You have $userDiamonds 💎).",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             }
@@ -1180,7 +1178,6 @@ fun YouScreen(
                                     .clickable {
                                         if (isPreviewCharUnlocked) {
                                             repository.setDinoCharacterAndPose(previewChar.id, poseNum)
-                                            showPosePickerDialog = false
                                         } else {
                                             val bought = repository.purchaseDinoCharacter(previewChar.id, previewChar.diamondPrice, poseNum)
                                             if (bought) {
@@ -1189,7 +1186,6 @@ fun YouScreen(
                                                     "🎉 ${previewChar.name} (Pose $poseNum) purchased for ${previewChar.diamondPrice} Diamonds!",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
-                                                showPosePickerDialog = false
                                             } else {
                                                 Toast.makeText(
                                                     context,
@@ -1372,7 +1368,6 @@ fun YouScreen(
                                     .height(90.dp)
                                     .clickable {
                                         repository.setUserBgThemeIndex(bgOpt.id)
-                                        showBackgroundPickerDialog = false
                                     }
                             ) {
                                 Box(modifier = Modifier.fillMaxSize()) {

@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -17,8 +18,8 @@ import androidx.compose.ui.unit.dp
 /**
  * Renders the mascot avatar with consistent framing across YouScreen, EditProfile, and Profile views:
  * - "full": Entire mascot body visible with clean padding.
- * - "half": Waist-up framing.
- * - "face": Tight close-up focusing only on the mascot's face/head.
+ * - "half": Waist-up framing anchored near upper torso so head/hat never clip.
+ * - "face": Tight close-up anchored at the head/horns (14% from top) so the top is never cut off.
  */
 @Composable
 fun MascotAvatarImage(
@@ -31,14 +32,14 @@ fun MascotAvatarImage(
 ) {
     val normalized = cropMode.lowercase()
     val scale = when (normalized) {
-        "face" -> if (isCircleAvatar) 2.2f else 2.35f
-        "half" -> if (isCircleAvatar) 1.48f else 1.55f
+        "face" -> if (isCircleAvatar) 1.75f else 1.85f
+        "half" -> if (isCircleAvatar) 1.38f else 1.42f
         else -> 1f
     }
-    val offsetYFactor = when (normalized) {
-        "face" -> if (isCircleAvatar) 0.42f else 0.44f
-        "half" -> if (isCircleAvatar) 0.20f else 0.22f
-        else -> 0f
+    val origin = when (normalized) {
+        "face" -> TransformOrigin(0.5f, 0.14f)
+        "half" -> TransformOrigin(0.5f, 0.24f)
+        else -> TransformOrigin.Center
     }
 
     Box(
@@ -51,11 +52,11 @@ fun MascotAvatarImage(
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(if (normalized == "full") fullPadding else 0.dp)
+                .padding(if (normalized == "full") fullPadding else 4.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
-                    translationY = size.height * offsetYFactor
+                    transformOrigin = origin
                 }
         )
     }

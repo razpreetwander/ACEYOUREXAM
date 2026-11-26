@@ -11089,39 +11089,35 @@ class AppRepository(private val context: Context) {
             return
         }
         val currentUid = getEffectiveUserId()
+        val formatted = "@$clean"
         try {
-            db.collection("users")
-                .whereEqualTo("handleLower", clean)
-                .limit(5)
-                .get()
-                .addOnSuccessListener { snap ->
-                    val conflict = snap?.documents?.any { doc ->
-                        doc.id != currentUid &&
-                            doc.getString("handle")?.removePrefix("@")?.trim()?.lowercase() == clean
-                    } ?: false
-                    if (conflict) {
-                        onResult(false, "Username (@$clean) is already taken by another student! Please choose a different username.")
-                    } else {
-                        val formatted = "@$clean"
-                        _userHandle.value = formatted
-                        prefs.edit().putString("user_handle", formatted).apply()
-                        syncUserDataToFirestore()
-                        onResult(true, null)
-                    }
+            val usersLowerTask = db.collection("users").whereEqualTo("handleLower", clean).limit(5).get()
+            val usersExactTask = db.collection("users").whereEqualTo("handle", formatted).limit(5).get()
+            val studentsLowerTask = db.collection("students").whereEqualTo("handleLower", clean).limit(5).get()
+            val studentsExactTask = db.collection("students").whereEqualTo("handle", formatted).limit(5).get()
+
+            com.google.android.gms.tasks.Tasks.whenAllComplete(
+                usersLowerTask, usersExactTask, studentsLowerTask, studentsExactTask
+            ).addOnSuccessListener {
+                val allDocs = listOf(usersLowerTask, usersExactTask, studentsLowerTask, studentsExactTask)
+                    .flatMap { t -> if (t.isSuccessful) t.result?.documents ?: emptyList() else emptyList() }
+                val conflict = allDocs.any { doc ->
+                    doc.id != currentUid &&
+                        doc.getString("handle")?.removePrefix("@")?.trim()?.lowercase() == clean
                 }
-                .addOnFailureListener {
-                    val formatted = "@$clean"
+                if (conflict) {
+                    onResult(false, "Username (@$clean) is already taken by another student! Please choose a different username.")
+                } else {
                     _userHandle.value = formatted
                     prefs.edit().putString("user_handle", formatted).apply()
                     syncUserDataToFirestore()
                     onResult(true, null)
                 }
+            }.addOnFailureListener {
+                onResult(false, "Unable to verify username right now. Please check your internet connection.")
+            }
         } catch (_: Exception) {
-            val formatted = "@$clean"
-            _userHandle.value = formatted
-            prefs.edit().putString("user_handle", formatted).apply()
-            syncUserDataToFirestore()
-            onResult(true, null)
+            onResult(false, "Unable to verify username right now. Please check your internet connection.")
         }
     }
 
