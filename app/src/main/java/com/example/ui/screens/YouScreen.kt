@@ -70,7 +70,7 @@ val dinoCharactersList = listOf(
             R.drawable.dino_char1_pose3,
             R.drawable.dino_char1_pose4
         ),
-        diamondPrice = 25
+        diamondPrice = 100
     ),
     DinoCharacterInfo(
         id = 2,
@@ -82,7 +82,7 @@ val dinoCharactersList = listOf(
             R.drawable.dino_char2_pose3,
             R.drawable.dino_char2_pose4
         ),
-        diamondPrice = 50
+        diamondPrice = 200
     ),
     DinoCharacterInfo(
         id = 3,
@@ -94,7 +94,7 @@ val dinoCharactersList = listOf(
             R.drawable.dino_char3_pose3,
             R.drawable.dino_char3_pose4
         ),
-        diamondPrice = 75
+        diamondPrice = 300
     ),
     DinoCharacterInfo(
         id = 4,
@@ -106,7 +106,7 @@ val dinoCharactersList = listOf(
             R.drawable.dino_char4_pose3,
             R.drawable.dino_char4_pose4
         ),
-        diamondPrice = 100
+        diamondPrice = 400
     )
 )
 
@@ -212,7 +212,11 @@ fun YouScreen(
 
     val isCurrentCharUnlocked = userCharId > 0 && userCharId in unlockedCharIds
     val activeChar = dinoCharactersList.firstOrNull { it.id == userCharId } ?: dinoCharactersList[0]
-    val activePoseRes = if (userPoseIndex == 0) activeChar.mainResId else activeChar.poses.getOrElse(userPoseIndex - 1) { activeChar.mainResId }
+    val activePoseRes = if (userPoseIndex == 0) {
+        activeChar.poses.firstOrNull() ?: activeChar.mainResId
+    } else {
+        activeChar.poses.getOrElse(userPoseIndex - 1) { activeChar.poses.firstOrNull() ?: activeChar.mainResId }
+    }
     val activeBgColor = Color(userProfileBgColor)
     val activeBgTheme = profileBgOptions.firstOrNull { it.id == userBgThemeIndex } ?: profileBgOptions[0]
 
@@ -329,13 +333,13 @@ fun YouScreen(
                         .padding(12.dp)
                 )
             } else {
-                Image(
-                    painter = painterResource(id = activePoseRes),
+                com.example.ui.components.MascotAvatarImage(
+                    resId = activePoseRes,
+                    cropMode = userAvatarCropMode,
                     contentDescription = "Selected Character Pose",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp)
+                    isCircleAvatar = false,
+                    fullPadding = 12.dp,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -369,53 +373,26 @@ fun YouScreen(
                     )
 
                     val activeCharRes = if (isCurrentCharUnlocked) activePoseRes else R.drawable.dino_bush_top_asset
-                    when (userAvatarCropMode.lowercase()) {
-                        "half" -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape),
-                                contentAlignment = Alignment.TopCenter
-                            ) {
-                                Image(
-                                    painter = painterResource(id = activeCharRes),
-                                    contentDescription = "Character Avatar",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxWidth(1.35f)
-                                        .fillMaxHeight(1.35f)
-                                        .offset(y = (-2).dp)
-                                )
-                            }
-                        }
-                        "face" -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape),
-                                contentAlignment = Alignment.TopCenter
-                            ) {
-                                Image(
-                                    painter = painterResource(id = activeCharRes),
-                                    contentDescription = "Character Avatar",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxWidth(1.9f)
-                                        .fillMaxHeight(1.9f)
-                                        .offset(y = (-4).dp)
-                                )
-                            }
-                        }
-                        else -> { // "full"
-                            Image(
-                                painter = painterResource(id = activeCharRes),
-                                contentDescription = "Character Avatar",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .padding(4.dp)
-                                    .fillMaxSize()
-                            )
-                        }
+                    if (!isCurrentCharUnlocked) {
+                        Image(
+                            painter = painterResource(id = activeCharRes),
+                            contentDescription = "Character Avatar",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .padding(4.dp)
+                                .fillMaxSize()
+                        )
+                    } else {
+                        com.example.ui.components.MascotAvatarImage(
+                            resId = activeCharRes,
+                            cropMode = userAvatarCropMode,
+                            contentDescription = "Character Avatar",
+                            isCircleAvatar = true,
+                            fullPadding = 4.dp,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
                     }
 
                     // Edit Pencil Badge Overlay
@@ -1793,9 +1770,14 @@ fun EditProfileFullScreen(
     var tempHandle by remember { mutableStateOf(userHandle.removePrefix("@")) }
     var tempGoal by remember { mutableStateOf(userGoal) }
     var tempBio by remember { mutableStateOf(userBio) }
+    var tempCropMode by remember(userAvatarCropMode) { mutableStateOf(userAvatarCropMode) }
 
     val activeChar = dinoCharactersList.firstOrNull { it.id == userCharId } ?: dinoCharactersList[0]
-    val activePoseRes = if (userPoseIndex == 0) activeChar.mainResId else activeChar.poses.getOrElse(userPoseIndex - 1) { activeChar.mainResId }
+    val activePoseRes = if (userPoseIndex == 0) {
+        activeChar.poses.firstOrNull() ?: activeChar.mainResId
+    } else {
+        activeChar.poses.getOrElse(userPoseIndex - 1) { activeChar.poses.firstOrNull() ?: activeChar.mainResId }
+    }
     val activeBgColor = Color(userProfileBgColor)
     val activeBgTheme = profileBgOptions.firstOrNull { it.id == userBgThemeIndex } ?: profileBgOptions[0]
 
@@ -1865,6 +1847,7 @@ fun EditProfileFullScreen(
                                     repository.setUserName(tempName.trim())
                                     repository.setUserGoal(tempGoal.trim())
                                     repository.setUserBio(tempBio.trim())
+                                    repository.setUserAvatarCropMode(tempCropMode)
                                     Toast.makeText(context, "Profile & Bio updated successfully!", Toast.LENGTH_SHORT).show()
                                     onDismiss()
                                 } else {
@@ -1913,28 +1896,13 @@ fun EditProfileFullScreen(
                                 .padding(12.dp)
                         )
                     } else {
-                        val previewScale = when (userAvatarCropMode.lowercase()) {
-                            "face" -> 1.95f
-                            "half" -> 1.4f
-                            else -> 1f
-                        }
-                        val previewOffsetY = when (userAvatarCropMode.lowercase()) {
-                            "face" -> 115f
-                            "half" -> 50f
-                            else -> 0f
-                        }
-                        Image(
-                            painter = painterResource(id = activePoseRes),
+                        com.example.ui.components.MascotAvatarImage(
+                            resId = activePoseRes,
+                            cropMode = tempCropMode,
                             contentDescription = "Selected DP",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(12.dp)
-                                .graphicsLayer(
-                                    scaleX = previewScale,
-                                    scaleY = previewScale,
-                                    translationY = previewOffsetY
-                                )
+                            isCircleAvatar = false,
+                            fullPadding = 12.dp,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
@@ -1986,14 +1954,14 @@ fun EditProfileFullScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     cropOptions.forEach { (modeKey, modeLabel, modeDesc) ->
-                        val isSelected = userAvatarCropMode.equals(modeKey, ignoreCase = true)
+                        val isSelected = tempCropMode.equals(modeKey, ignoreCase = true)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (isSelected) Color(0xFFDCFCE7) else Color(0xFFF1F5F9),
                             border = androidx.compose.foundation.BorderStroke(1.5.dp, if (isSelected) Color(0xFF10B981) else Color(0xFFE2E8F0)),
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { repository.setUserAvatarCropMode(modeKey) }
+                                .clickable { tempCropMode = modeKey }
                         ) {
                             Column(
                                 modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
