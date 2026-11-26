@@ -32,13 +32,13 @@ fun MascotAvatarImage(
 ) {
     val normalized = cropMode.lowercase()
     val scale = when (normalized) {
-        "face" -> if (isCircleAvatar) 1.75f else 1.85f
-        "half" -> if (isCircleAvatar) 1.38f else 1.42f
+        "face" -> if (isCircleAvatar) 1.68f else 1.75f
+        "half" -> if (isCircleAvatar) 1.35f else 1.40f
         else -> 1f
     }
     val origin = when (normalized) {
-        "face" -> TransformOrigin(0.5f, 0.14f)
-        "half" -> TransformOrigin(0.5f, 0.24f)
+        "face" -> TransformOrigin(0.5f, 0.08f)
+        "half" -> TransformOrigin(0.5f, 0.22f)
         else -> TransformOrigin.Center
     }
 

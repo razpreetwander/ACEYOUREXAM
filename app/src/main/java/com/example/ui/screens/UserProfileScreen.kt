@@ -386,54 +386,27 @@ fun UserProfileScreen(
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        val activePoseRes = if (user.userCharId > 0) targetPoseRes else R.drawable.dino_char1_main
-                        when (user.avatarCropMode.lowercase()) {
-                            "half" -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape),
-                                    contentAlignment = Alignment.TopCenter
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = activePoseRes),
-                                        contentDescription = "Profile Avatar",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxWidth(1.35f)
-                                            .fillMaxHeight(1.35f)
-                                            .offset(y = (-2).dp)
-                                    )
-                                }
-                            }
-                            "face" -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape),
-                                    contentAlignment = Alignment.TopCenter
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = activePoseRes),
-                                        contentDescription = "Profile Avatar",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxWidth(1.9f)
-                                            .fillMaxHeight(1.9f)
-                                            .offset(y = (-4).dp)
-                                    )
-                                }
-                            }
-                            else -> { // "full"
-                                Image(
-                                    painter = painterResource(id = activePoseRes),
-                                    contentDescription = "Profile Avatar",
-                                    modifier = Modifier
-                                        .padding(4.dp)
-                                        .fillMaxSize(),
-                                    contentScale = ContentScale.Fit
-                                )
-                            }
+                        val activePoseRes = if (user.userCharId > 0) targetPoseRes else R.drawable.dino_bush_top_asset
+                        if (user.userCharId <= 0) {
+                            Image(
+                                painter = painterResource(id = activePoseRes),
+                                contentDescription = "Profile Avatar",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .fillMaxSize()
+                            )
+                        } else {
+                            com.example.ui.components.MascotAvatarImage(
+                                resId = activePoseRes,
+                                cropMode = user.avatarCropMode,
+                                contentDescription = "Profile Avatar",
+                                isCircleAvatar = true,
+                                fullPadding = 4.dp,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
                         }
                     }
 

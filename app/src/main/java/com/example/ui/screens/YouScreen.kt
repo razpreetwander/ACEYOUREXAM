@@ -62,7 +62,7 @@ data class DinoCharacterInfo(
 val dinoCharactersList = listOf(
     DinoCharacterInfo(
         id = 1,
-        name = "Dino Explorer",
+        name = "Razz",
         mainResId = R.drawable.dino_char1_main,
         poses = listOf(
             R.drawable.dino_char1_pose1,
@@ -74,7 +74,7 @@ val dinoCharactersList = listOf(
     ),
     DinoCharacterInfo(
         id = 2,
-        name = "Dino Scholar",
+        name = "Hammu",
         mainResId = R.drawable.dino_char2_main,
         poses = listOf(
             R.drawable.dino_char2_pose1,
@@ -86,7 +86,7 @@ val dinoCharactersList = listOf(
     ),
     DinoCharacterInfo(
         id = 3,
-        name = "Dino Hero",
+        name = "Ladki",
         mainResId = R.drawable.dino_char3_main,
         poses = listOf(
             R.drawable.dino_char3_pose1,
@@ -898,10 +898,11 @@ fun YouScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         if (isUnlocked) {
-                                            repository.setDinoCharacterAndPose(choice.id, 0)
+                                            val targetPose = if (choice.id == userCharId && userPoseIndex in 1..4) userPoseIndex else 1
+                                            repository.setDinoCharacterAndPose(choice.id, targetPose)
                                             Toast.makeText(context, "${choice.name} equipped! Tap Done when finished.", Toast.LENGTH_SHORT).show()
                                         } else {
-                                            val bought = repository.purchaseDinoCharacter(choice.id, choice.diamondPrice, 0)
+                                            val bought = repository.purchaseDinoCharacter(choice.id, choice.diamondPrice, 1)
                                             if (bought) {
                                                 Toast.makeText(
                                                     context,
