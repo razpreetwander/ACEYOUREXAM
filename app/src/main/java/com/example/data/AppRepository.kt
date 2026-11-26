@@ -143,7 +143,11 @@ class AppRepository(private val context: Context) {
     )
     val userProfileBgColor: StateFlow<Long> = _userProfileBgColor.asStateFlow()
 
+    @Volatile
+    private var lastLocalAppearanceMutationMs: Long = 0L
+
     fun setUserProfileBgColor(colorLong: Long) {
+        lastLocalAppearanceMutationMs = System.currentTimeMillis()
         _userProfileBgColor.value = colorLong
         prefs.edit().putLong("user_profile_bg_color", colorLong).apply()
         syncUserDataToFirestore()
@@ -156,6 +160,7 @@ class AppRepository(private val context: Context) {
     val userBgThemeIndex: StateFlow<Int> = _userBgThemeIndex.asStateFlow()
 
     fun setUserBgThemeIndex(index: Int) {
+        lastLocalAppearanceMutationMs = System.currentTimeMillis()
         val safeIndex = index.coerceIn(1, 6)
         _userBgThemeIndex.value = safeIndex
         prefs.edit().putInt("user_bg_theme_index", safeIndex).apply()
@@ -169,6 +174,7 @@ class AppRepository(private val context: Context) {
     val userAvatarCropMode: StateFlow<String> = _userAvatarCropMode.asStateFlow()
 
     fun setUserAvatarCropMode(mode: String) {
+        lastLocalAppearanceMutationMs = System.currentTimeMillis()
         val clean = when (mode.lowercase()) {
             "half" -> "half"
             "face" -> "face"
@@ -211,6 +217,7 @@ class AppRepository(private val context: Context) {
         if (charId > 0 && charId !in _unlockedDinoCharIds.value) {
             return
         }
+        lastLocalAppearanceMutationMs = System.currentTimeMillis()
         _userCharId.value = charId
         _userPoseIndex.value = poseIndex
         prefs.edit()
@@ -221,6 +228,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun setDinoPoseIndex(poseIndex: Int) {
+        lastLocalAppearanceMutationMs = System.currentTimeMillis()
         _userPoseIndex.value = poseIndex
         prefs.edit().putInt("user_pose_index", poseIndex).apply()
         syncUserDataToFirestore()
@@ -1123,6 +1131,7 @@ class AppRepository(private val context: Context) {
         }
         val nowMs = System.currentTimeMillis()
         lastLocalDiamondMutationMs = nowMs
+        lastLocalAppearanceMutationMs = nowMs
         val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
         val newExact = (baseExact - price.toDouble()).coerceAtLeast(0.0)
         val newInt = newExact.toInt().coerceAtLeast(0)
@@ -1153,6 +1162,7 @@ class AppRepository(private val context: Context) {
         if (_userDiamonds.value < amount) return false
         val nowMs = System.currentTimeMillis()
         lastLocalDiamondMutationMs = nowMs
+        lastLocalAppearanceMutationMs = nowMs
         val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
         val newExact = (baseExact - amount.toDouble()).coerceAtLeast(0.0)
         val newInt = newExact.toInt().coerceAtLeast(0)
@@ -1170,6 +1180,7 @@ class AppRepository(private val context: Context) {
         if (amount <= 0) return true
         val nowMs = System.currentTimeMillis()
         lastLocalDiamondMutationMs = nowMs
+        lastLocalAppearanceMutationMs = nowMs
         val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble())
         val newExact = baseExact + amount.toDouble()
         saveScopedDiamondsState(
@@ -2777,31 +2788,36 @@ class AppRepository(private val context: Context) {
                     }
 
                     syncEntitlementsFromDocSnapshot(snapshot)
-                    val remoteChar = snapshot.getLong("userCharId")?.toInt()
-                    if (remoteChar != null && remoteChar != _userCharId.value && (remoteChar == 0 || remoteChar in _unlockedDinoCharIds.value)) {
-                        _userCharId.value = remoteChar
-                        prefs.edit().putInt("user_char_id", remoteChar).apply()
-                    }
-                    val remotePose = snapshot.getLong("userPoseIndex")?.toInt()
-                    if (remotePose != null && remotePose != _userPoseIndex.value) {
-                        _userPoseIndex.value = remotePose
-                        prefs.edit().putInt("user_pose_index", remotePose).apply()
-                    }
-                    val remoteBg = snapshot.getLong("profileBgColor")
-                    if (remoteBg != null && remoteBg != _userProfileBgColor.value) {
-                        _userProfileBgColor.value = remoteBg
-                        prefs.edit().putLong("user_profile_bg_color", remoteBg).apply()
-                    }
-                    val remoteBgIndex = snapshot.getLong("bgThemeIndex")?.toInt()
-                    if (remoteBgIndex != null && remoteBgIndex in 1..6 && remoteBgIndex != _userBgThemeIndex.value) {
-                        _userBgThemeIndex.value = remoteBgIndex
-                        prefs.edit().putInt("user_bg_theme_index", remoteBgIndex).apply()
-                    }
-                    val remoteCropMode = snapshot.getString("avatarCropMode")
-                    if (!remoteCropMode.isNullOrBlank() && remoteCropMode != _userAvatarCropMode.value) {
-                        val cleanMode = when(remoteCropMode.lowercase()) { "half" -> "half"; "face" -> "face"; else -> "full" }
-                        _userAvatarCropMode.value = cleanMode
-                        prefs.edit().putString("user_avatar_crop_mode", cleanMode).apply()
+                    val isRecentLocalAppearanceEdit =
+                        (System.currentTimeMillis() - lastLocalAppearanceMutationMs) < 15_000L ||
+                            snapshot.metadata.hasPendingWrites()
+                    if (!isRecentLocalAppearanceEdit) {
+                        val remoteChar = snapshot.getLong("userCharId")?.toInt()
+                        if (remoteChar != null && remoteChar != _userCharId.value && (remoteChar == 0 || remoteChar in _unlockedDinoCharIds.value)) {
+                            _userCharId.value = remoteChar
+                            prefs.edit().putInt("user_char_id", remoteChar).apply()
+                        }
+                        val remotePose = snapshot.getLong("userPoseIndex")?.toInt()
+                        if (remotePose != null && remotePose != _userPoseIndex.value) {
+                            _userPoseIndex.value = remotePose
+                            prefs.edit().putInt("user_pose_index", remotePose).apply()
+                        }
+                        val remoteBg = snapshot.getLong("profileBgColor")
+                        if (remoteBg != null && remoteBg != _userProfileBgColor.value) {
+                            _userProfileBgColor.value = remoteBg
+                            prefs.edit().putLong("user_profile_bg_color", remoteBg).apply()
+                        }
+                        val remoteBgIndex = snapshot.getLong("bgThemeIndex")?.toInt()
+                        if (remoteBgIndex != null && remoteBgIndex in 1..6 && remoteBgIndex != _userBgThemeIndex.value) {
+                            _userBgThemeIndex.value = remoteBgIndex
+                            prefs.edit().putInt("user_bg_theme_index", remoteBgIndex).apply()
+                        }
+                        val remoteCropMode = snapshot.getString("avatarCropMode")
+                        if (!remoteCropMode.isNullOrBlank() && remoteCropMode != _userAvatarCropMode.value) {
+                            val cleanMode = when(remoteCropMode.lowercase()) { "half" -> "half"; "face" -> "face"; else -> "full" }
+                            _userAvatarCropMode.value = cleanMode
+                            prefs.edit().putString("user_avatar_crop_mode", cleanMode).apply()
+                        }
                     }
                     val snapUid = snapshot.id.ifBlank { getEffectiveUserId() }
                     if (activeStreakUid != snapUid) {
@@ -9719,6 +9735,7 @@ class AppRepository(private val context: Context) {
         if (diamondsToAdd <= 0) return
         val nowMs = System.currentTimeMillis()
         lastLocalDiamondMutationMs = nowMs
+        lastLocalAppearanceMutationMs = nowMs
         val uid = getEffectiveUserId()
         val emailKey = resolveCurrentEmailKey()
         val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble(), readScopedDiamondsExact(uid, emailKey))
@@ -10649,6 +10666,7 @@ class AppRepository(private val context: Context) {
 
         val nowMs = System.currentTimeMillis()
         lastLocalDiamondMutationMs = nowMs
+        lastLocalAppearanceMutationMs = nowMs
         val activeUidForAttempt = getEffectiveUserId()
         val activeEmailForAttempt = resolveCurrentEmailKey()
         val baseExact = maxOf(_userDiamondsExact.value, _userDiamonds.value.toDouble(), readScopedDiamondsExact(activeUidForAttempt, activeEmailForAttempt))
