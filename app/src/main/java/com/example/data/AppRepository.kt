@@ -2466,6 +2466,8 @@ class AppRepository(private val context: Context) {
                     "displayName" to _userName.value,
                     "handle" to _userHandle.value,
                     "handleLower" to _userHandle.value.removePrefix("@").trim().lowercase(),
+                    "email" to email,
+                    "emailLower" to email.trim().lowercase(Locale.ROOT),
                     "phone" to _userPhone.value,
                     "phoneNumber" to _userPhone.value,
                     "phoneVerified" to _isPhoneVerified.value,
@@ -11073,6 +11075,11 @@ class AppRepository(private val context: Context) {
 
     fun verifyAndSaveUniqueUserHandle(rawHandle: String, onResult: (Boolean, String?) -> Unit) {
         val clean = rawHandle.removePrefix("@").trim().replace("\\s+".toRegex(), "_").lowercase()
+        val existingClean = _userHandle.value.removePrefix("@").trim().lowercase()
+        if (clean == existingClean && clean.isNotBlank()) {
+            onResult(true, null)
+            return
+        }
         val validation = com.example.util.NameSafetyValidator.validate(clean)
         if (!validation.isValid) {
             onResult(false, validation.errorMessage ?: "Invalid username")
@@ -11084,7 +11091,10 @@ class AppRepository(private val context: Context) {
         }
         val currentUid = getEffectiveUserId()
         try {
-            db.collection("users").get()
+            db.collection("users")
+                .whereEqualTo("handleLower", clean)
+                .limit(5)
+                .get()
                 .addOnSuccessListener { snap ->
                     val conflict = snap?.documents?.any { doc ->
                         doc.id != currentUid &&

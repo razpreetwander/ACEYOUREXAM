@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -1798,20 +1799,20 @@ fun EditProfileFullScreen(
     val activeBgColor = Color(userProfileBgColor)
     val activeBgTheme = profileBgOptions.firstOrNull { it.id == userBgThemeIndex } ?: profileBgOptions[0]
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    androidx.activity.compose.BackHandler { onDismiss() }
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        color = Color.White
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color.White
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
-            ) {
                 // Top Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1837,7 +1838,7 @@ fun EditProfileFullScreen(
                         tempHandle.trim().length >= 2 && repository.isUsernameTakenByAnotherUser(tempHandle)
                     }
 
-                    val isGoalOverLimit = tempGoal.length > 15
+                    val isGoalOverLimit = tempGoal.length > 35
 
                     Button(
                         onClick = {
@@ -1845,7 +1846,12 @@ fun EditProfileFullScreen(
                                 Toast.makeText(context, "Please enter a valid Full Name!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
-                            if (isGoalOverLimit || tempGoal.isBlank()) {
+                            if (tempGoal.isBlank()) {
+                                Toast.makeText(context, "Please enter or select a Target Goal!", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            if (isGoalOverLimit) {
+                                Toast.makeText(context, "Target Goal must be 35 characters or less!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
                             if (isHandleTaken) {
@@ -1866,7 +1872,7 @@ fun EditProfileFullScreen(
                                 }
                             }
                         },
-                        enabled = !isSavingProfile && !isHandleTaken && !isGoalOverLimit && tempGoal.isNotBlank(),
+                        enabled = !isSavingProfile,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF0F4739),
                             disabledContainerColor = Color(0xFFCBD5E1)
@@ -1907,6 +1913,16 @@ fun EditProfileFullScreen(
                                 .padding(12.dp)
                         )
                     } else {
+                        val previewScale = when (userAvatarCropMode.lowercase()) {
+                            "face" -> 1.95f
+                            "half" -> 1.4f
+                            else -> 1f
+                        }
+                        val previewOffsetY = when (userAvatarCropMode.lowercase()) {
+                            "face" -> 115f
+                            "half" -> 50f
+                            else -> 0f
+                        }
                         Image(
                             painter = painterResource(id = activePoseRes),
                             contentDescription = "Selected DP",
@@ -1914,6 +1930,11 @@ fun EditProfileFullScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(12.dp)
+                                .graphicsLayer(
+                                    scaleX = previewScale,
+                                    scaleY = previewScale,
+                                    translationY = previewOffsetY
+                                )
                         )
                     }
                 }
@@ -2082,7 +2103,7 @@ fun EditProfileFullScreen(
                 Text("Target Goal / Exam", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
                 Spacer(modifier = Modifier.height(8.dp))
                 val exams = listOf("UPSC", "SSC CGL", "Banking", "Railway RRB", "Defence", "State PCS", "NEET / JEE")
-                val isTempGoalOverLimit = tempGoal.length > 15
+                val isTempGoalOverLimit = tempGoal.length > 35
                 OutlinedTextField(
                     value = tempGoal,
                     onValueChange = { tempGoal = it },
@@ -2284,7 +2305,6 @@ fun EditProfileFullScreen(
                 Spacer(modifier = Modifier.height(30.dp))
             }
         }
-    }
 }
 
 @Composable
