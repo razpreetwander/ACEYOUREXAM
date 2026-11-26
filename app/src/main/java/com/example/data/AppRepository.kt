@@ -10641,10 +10641,9 @@ class AppRepository(private val context: Context) {
         _testAttempts.value = updated
         persistTestAttempts(updated)
 
-        // Diamonds earned proportionally by total questions in test (100 Qs -> 25 Diamonds, 50 Qs -> 12.5, etc.)
-        // Fractional internally, displayed as integer (no decimal points shown in UI).
-        val exactEarnedDiamonds = (enrichedRecord.totalQuestions * 25.0) / 100.0
-        val earnedPoints = exactEarnedDiamonds.toInt()
+        // Free diamonds for taking tests disabled as requested; test score/streak/leaderboard still update.
+        val exactEarnedDiamonds = 0.0
+        val earnedPoints = 0
         val attemptedQuestionsCount = (enrichedRecord.correctCount + enrichedRecord.incorrectCount).coerceIn(0, enrichedRecord.totalQuestions)
         val unattemptedQuestionsCount = (enrichedRecord.totalQuestions - attemptedQuestionsCount).coerceAtLeast(0)
 
