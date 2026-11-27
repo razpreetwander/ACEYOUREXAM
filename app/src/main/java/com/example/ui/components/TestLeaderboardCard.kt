@@ -39,15 +39,15 @@ data class TestLeaderboardEntry(
 
 @Composable
 fun TestLeaderboardCard(
+    repository: AppRepository,
     testId: String,
     currentUserScore: Double,
     currentUserMaxMarks: Double,
     currentUserAccuracy: Int,
     currentUserTimeSeconds: Int
 ) {
-    val repository = remember { runCatching { AppRepository.getInstance() }.getOrNull() }
-    val currentUid = remember(repository) { repository?.getEffectiveUserId()?.trim().orEmpty() }
-    val currentUserName = remember(repository) { repository?.userName?.value?.trim()?.ifBlank { "You" } ?: "You" }
+    val currentUid = remember(repository) { repository.getEffectiveUserId().trim() }
+    val currentUserName = remember(repository) { repository.userName.value.trim().ifBlank { "You" } }
 
     var isLoading by remember(testId) { mutableStateOf(true) }
     var entries by remember(testId) { mutableStateOf<List<TestLeaderboardEntry>>(emptyList()) }
@@ -77,7 +77,7 @@ fun TestLeaderboardCard(
                     .get()
                     .await()
 
-                val nameLookup = repository?.leaderboardUsers?.value?.associateBy({ it.uid }, { it.name }).orEmpty()
+                val nameLookup = repository.leaderboardUsers.value.associateBy({ it.uid }, { it.name })
 
                 for (doc in snap.documents) {
                     val uid = doc.getString("userId")?.trim().orEmpty().ifBlank { doc.id }

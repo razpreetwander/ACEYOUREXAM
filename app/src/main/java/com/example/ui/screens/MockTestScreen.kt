@@ -244,6 +244,31 @@ fun MockTestScreen(
         }
 
         // Question Grid Bottom Sheet
+        var showGridSubmitConfirmDialog by remember { mutableStateOf(false) }
+        if (showGridSubmitConfirmDialog) {
+            AlertDialog(
+                onDismissRequest = { showGridSubmitConfirmDialog = false },
+                containerColor = Color.White,
+                title = { Text("Submit Test?", fontWeight = FontWeight.Bold, color = AceTextDark) },
+                text = { Text("Are you sure you want to submit this test now?", color = AceTextMuted) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showGridSubmitConfirmDialog = false
+                            engine.submitTest()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AceGreen)
+                    ) {
+                        Text("Yes, Submit", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showGridSubmitConfirmDialog = false }) {
+                        Text("Cancel", color = AceTextMuted)
+                    }
+                }
+            )
+        }
         if (showGridSheet) {
             ModalBottomSheet(
                 onDismissRequest = { showGridSheet = false },
@@ -336,7 +361,7 @@ fun MockTestScreen(
                     Button(
                         onClick = {
                             showGridSheet = false
-                            showSubmitDialog = true
+                            showGridSubmitConfirmDialog = true
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = AceGreen),
@@ -445,6 +470,7 @@ fun MockTestScreen(
         // Screen State 1: COMPLETED -> Result Screen
         if (s.isCompleted) {
             TestResultReviewScreen(
+                repository = repository,
                 config = c,
                 state = s,
                 engine = engine,
@@ -2307,6 +2333,7 @@ private fun ActiveMockTestQuestionScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TestResultReviewScreen(
+    repository: AppRepository,
     config: MockTestConfig,
     state: TestState,
     engine: MockTestEngine,
@@ -2676,6 +2703,7 @@ private fun TestResultReviewScreen(
 
                             Spacer(modifier = Modifier.height(16.dp))
                             com.example.ui.components.TestLeaderboardCard(
+                                repository = repository,
                                 testId = config.testId,
                                 currentUserScore = evaluation.score,
                                 currentUserMaxMarks = evaluation.maxMarks,
@@ -2868,13 +2896,8 @@ private fun TestResultReviewScreen(
             // SECTION B: Question-by-Question Review & Detailed Solutions (always shown on Tab 1, and also below Overview on Tab 0)
             item {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    val solutionLanguages = remember(config) {
-                        val detected = linkedSetOf<String>()
-                        config.languages.forEach { if (it.isNotBlank()) detected.add(it.trim()) }
-                        config.questions.forEach { q ->
-                            q.questionTextTranslations.keys.forEach { if (it.isNotBlank()) detected.add(it.trim()) }
-                        }
-                        if (detected.isEmpty()) listOf("English") else detected.toList()
+                    val solutionLanguages = remember(config.languages) {
+                        config.languages.map { it.trim() }.filter { it.isNotBlank() }.distinct().ifEmpty { listOf("English") }
                     }
 
                     Row(
