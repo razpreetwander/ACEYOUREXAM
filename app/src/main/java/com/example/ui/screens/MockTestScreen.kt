@@ -331,7 +331,29 @@ fun MockTestScreen(
                         SimpleLegendItem(Color(0xFFE2E8F0), "Not Visited")
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Button(
+                        onClick = {
+                            showGridSheet = false
+                            showSubmitDialog = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AceGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text(
+                            text = "Submit Test",
+                            fontFamily = FontFamily.Default,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = Color.White
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
                 }
             }
         }
@@ -1595,8 +1617,14 @@ private fun ActiveMockTestQuestionScreen(
                             }
                             Spacer(modifier = Modifier.width(4.dp))
                             Column(modifier = Modifier.weight(1f, fill = false)) {
+                                val cleanHeaderTitle = remember(config.title) {
+                                    config.title
+                                        .replace(Regex("^\"?title\"?\\s*:\\s*\"?"), "")
+                                        .trimEnd('"')
+                                        .trim()
+                                }
                                 Text(
-                                    text = config.title,
+                                    text = cleanHeaderTitle,
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp,
@@ -1614,7 +1642,8 @@ private fun ActiveMockTestQuestionScreen(
                                     if (cleanHeaderSubj != null) {
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
-                                            color = Color(0xFFE0E7FF)
+                                            color = Color(0xFFE0E7FF),
+                                            modifier = Modifier.weight(1f, fill = false)
                                         ) {
                                             Text(
                                                 text = cleanHeaderSubj,
@@ -1622,11 +1651,16 @@ private fun ActiveMockTestQuestionScreen(
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color(0xFF3730A3),
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                             )
                                         }
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.wrapContentWidth()
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.Timer,
                                             contentDescription = null,
@@ -1639,6 +1673,8 @@ private fun ActiveMockTestQuestionScreen(
                                             fontFamily = FontFamily.Default,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             color = if (state.timeLeftSeconds < 300) Color(0xFFE53935) else AceGreenDark
                                         )
                                     }
@@ -2645,6 +2681,14 @@ private fun TestResultReviewScreen(
                             }
 
                             Spacer(modifier = Modifier.height(16.dp))
+                            com.example.ui.components.TestLeaderboardCard(
+                                testId = config.testId,
+                                currentUserScore = evaluation.score,
+                                currentUserMaxMarks = evaluation.maxMarks,
+                                currentUserAccuracy = evaluation.accuracyPercentage,
+                                currentUserTimeSeconds = evaluation.timeSpentSeconds
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
                             HorizontalDivider(color = Color(0xFFF1F5F9))
                             Spacer(modifier = Modifier.height(14.dp))
 
@@ -2830,6 +2874,15 @@ private fun TestResultReviewScreen(
             // SECTION B: Question-by-Question Review & Detailed Solutions (always shown on Tab 1, and also below Overview on Tab 0)
             item {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    val solutionLanguages = remember(config) {
+                        val detected = linkedSetOf<String>()
+                        config.languages.forEach { if (it.isNotBlank()) detected.add(it.trim()) }
+                        config.questions.forEach { q ->
+                            q.questionTextTranslations.keys.forEach { if (it.isNotBlank()) detected.add(it.trim()) }
+                        }
+                        if (detected.isEmpty()) listOf("English") else detected.toList()
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2839,12 +2892,15 @@ private fun TestResultReviewScreen(
                             text = "Question-by-Question Review & Solutions",
                             fontFamily = FontFamily.Default,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            color = AceTextDark
+                            fontSize = 16.sp,
+                            color = AceTextDark,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
 
                         // Language Toggle for Solutions
-                        if (config.languages.size > 1) {
+                        if (solutionLanguages.size > 1) {
                             Row(
                                 modifier = Modifier
                                     .horizontalScroll(rememberScrollState())
@@ -2852,7 +2908,7 @@ private fun TestResultReviewScreen(
                                     .background(Color(0xFFE2E8F0))
                                     .padding(2.dp)
                             ) {
-                                config.languages.forEach { lang ->
+                                solutionLanguages.forEach { lang ->
                                     val isSelected = com.example.util.LanguageUtils.matchesLanguage(solutionLanguage, lang)
                                     Box(
                                         modifier = Modifier

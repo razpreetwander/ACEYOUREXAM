@@ -7778,6 +7778,22 @@ class AppRepository(private val context: Context) {
                 android.util.Log.w("AppRepository", "Error listening to makerx_folder_registry: ${e.message}")
             }
 
+            // 5a. Live listeners to `exam_folders`, `test_series`, `batches` so new folders from Mekar-X appear immediately without app restart
+            for (colName in listOf("exam_folders", "test_series", "batches")) {
+                try {
+                    db.collection(colName).addSnapshotListener { snap, err ->
+                        if (err == null && snap != null) {
+                            repoScope.launch(Dispatchers.Default) {
+                                processExamFoldersSnapshotInternal(snap)
+                                combineAndEmitFileSystem()
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Error listening to $colName: ${e.message}")
+                }
+            }
+
             // 5b. Live listener to `categories` collection and its exam/subfolder hierarchy (processed on background thread)
             try {
                 db.collection("categories").addSnapshotListener { snap, err ->
