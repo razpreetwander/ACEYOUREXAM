@@ -1617,14 +1617,8 @@ private fun ActiveMockTestQuestionScreen(
                             }
                             Spacer(modifier = Modifier.width(4.dp))
                             Column(modifier = Modifier.weight(1f, fill = false)) {
-                                val cleanHeaderTitle = remember(config.title) {
-                                    config.title
-                                        .replace(Regex("^\"?title\"?\\s*:\\s*\"?"), "")
-                                        .trimEnd('"')
-                                        .trim()
-                                }
                                 Text(
-                                    text = cleanHeaderTitle,
+                                    text = config.title,
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp,
