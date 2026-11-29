@@ -4430,6 +4430,29 @@ class AppRepository(private val context: Context) {
         return nonContainer.firstOrNull()?.takeIf { it.isNotBlank() } ?: fallback
     }
 
+    private fun isSyntheticDeletedOrGhostDoc(doc: com.google.firebase.firestore.DocumentSnapshot): Boolean {
+        val idLower = doc.id.trim().lowercase(java.util.Locale.ROOT)
+        if (idLower.startsWith("category_del_") ||
+            idLower.startsWith("folder_del_") ||
+            idLower.startsWith("del_folder_")
+        ) {
+            return true
+        }
+        val hasExplicitName = !(doc.getString("name").isNullOrBlank() &&
+            doc.getString("title").isNullOrBlank() &&
+            doc.getString("examName").isNullOrBlank() &&
+            doc.getString("folderName").isNullOrBlank())
+        if (!hasExplicitName && (
+                idLower.startsWith("competitive_government__") ||
+                idLower.startsWith("competitive_subject_") ||
+                idLower.contains("__")
+            )
+        ) {
+            return true
+        }
+        return false
+    }
+
     private fun parseAppDirectoryDoc(
         doc: com.google.firebase.firestore.DocumentSnapshot,
         defaultSectionType: String = ""
@@ -4445,7 +4468,7 @@ class AppRepository(private val context: Context) {
             docIdLower == "subject_study" ||
             docIdLower == "subject_wise"
         ) return null
-        if (FolderStructureSyncService.isFolderDocDeleted(doc)) return null
+        if (isSyntheticDeletedOrGhostDoc(doc) || FolderStructureSyncService.isFolderDocDeleted(doc)) return null
 
         val status = (doc.getString("status") ?: "ACTIVE").trim().uppercase(java.util.Locale.ROOT)
 
@@ -5317,7 +5340,7 @@ class AppRepository(private val context: Context) {
     }
 
     private fun parseFolderStructureDoc(doc: com.google.firebase.firestore.DocumentSnapshot): FileSystemNode? {
-        if (FolderStructureSyncService.isFolderDocDeleted(doc)) return null
+        if (isSyntheticDeletedOrGhostDoc(doc) || FolderStructureSyncService.isFolderDocDeleted(doc)) return null
         val status = (doc.getString("status") ?: "ACTIVE").trim().uppercase(java.util.Locale.ROOT)
 
         val title = (doc.getString("title") ?: doc.getString("name") ?: "").trim()
@@ -6987,7 +7010,7 @@ class AppRepository(private val context: Context) {
                         (eSlug.isNotBlank() && !FolderStructureSyncService.isGenericLeafOrFormatSlug(eSlug) && eSlug in FolderStructureSyncService.liveDeletedRegistryIds) ||
                         (eCanon.isNotBlank() && FolderStructureSyncService.liveDeletedCanonPaths.any { eCanon == it || eCanon.startsWith("$it/") })
 
-                    if (isExplicitlyDeleted || eName.isBlank()) {
+                    if (isSyntheticDeletedOrGhostDoc(eDoc) || isExplicitlyDeleted || eName.isBlank()) {
                         if (eCanon.isNotBlank()) deletedExamCanons.add(eCanon)
                         purgeDescendantListenersAndNodes("$catDocId::${eDoc.id}")
                         continue
@@ -7059,7 +7082,7 @@ class AppRepository(private val context: Context) {
                     (catName.lowercase(java.util.Locale.ROOT) in FolderStructureSyncService.liveDeletedRegistryIds)
                 ))
 
-            if (isExplicitlyDeleted) {
+            if (isSyntheticDeletedOrGhostDoc(catDoc) || isExplicitlyDeleted) {
                 val canon = FolderStructureSyncService.canonicalizeFolderPath(rawFullPath.ifBlank { catName })
                 if (canon.isNotBlank()) deletedCatCanons.add(canon)
                 continue
