@@ -9872,48 +9872,53 @@ class AppRepository(private val context: Context) {
     }
 
     init {
-        // Priority 0 (Testbook-Style Instant Cache-First Startup):
-        // Populate _fileSystemNodes and test catalog from LocalEncryptedCacheManager BEFORE making any network calls,
-        // and set _isHomeCatalogReady.value = true immediately so SplashScreen finishes in 600ms without freezing or waiting on network round-trips.
-        try {
-            LocalEncryptedCacheManager.init(context)
-            val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
-            if (cachedBundle != null) {
-                startupCachedBundle = cachedBundle
-                if (_deletedItemsRegistrySet.value.isEmpty() && cachedBundle.deletedItems.isNotEmpty()) {
-                    _deletedItemsRegistrySet.value = cachedBundle.deletedItems
-                    FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
-                }
-                if (_examFoldersGlobalLockMap.value.isEmpty() && cachedBundle.examFoldersLockMap.isNotEmpty()) {
-                    _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
-                }
-                if (cachedBundle.fileSystemNodes.isNotEmpty()) {
-                    val delIds = cachedBundle.deletedItems
-                    val filteredNodes = cachedBundle.fileSystemNodes.filterNot { n ->
-                        val cleanId = n.id.trim().lowercase(java.util.Locale.ROOT)
-                        val cleanTitle = cleanSlug(n.title)
-                        (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanId) && cleanId in delIds) ||
-                            (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanTitle) && cleanTitle in delIds)
-                    }
-                    _fileSystemNodes.value = filteredNodes
-                    updateActiveExamCategories(filteredNodes, _selectedGoalCategory.value)
-                    updateActiveSubjectCategories(filteredNodes)
-                }
-                if (cachedBundle.approvedTests.isNotEmpty()) {
-                    FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
-                }
-            }
-        } catch (e: Throwable) {
-            android.util.Log.w("AppRepository", "Error loading encrypted cache on startup: ${e.message}")
-        } finally {
-            repoScope.launch(Dispatchers.Default) {
-                kotlinx.coroutines.delay(1000L)
-                _isHomeCatalogReady.value = true
-            }
-        }
-
-        // Priority 1: Run background server synchronization asynchronously on Dispatchers.IO so the UI thread stays 100% free at 60 FPS
+        // Priority 0 + Priority 1 on Dispatchers.IO so MainActivity.onCreate never blocks the UI thread
+        // with file I/O, AES decryption, or large JSON parsing on startup.
         repoScope.launch(Dispatchers.IO) {
+            var loadedFromCache = false
+            try {
+                LocalEncryptedCacheManager.init(context)
+                val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
+                if (cachedBundle != null) {
+                    startupCachedBundle = cachedBundle
+                    if (_deletedItemsRegistrySet.value.isEmpty() && cachedBundle.deletedItems.isNotEmpty()) {
+                        _deletedItemsRegistrySet.value = cachedBundle.deletedItems
+                        FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
+                    }
+                    if (_examFoldersGlobalLockMap.value.isEmpty() && cachedBundle.examFoldersLockMap.isNotEmpty()) {
+                        _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
+                    }
+                    if (cachedBundle.fileSystemNodes.isNotEmpty()) {
+                        val delIds = cachedBundle.deletedItems
+                        val filteredNodes = cachedBundle.fileSystemNodes.filterNot { n ->
+                            val cleanId = n.id.trim().lowercase(java.util.Locale.ROOT)
+                            val cleanTitle = cleanSlug(n.title)
+                            (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanId) && cleanId in delIds) ||
+                                (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanTitle) && cleanTitle in delIds)
+                        }
+                        _fileSystemNodes.value = filteredNodes
+                        updateActiveExamCategories(filteredNodes, _selectedGoalCategory.value)
+                        updateActiveSubjectCategories(filteredNodes)
+                        loadedFromCache = filteredNodes.isNotEmpty()
+                    }
+                    if (cachedBundle.approvedTests.isNotEmpty()) {
+                        FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
+                    }
+                }
+            } catch (e: Throwable) {
+                android.util.Log.w("AppRepository", "Error loading encrypted cache on startup: ${e.message}")
+            }
+
+            if (loadedFromCache) {
+                _isHomeCatalogReady.value = true
+            } else {
+                repoScope.launch(Dispatchers.Default) {
+                    kotlinx.coroutines.delay(800L)
+                    _isHomeCatalogReady.value = true
+                }
+            }
+
+            // Priority 1: Run background server synchronization asynchronously on Dispatchers.IO
             try {
                 startListeningToFileSystem()
                 startListeningToPaymentConfig()
