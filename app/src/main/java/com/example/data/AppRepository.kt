@@ -7354,17 +7354,21 @@ class AppRepository(private val context: Context) {
 
         repoScope.launch(Dispatchers.IO) {
             try {
-                // 1. Fetch app_directory
+                // 1. Fetch primary single-source folder tree: `app_directory`
+                var hasPrimaryAppDir = false
                 try {
                     val appDirSnap = com.google.android.gms.tasks.Tasks.await(
                         db.collection("app_directory").get(com.google.firebase.firestore.Source.SERVER)
                     )
-                    if (appDirSnap != null) processAppDirectorySnapshotInternal(appDirSnap)
+                    if (appDirSnap != null && !appDirSnap.isEmpty) {
+                        hasPrimaryAppDir = true
+                        processAppDirectorySnapshotInternal(appDirSnap)
+                    }
                 } catch (e: Exception) {
                     android.util.Log.w("AppRepository", "Error fetching app_directory: ${e.message}")
                 }
 
-                // 2. Fetch settings/makerx_folder_registry
+                // 2. Fetch settings/makerx_folder_registry (1 doc)
                 try {
                     val settingsSnap = com.google.android.gms.tasks.Tasks.await(
                         db.collection("settings").document("makerx_folder_registry").get(com.google.firebase.firestore.Source.SERVER)
@@ -7374,14 +7378,16 @@ class AppRepository(private val context: Context) {
                     android.util.Log.w("AppRepository", "Error fetching settings registry: ${e.message}")
                 }
 
-                // 3. Fetch folders mirror collection
-                try {
-                    val foldersSnap = com.google.android.gms.tasks.Tasks.await(
-                        db.collection("folders").get(com.google.firebase.firestore.Source.SERVER)
-                    )
-                    if (foldersSnap != null) processFoldersSnapshotInternal(foldersSnap)
-                } catch (e: Exception) {
-                    android.util.Log.w("AppRepository", "Error fetching folders: ${e.message}")
+                // 3. Fallback to legacy `folders` only if `app_directory` is empty
+                if (!hasPrimaryAppDir) {
+                    try {
+                        val foldersSnap = com.google.android.gms.tasks.Tasks.await(
+                            db.collection("folders").get(com.google.firebase.firestore.Source.SERVER)
+                        )
+                        if (foldersSnap != null) processFoldersSnapshotInternal(foldersSnap)
+                    } catch (e: Exception) {
+                        android.util.Log.w("AppRepository", "Error fetching folders: ${e.message}")
+                    }
                 }
 
                 // 4. Fetch publicly approved tests from 'tests' collection only
@@ -7411,32 +7417,18 @@ class AppRepository(private val context: Context) {
                 val deduplicatedApprovedTests = FolderStructureSyncService.deduplicateTests(parsedItems)
                 FolderStructureSyncService.updateCachedTests(deduplicatedApprovedTests)
 
-                // 5. Fetch exam_folders, test_series, batches
-                try {
-                    val examFoldersSnap = com.google.android.gms.tasks.Tasks.await(
-                        db.collection("exam_folders").get(com.google.firebase.firestore.Source.SERVER)
-                    )
-                    if (examFoldersSnap != null) processExamFoldersSnapshotInternal(examFoldersSnap)
-                } catch (e: Exception) {
-                    android.util.Log.w("AppRepository", "Error fetching exam_folders: ${e.message}")
-                }
-
-                try {
-                    val testSeriesSnap = com.google.android.gms.tasks.Tasks.await(
-                        db.collection("test_series").get(com.google.firebase.firestore.Source.SERVER)
-                    )
-                    if (testSeriesSnap != null) processExamFoldersSnapshotInternal(testSeriesSnap)
-                } catch (e: Exception) {
-                    android.util.Log.w("AppRepository", "Error fetching test_series: ${e.message}")
-                }
-
-                try {
-                    val batchesSnap = com.google.android.gms.tasks.Tasks.await(
-                        db.collection("batches").get(com.google.firebase.firestore.Source.SERVER)
-                    )
-                    if (batchesSnap != null) processExamFoldersSnapshotInternal(batchesSnap)
-                } catch (e: Exception) {
-                    android.util.Log.w("AppRepository", "Error fetching batches: ${e.message}")
+                // 5. Fallback to legacy exam_folders, test_series, batches only if `app_directory` was empty
+                if (!hasPrimaryAppDir) {
+                    for (legacyCol in listOf("exam_folders", "test_series", "batches")) {
+                        try {
+                            val legacySnap = com.google.android.gms.tasks.Tasks.await(
+                                db.collection(legacyCol).get(com.google.firebase.firestore.Source.SERVER)
+                            )
+                            if (legacySnap != null) processExamFoldersSnapshotInternal(legacySnap)
+                        } catch (e: Exception) {
+                            android.util.Log.w("AppRepository", "Error fetching $legacyCol: ${e.message}")
+                        }
+                    }
                 }
 
                 // 6. Dedicated Pricing Control: test_pricing_control
@@ -7469,14 +7461,16 @@ class AppRepository(private val context: Context) {
                     android.util.Log.w("AppRepository", "Error fetching recycle_bin: ${e.message}")
                 }
 
-                // 8. Categories collection
-                try {
-                    val catSnap = com.google.android.gms.tasks.Tasks.await(
-                        db.collection("categories").get(com.google.firebase.firestore.Source.SERVER)
-                    )
-                    if (catSnap != null) processCategoriesSnapshotInternal(catSnap)
-                } catch (e: Exception) {
-                    android.util.Log.w("AppRepository", "Error fetching categories: ${e.message}")
+                // 8. Categories fallback only if `app_directory` was empty
+                if (!hasPrimaryAppDir) {
+                    try {
+                        val catSnap = com.google.android.gms.tasks.Tasks.await(
+                            db.collection("categories").get(com.google.firebase.firestore.Source.SERVER)
+                        )
+                        if (catSnap != null) processCategoriesSnapshotInternal(catSnap)
+                    } catch (e: Exception) {
+                        android.util.Log.w("AppRepository", "Error fetching categories: ${e.message}")
+                    }
                 }
 
                 // Finalize and save timestamp & catalog metadata bundle in encrypted storage
