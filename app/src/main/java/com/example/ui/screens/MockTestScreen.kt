@@ -1496,6 +1496,7 @@ private fun ActiveMockTestQuestionScreen(
     val selectedOptionIndex = currentQ?.let { state.answers[it.id] ?: state.answers[it.baseId] }
 
     var showPauseConfirmDialog by remember { mutableStateOf(false) }
+    var showCalculatorDialog by remember { mutableStateOf(false) }
     var languageMenuExpanded by remember { mutableStateOf(false) }
     var zoomImageUrl by remember { mutableStateOf<String?>(null) }
 
@@ -1925,6 +1926,11 @@ private fun ActiveMockTestQuestionScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
 
+                        // In-Test Calculator Button (Testbook-style)
+                        IconButton(onClick = { showCalculatorDialog = true }) {
+                            Icon(Icons.Default.Calculate, contentDescription = "Calculator", tint = AceTextDark)
+                        }
+
                         // Question Palette Grid Button
                         IconButton(onClick = onOpenGrid) {
                             Icon(Icons.Default.GridView, contentDescription = "Question Palette", tint = AceTextDark)
@@ -1935,6 +1941,9 @@ private fun ActiveMockTestQuestionScreen(
         }
     }
     ) { padding ->
+        if (showCalculatorDialog) {
+            com.example.ui.components.InTestCalculatorDialog(onDismiss = { showCalculatorDialog = false })
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
