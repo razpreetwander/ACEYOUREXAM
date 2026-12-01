@@ -879,10 +879,6 @@ class AppRepository(private val context: Context) {
             db.collection("users").document(uid)
                 .collection("daily_records").document(date)
                 .set(recordData, SetOptions.merge())
-
-            db.collection("users").document(uid)
-                .collection("daily_study").document(date)
-                .set(recordData, SetOptions.merge())
         } catch (e: Exception) {
             android.util.Log.w("AppRepository", "syncDailyRecordToFirestore error: ${e.message}")
         }
@@ -1394,8 +1390,40 @@ class AppRepository(private val context: Context) {
     }
 
     /**
-     * Cleans up bogus/fake documents in 'user_access_control', 'users', and 'students',
-     * and resolves or assigns the current student's sequential UID while preserving their real Gmail & Firebase Auth UID.
+     * Atomically allocates the next sequential numeric UID using `settings/user_counter`
+     * (1-2 reads total, never scanning the entire `users` collection).
+     */
+    private suspend fun allocateNextSequentialUid(): Long {
+        val counterRef = db.collection("settings").document("user_counter")
+        return try {
+            val existingMax = try {
+                val topUser = db.collection("users")
+                    .orderBy("userDigit", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                    .limit(1)
+                    .get()
+                    .await()
+                topUser.documents.firstOrNull()?.let { doc ->
+                    doc.getLong("userDigit") ?: doc.id.toLongOrNull()
+                } ?: 0L
+            } catch (_: Exception) {
+                0L
+            }
+
+            db.runTransaction { tx ->
+                val snap = tx.get(counterRef)
+                val current = snap.getLong("nextUid") ?: 0L
+                val next = maxOf(current, existingMax) + 1L
+                tx.set(counterRef, mapOf("nextUid" to next, "updatedAt" to System.currentTimeMillis()), SetOptions.merge())
+                next
+            }.await().coerceAtLeast(1L)
+        } catch (_: Exception) {
+            (prefs.getLong("user_digit", 0L) + 1L).coerceAtLeast(1L)
+        }
+    }
+
+    /**
+     * Resolves or assigns the current student's sequential UID using targeted `limit(1)` queries
+     * on `users` only (no full-collection scans on `users`, `usernames`, or `user_access_control`).
      */
     private suspend fun resolveAndMigrateSequentialUid(
         email: String? = null,
@@ -1404,217 +1432,97 @@ class AppRepository(private val context: Context) {
         preferredUid: String? = null
     ): String {
         return try {
-            // 1. Delete all documents in redundant 'usernames' collection
-            try {
-                val usernamesSnap = db.collection("usernames").get().await()
-                for (uDoc in usernamesSnap.documents) {
-                    try {
-                        uDoc.reference.delete()
-                    } catch (_: Exception) {}
-                }
-            } catch (_: Exception) {}
-
-            // 1b. Clean up bogus non-email or fake-email documents in 'user_access_control'
-            val uacSnap = try { db.collection("user_access_control").get().await() } catch (_: Exception) { null }
-            val uidOwnedByOtherEmail = mutableMapOf<String, String>()
-            var uacUidForThisEmail: String? = null
             val cleanEmail = email?.trim()?.lowercase(Locale.ROOT)?.takeIf { isValidRealEmail(it) } ?: ""
             val cleanHandle = handle?.trim()?.lowercase(Locale.ROOT) ?: ""
             val cleanAuthUid = authUid?.trim() ?: ""
 
-            if (uacSnap != null) {
-                for (uDoc in uacSnap.documents) {
-                    val docId = uDoc.id.trim().lowercase(Locale.ROOT)
-                    val docEmail = (uDoc.getString("lowercaseEmail") ?: uDoc.getString("email") ?: docId)
-                        .trim().lowercase(Locale.ROOT)
-                    if (!isValidRealEmail(docId) || !isValidRealEmail(docEmail)) {
-                        try {
-                            uDoc.reference.delete()
-                        } catch (_: Exception) {}
-                        continue
-                    }
-                    val uUid = uDoc.getString("uid")?.trim() ?: ""
-                    if (uUid.isNotBlank()) {
-                        if (docEmail == cleanEmail) {
-                            uacUidForThisEmail = uUid
-                        } else {
-                            uidOwnedByOtherEmail[uUid] = docEmail
-                        }
-                    }
-                }
-            }
-
-            // 2. Fetch all documents in 'users' collection and remove bogus guest/fake-email records
-            val usersSnap = db.collection("users").get().await()
-            val validDocs = mutableListOf<DocumentSnapshot>()
-            for (doc in usersSnap.documents) {
-                val docEmail = (doc.getString("lowercaseEmail") ?: doc.getString("email") ?: "").trim().lowercase(Locale.ROOT)
-                val docHandle = (doc.getString("handle") ?: "").trim().lowercase(Locale.ROOT)
-                val docName = (doc.getString("name") ?: "").trim()
-                val hasFakeEmail = docEmail.isNotBlank() && !isValidRealEmail(docEmail)
-                val isBogusUnauthenticatedGuest = docEmail.isBlank() &&
-                    (docHandle == "@student_aye" || docHandle == "student_aye" || docHandle.isBlank()) &&
-                    (docName.equals("Student", ignoreCase = true) || docName.isBlank())
-                if (hasFakeEmail || isBogusUnauthenticatedGuest) {
-                    try {
-                        db.collection("users").document(doc.id).delete()
-                        db.collection("students").document(doc.id).delete()
-                    } catch (_: Exception) {}
-                    continue
-                }
-                validDocs.add(doc)
-            }
-
-            val numericDocs = mutableMapOf<Long, DocumentSnapshot>()
-            val legacyDocs = mutableListOf<DocumentSnapshot>()
-
-            for (doc in validDocs) {
-                val idNum = doc.id.toLongOrNull()
-                if (idNum != null && idNum > 0L) {
-                    numericDocs[idNum] = doc
-                } else {
-                    legacyDocs.add(doc)
-                }
-            }
-
-            var maxId = numericDocs.keys.maxOrNull() ?: 0L
-            val previousLocalUid = prefs.getString("local_user_uid", null)
-
-            // 3. Migrate any legacy non-numeric documents for real users to sequential numeric IDs (1, 2, 3...)
-            for (legacyDoc in legacyDocs) {
-                val legEmail = (legacyDoc.getString("lowercaseEmail") ?: legacyDoc.getString("email") ?: "")
-                    .trim().lowercase(Locale.ROOT)
-                val legHandle = legacyDoc.getString("handle")?.trim()?.lowercase(Locale.ROOT) ?: ""
-                val legAuthUid = legacyDoc.getString("authUid") ?: legacyDoc.id
-
-                val existingNumericMatch = numericDocs.entries.firstOrNull { (_, nDoc) ->
-                    val nEmail = (nDoc.getString("lowercaseEmail") ?: nDoc.getString("email") ?: "")
-                        .trim().lowercase(Locale.ROOT)
-                    val nHandle = nDoc.getString("handle")?.trim()?.lowercase(Locale.ROOT) ?: ""
-                    val nAuthUid = nDoc.getString("authUid") ?: ""
-                    (isValidRealEmail(legEmail) && legEmail == nEmail) ||
-                        (legAuthUid.isNotBlank() && legAuthUid == nAuthUid) ||
-                        (legHandle.isNotBlank() && legHandle != "@student_aye" && legHandle != "@student" && legHandle == nHandle)
-                }
-
-                if (existingNumericMatch != null) {
-                    val matchedId = existingNumericMatch.key
-                    if (previousLocalUid == legacyDoc.id) {
-                        setSequentialUid(matchedId)
-                    }
-                    try {
-                        db.collection("users").document(legacyDoc.id).delete().await()
-                    } catch (_: Exception) {}
-                } else {
-                    maxId += 1L
-                    val newIdStr = maxId.toString()
-                    val migratedData = HashMap<String, Any>()
-                    legacyDoc.data?.forEach { (k, v) ->
-                        if (v != null) migratedData[k] = v
-                    }
-                    migratedData["uid"] = newIdStr
-                    migratedData["userDigit"] = maxId
-                    if (!migratedData.containsKey("authUid")) {
-                        migratedData["authUid"] = legAuthUid
-                    }
-                    try {
-                        db.collection("users").document(newIdStr).set(migratedData, SetOptions.merge()).await()
-                        db.collection("users").document(legacyDoc.id).delete().await()
-                        if (previousLocalUid == legacyDoc.id) {
-                            setSequentialUid(maxId)
-                        }
-                    } catch (_: Exception) {}
-                }
-            }
-
-            // 4. Re-check preferredUid or match by real email / authUid / handle
-            val refreshedDocs = if (legacyDocs.isNotEmpty()) {
-                try { db.collection("users").get().await().documents } catch (_: Exception) { validDocs }
-            } else {
-                validDocs
-            }
-
-            var currentMax = 0L
-            for (doc in refreshedDocs) {
-                val idNum = doc.id.toLongOrNull() ?: continue
-                if (idNum > currentMax) currentMax = idNum
-            }
-
-            // First priority: if real email is known, match strictly by email or authUid
+            // 1. Match by real email (1 read)
             if (cleanEmail.isNotBlank()) {
-                for (doc in refreshedDocs) {
-                    val idNum = doc.id.toLongOrNull() ?: continue
-                    val idStr = idNum.toString()
-                    val docEmail = (doc.getString("lowercaseEmail") ?: doc.getString("email") ?: "")
-                        .trim().lowercase(Locale.ROOT)
-                    val docAuthUid = (doc.getString("authUid") ?: "").trim()
-                    if (docEmail == cleanEmail || (cleanAuthUid.isNotBlank() && docAuthUid == cleanAuthUid && (docEmail.isBlank() || docEmail == cleanEmail))) {
-                        val rightfulOwnerEmail = uidOwnedByOtherEmail[idStr]
-                        if (rightfulOwnerEmail != null && rightfulOwnerEmail != cleanEmail) {
-                            try {
-                                db.collection("users").document(idStr).set(
-                                    mapOf("email" to rightfulOwnerEmail, "lowercaseEmail" to rightfulOwnerEmail),
-                                    SetOptions.merge()
-                                )
-                                db.collection("students").document(idStr).set(
-                                    mapOf("email" to rightfulOwnerEmail, "lowercaseEmail" to rightfulOwnerEmail),
-                                    SetOptions.merge()
-                                )
-                            } catch (_: Exception) {}
-                            continue
-                        }
+                val byLower = db.collection("users")
+                    .whereEqualTo("lowercaseEmail", cleanEmail)
+                    .limit(1)
+                    .get()
+                    .await()
+                val matchedDoc = byLower.documents.firstOrNull()
+                    ?: db.collection("users")
+                        .whereEqualTo("email", cleanEmail)
+                        .limit(1)
+                        .get()
+                        .await()
+                        .documents
+                        .firstOrNull()
+
+                if (matchedDoc != null) {
+                    val idNum = matchedDoc.id.toLongOrNull() ?: matchedDoc.getLong("userDigit")
+                    if (idNum != null && idNum > 0L) {
                         setSequentialUid(idNum)
-                        return idStr
+                        return idNum.toString()
                     }
                 }
-
-                // If user_access_control already has a valid uncollided UID for this email, use it
-                val existingUacNum = uacUidForThisEmail?.toLongOrNull()
-                if (existingUacNum != null && existingUacNum > 0L && !uidOwnedByOtherEmail.containsKey(existingUacNum.toString())) {
-                    setSequentialUid(existingUacNum)
-                    return existingUacNum.toString()
-                }
-
-                // Assign a brand-new sequential UID (currentMax + 1) for a new email
-                val nextId = (currentMax + 1L).coerceAtLeast(1L)
-                setSequentialUid(nextId)
-                return nextId.toString()
             }
 
+            // 2. Match by Firebase Auth UID (1 read)
+            if (cleanAuthUid.isNotBlank()) {
+                val byAuth = db.collection("users")
+                    .whereEqualTo("authUid", cleanAuthUid)
+                    .limit(1)
+                    .get()
+                    .await()
+                    .documents
+                    .firstOrNull()
+                if (byAuth != null) {
+                    val docEmail = (byAuth.getString("lowercaseEmail") ?: byAuth.getString("email") ?: "")
+                        .trim().lowercase(Locale.ROOT)
+                    if (cleanEmail.isBlank() || docEmail.isBlank() || docEmail == cleanEmail) {
+                        val idNum = byAuth.id.toLongOrNull() ?: byAuth.getLong("userDigit")
+                        if (idNum != null && idNum > 0L) {
+                            setSequentialUid(idNum)
+                            return idNum.toString()
+                        }
+                    }
+                }
+            }
+
+            // 3. Check preferredUid if provided (1 read)
             val prefNum = preferredUid?.toLongOrNull()?.takeIf { it > 0L }
             if (prefNum != null) {
-                val existingPrefDoc = refreshedDocs.firstOrNull { it.id == prefNum.toString() }
-                val existingPrefEmail = (existingPrefDoc?.getString("lowercaseEmail") ?: existingPrefDoc?.getString("email") ?: "")
+                val prefDoc = db.collection("users").document(prefNum.toString()).get().await()
+                val existingPrefEmail = (prefDoc.getString("lowercaseEmail") ?: prefDoc.getString("email") ?: "")
                     .trim().lowercase(Locale.ROOT)
-                if (existingPrefEmail.isBlank()) {
+                if (!prefDoc.exists() || existingPrefEmail.isBlank() || existingPrefEmail == cleanEmail) {
                     setSequentialUid(prefNum)
                     return prefNum.toString()
                 }
             }
 
-            // When email is blank (e.g. Username & Passkey login): match by authUid or handle
-            for (doc in refreshedDocs) {
-                val idNum = doc.id.toLongOrNull() ?: continue
-                val docHandle = doc.getString("handle")?.trim()?.lowercase(Locale.ROOT) ?: ""
-                val docAuthUid = doc.getString("authUid")?.trim() ?: ""
-
-                if ((cleanAuthUid.isNotBlank() && cleanAuthUid == docAuthUid) ||
-                    (cleanHandle.isNotBlank() && cleanHandle != "@student_aye" && cleanHandle != "@student" && cleanHandle == docHandle)
-                ) {
-                    setSequentialUid(idNum)
-                    return idNum.toString()
+            // 4. Match by handle if non-default (1 read)
+            if (cleanHandle.isNotBlank() && cleanHandle != "@student_aye" && cleanHandle != "@student") {
+                val byHandle = db.collection("users")
+                    .whereEqualTo("handle", cleanHandle)
+                    .limit(1)
+                    .get()
+                    .await()
+                    .documents
+                    .firstOrNull()
+                if (byHandle != null) {
+                    val idNum = byHandle.id.toLongOrNull() ?: byHandle.getLong("userDigit")
+                    if (idNum != null && idNum > 0L) {
+                        setSequentialUid(idNum)
+                        return idNum.toString()
+                    }
                 }
             }
 
-            // If already assigned a valid sequential UID on this device and no email conflict, keep it
+            // 5. Keep locally assigned sequential UID if already set and email is blank
             val alreadyAssigned = prefs.getBoolean("has_assigned_sequential_uid", false)
             val savedNum = prefs.getString("local_user_uid", null)?.toLongOrNull()
-            if (alreadyAssigned && savedNum != null && savedNum > 0L) {
+            if (cleanEmail.isBlank() && alreadyAssigned && savedNum != null && savedNum > 0L) {
                 setSequentialUid(savedNum)
                 return savedNum.toString()
             }
 
-            val nextId = (currentMax + 1L).coerceAtLeast(1L)
+            // 6. Allocate a new sequential UID atomically
+            val nextId = allocateNextSequentialUid()
             setSequentialUid(nextId)
             nextId.toString()
         } catch (e: Exception) {
@@ -2131,15 +2039,10 @@ class AppRepository(private val context: Context) {
                     "lastLogoutAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                     "updatedAt" to System.currentTimeMillis()
                 )
-                if (emailKey.isNotBlank()) {
-                    db.collection("user_access_control").document(emailKey).set(logoutData, SetOptions.merge())
-                }
                 if (uid.isNotBlank()) {
-                    db.collection("students").document(uid).set(logoutData, SetOptions.merge())
                     db.collection("users").document(uid).set(logoutData, SetOptions.merge())
                 }
                 if (authUid.isNotBlank() && authUid != uid) {
-                    db.collection("students").document(authUid).set(logoutData, SetOptions.merge())
                     db.collection("users").document(authUid).set(logoutData, SetOptions.merge())
                 }
             } catch (e: Exception) {
@@ -2202,11 +2105,7 @@ class AppRepository(private val context: Context) {
                     "updatedAt" to System.currentTimeMillis()
                 )
 
-                if (lowercaseEmail.isNotBlank()) {
-                    db.collection("user_access_control").document(lowercaseEmail).set(accessData, SetOptions.merge())
-                }
                 if (uid.isNotBlank()) {
-                    db.collection("students").document(uid).set(accessData, SetOptions.merge())
                     db.collection("users").document(uid).set(accessData, SetOptions.merge())
                 }
             } catch (e: Exception) {
@@ -2227,11 +2126,7 @@ class AppRepository(private val context: Context) {
                     "lastLogoutAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                 )
 
-                if (lowercaseEmail.isNotBlank()) {
-                    db.collection("user_access_control").document(lowercaseEmail).set(logoutData, SetOptions.merge())
-                }
                 if (uid.isNotBlank()) {
-                    db.collection("students").document(uid).set(logoutData, SetOptions.merge())
                     db.collection("users").document(uid).set(logoutData, SetOptions.merge())
                 }
             } catch (e: Exception) {
@@ -2552,37 +2447,6 @@ class AppRepository(private val context: Context) {
 
                 db.collection("users").document(uid)
                     .set(docData, SetOptions.merge())
-                db.collection("students").document(uid)
-                    .set(docData, SetOptions.merge())
-
-                if (isValidRealEmail(email)) {
-                    val cleanEmail = email.trim().lowercase(Locale.ROOT)
-                    val uacData = hashMapOf<String, Any>(
-                        "email" to cleanEmail,
-                        "lowercaseEmail" to cleanEmail,
-                        "gmail" to cleanEmail,
-                        "uid" to uid,
-                        "userId" to uid,
-                        "studentId" to uid,
-                        "userDigit" to numericUid,
-                        "authUid" to authUid,
-                        "name" to _userName.value,
-                        "displayName" to _userName.value,
-                        "handle" to _userHandle.value,
-                        "phone" to _userPhone.value,
-                        "diamonds" to _userDiamonds.value,
-                        "diamondsExact" to _userDiamondsExact.value,
-                        "diamondsUpdatedAt" to diamondsUpdatedAtMs,
-                        "isLoggedIn" to !_isGuestMode.value,
-                        "aceYourExamLoggedIn" to !_isGuestMode.value,
-                        "loggedInApps" to com.google.firebase.firestore.FieldValue.arrayUnion("AceYourExam"),
-                        "lastSeenAt" to nowMs,
-                        "lastLoginAt" to nowMs,
-                        "lastActive" to Timestamp.now(),
-                        "updatedAt" to nowMs
-                    )
-                    db.collection("user_access_control").document(cleanEmail).set(uacData, SetOptions.merge())
-                }
 
                 if (!_isGuestMode.value) {
                     startUserAccessControlRealtimeListener(email, uid)
@@ -2782,7 +2646,6 @@ class AppRepository(private val context: Context) {
                                     "diamondsUpdatedAt" to repairTs
                                 )
                                 db.collection("users").document(uid).set(repairMap, SetOptions.merge())
-                                db.collection("students").document(uid).set(repairMap, SetOptions.merge())
                             }
                         }
                     }
@@ -3013,30 +2876,46 @@ class AppRepository(private val context: Context) {
 
         repoScope.launch(Dispatchers.IO) {
             try {
-                val snap = db.collection("users").get().await()
-                var maxId = 0L
-                var matchedExistingUid: Long? = null
                 val currentUid = getEffectiveUserId()
+                var matchedExistingUid: Long? = null
+
+                val byHandle = db.collection("users")
+                    .whereEqualTo("handle", cleanHandle)
+                    .limit(1)
+                    .get()
+                    .await()
+                    .documents
+                    .firstOrNull()
+                if (byHandle != null) {
+                    matchedExistingUid = byHandle.id.toLongOrNull() ?: byHandle.getLong("userDigit")
+                }
+
+                if (matchedExistingUid == null && cleanPhoneDigits.length == 10) {
+                    val byPhone = db.collection("users")
+                        .whereEqualTo("phone", fullPhone)
+                        .limit(1)
+                        .get()
+                        .await()
+                        .documents
+                        .firstOrNull()
+                    if (byPhone != null) {
+                        matchedExistingUid = byPhone.id.toLongOrNull() ?: byPhone.getLong("userDigit")
+                    }
+                }
+
                 var currentUidOwnedByDifferentUser = false
-
-                for (doc in snap.documents) {
-                    val idNum = doc.id.toLongOrNull() ?: continue
-                    if (idNum > maxId) maxId = idNum
-                    val docHandle = (doc.getString("handle") ?: "").trim().lowercase()
-                    val docPhone = (doc.getString("phone") ?: doc.getString("phoneNumber") ?: "")
-                        .filter { it.isDigit() }.takeLast(10)
-
-                    if (docHandle == cleanHandle || (cleanPhoneDigits.length == 10 && docPhone == cleanPhoneDigits)) {
-                        matchedExistingUid = idNum
-                    } else if (doc.id == currentUid && docHandle.isNotBlank() && docHandle != "@student_aye" && docHandle != "@student" && docHandle != cleanHandle) {
+                if (matchedExistingUid == null && currentUid.isNotBlank()) {
+                    val curDoc = db.collection("users").document(currentUid).get().await()
+                    val curHandle = (curDoc.getString("handle") ?: "").trim().lowercase()
+                    if (curHandle.isNotBlank() && curHandle != "@student_aye" && curHandle != "@student" && curHandle != cleanHandle) {
                         currentUidOwnedByDifferentUser = true
                     }
                 }
 
                 val targetNumericUid = when {
                     matchedExistingUid != null -> matchedExistingUid
-                    currentUidOwnedByDifferentUser || !prefs.getBoolean("has_assigned_sequential_uid", false) -> (maxId + 1L).coerceAtLeast(1L)
-                    else -> currentUid.toLongOrNull()?.takeIf { it > 0L } ?: (maxId + 1L).coerceAtLeast(1L)
+                    currentUidOwnedByDifferentUser || !prefs.getBoolean("has_assigned_sequential_uid", false) -> allocateNextSequentialUid()
+                    else -> currentUid.toLongOrNull()?.takeIf { it > 0L } ?: allocateNextSequentialUid()
                 }
 
                 setSequentialUid(targetNumericUid)
@@ -3233,10 +3112,6 @@ class AppRepository(private val context: Context) {
                         "photoUrl" to (user.photoUrl?.toString() ?: "")
                     )
                     db.collection("users").document(uid).set(mergeData, SetOptions.merge())
-                    db.collection("students").document(uid).set(mergeData, SetOptions.merge())
-                    if (isValidRealEmail(email)) {
-                        db.collection("user_access_control").document(email).set(mergeData, SetOptions.merge())
-                    }
                 } else {
                     val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                     _userStreak.value = 1
@@ -3304,7 +3179,6 @@ class AppRepository(private val context: Context) {
                     )
                     com.example.widget.WidgetHelper.updateAllWidgets(context)
                     db.collection("users").document(uid).set(userDoc, SetOptions.merge())
-                    db.collection("students").document(uid).set(userDoc, SetOptions.merge())
                 }
 
                 startListeningToUserData()
@@ -3475,10 +3349,6 @@ class AppRepository(private val context: Context) {
                         "lastActive" to Timestamp.now()
                     )
                     db.collection("users").document(uid).set(mergeData, SetOptions.merge())
-                    db.collection("students").document(uid).set(mergeData, SetOptions.merge())
-                    if (isValidRealEmail(cleanEmail)) {
-                        db.collection("user_access_control").document(cleanEmail).set(mergeData, SetOptions.merge())
-                    }
                 } else {
                     val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                     _userStreak.value = 1
@@ -3545,7 +3415,6 @@ class AppRepository(private val context: Context) {
                     )
                     com.example.widget.WidgetHelper.updateAllWidgets(context)
                     db.collection("users").document(uid).set(userDoc, SetOptions.merge())
-                    db.collection("students").document(uid).set(userDoc, SetOptions.merge())
                 }
 
                 startListeningToUserData()
@@ -7716,157 +7585,21 @@ class AppRepository(private val context: Context) {
         }
 
         try {
-            // 1. Live listener to `tests` collection ONLY (students never stream `admin_submissions`)
-            try {
-                db.collection("tests").addSnapshotListener { snap, err ->
-                    hasInitialTestsSnapshot = true
-                    if (err == null && snap != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            liveTestsCollectionDocs = snap.documents.filter { FolderStructureSyncService.isDocApproved(it) }
-                            rebuildInMemoryTestsAndEmit()
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                hasInitialTestsSnapshot = true
-                android.util.Log.w("AppRepository", "Error listening to tests: ${e.message}")
+            // Catalog + Lazy-Load mode:
+            // Instead of attaching 10+ full-collection addSnapshotListeners at startup (which burns
+            // Firestore Spark free-plan reads and slows app startup), we serve immediately from local
+            // encrypted cache and only sync when the 1-doc `live_sync_signal` or `sync_metadata` changes.
+            hasInitialTestsSnapshot = true
+            hasInitialAppDirSnapshot = true
+            hasInitialFoldersSnapshot = true
+            hasInitialCategoriesSnapshot = true
+            initialStartupSyncGateOpen = true
+
+            if (LocalEncryptedCacheManager.getLastSyncTimestamp() == 0L) {
+                executeOneTimeServerSync(System.currentTimeMillis(), "initial_cache_seed")
             }
 
-            // 3. Live listener to `app_directory` for instant folder structure & folder price updates (processed on background thread)
-            try {
-                db.collection("app_directory").addSnapshotListener { snap, err ->
-                    hasInitialAppDirSnapshot = true
-                    if (err == null && snap != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            processAppDirectorySnapshotInternal(snap)
-                            combineAndEmitFileSystem()
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                hasInitialAppDirSnapshot = true
-                android.util.Log.w("AppRepository", "Error listening to app_directory: ${e.message}")
-            }
-
-            // 4. Live listener to `folders` mirror collection (processed on background thread)
-            try {
-                db.collection("folders").addSnapshotListener { snap, err ->
-                    hasInitialFoldersSnapshot = true
-                    if (err == null && snap != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            processFoldersSnapshotInternal(snap)
-                            combineAndEmitFileSystem()
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                hasInitialFoldersSnapshot = true
-                android.util.Log.w("AppRepository", "Error listening to folders: ${e.message}")
-            }
-
-            // 5. Live listener to `settings/makerx_folder_registry` (processed on background thread)
-            try {
-                db.collection("settings").document("makerx_folder_registry").addSnapshotListener { snap, err ->
-                    if (err == null && snap != null && snap.exists()) {
-                        repoScope.launch(Dispatchers.Default) {
-                            processSettingsRegistryDocInternal(snap)
-                            combineAndEmitFileSystem()
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("AppRepository", "Error listening to makerx_folder_registry: ${e.message}")
-            }
-
-            // 5a. Live listeners to `exam_folders`, `test_series`, `batches` so new folders from Mekar-X appear immediately without app restart
-            for (colName in listOf("exam_folders", "test_series", "batches")) {
-                try {
-                    db.collection(colName).addSnapshotListener { snap, err ->
-                        if (err == null && snap != null) {
-                            repoScope.launch(Dispatchers.Default) {
-                                processExamFoldersSnapshotInternal(snap)
-                                combineAndEmitFileSystem()
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.w("AppRepository", "Error listening to $colName: ${e.message}")
-                }
-            }
-
-            // 5b. Live listener to `categories` collection and its exam/subfolder hierarchy (processed on background thread)
-            try {
-                db.collection("categories").addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            processCategoriesSnapshotInternal(snap)
-                            val activeCatIds = snap.documents.map { it.id }.toSet()
-                            pendingInitialCategoryExamIds.retainAll(activeCatIds)
-                            for (catDoc in snap.documents) {
-                                if (!liveCategoryExamsMap.containsKey(catDoc.id)) {
-                                    pendingInitialCategoryExamIds.add(catDoc.id)
-                                }
-                                attachCategoryExamsCollectionListener(catDoc.id)
-                            }
-                            hasInitialCategoriesSnapshot = true
-                            combineAndEmitFileSystem()
-                        }
-                    } else {
-                        pendingInitialCategoryExamIds.clear()
-                        hasInitialCategoriesSnapshot = true
-                    }
-                }
-            } catch (e: Exception) {
-                pendingInitialCategoryExamIds.clear()
-                hasInitialCategoriesSnapshot = true
-                android.util.Log.w("AppRepository", "Error listening to categories: ${e.message}")
-            }
-
-            // 6. Attach real-time listener to `test_pricing_control` for instant Paid/Free & Diamond/Rupee price overrides (processed on background thread)
-            try {
-                db.collection("test_pricing_control").addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            processTestPricingControlSnapshotInternal(snap)
-                            rebuildInMemoryTestsAndEmit()
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("AppRepository", "Error listening to test_pricing_control: ${e.message}")
-            }
-
-            // 7. Attach real-time listener to `deleted_items_registry` for instant hiding of deleted tests/folders (processed on background thread)
-            try {
-                db.collection("deleted_items_registry").addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            processDeletedItemsSnapshotInternal(snap)
-                            rebuildInMemoryTestsAndEmit()
-                            combineAndEmitFileSystem()
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("AppRepository", "Error listening to deleted_items_registry: ${e.message}")
-            }
-
-            // 7b. Attach real-time listener to `recycle_bin` for instant hiding / restoring of soft-deleted items (processed on background thread)
-            try {
-                db.collection("recycle_bin").addSnapshotListener { snap, err ->
-                    if (err == null && snap != null) {
-                        repoScope.launch(Dispatchers.Default) {
-                            processRecycleBinSnapshotInternal(snap)
-                            rebuildInMemoryTestsAndEmit()
-                            combineAndEmitFileSystem()
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("AppRepository", "Error listening to recycle_bin: ${e.message}")
-            }
-
-            // 8. Also listen to `admin_sync_registry/live_sync_signal` for broadcast sync triggers
+            // 1. Listen to `admin_sync_registry/live_sync_signal` (1 doc) for broadcast sync triggers
             try {
                 val syncSignalDocRef = db.collection("admin_sync_registry").document("live_sync_signal")
                 syncSignalDocRef.addSnapshotListener { signalSnap, err ->
@@ -9566,10 +9299,6 @@ class AppRepository(private val context: Context) {
 
             if (uid.isNotBlank()) {
                 db.collection("users").document(uid).set(userUpdateMap, SetOptions.merge())
-                db.collection("students").document(uid).set(entitlementMap, SetOptions.merge())
-            }
-            if (isValidRealEmail(emailKey)) {
-                db.collection("user_access_control").document(emailKey).set(entitlementMap, SetOptions.merge())
             }
         } catch (_: Exception) {}
     }
@@ -9778,10 +9507,6 @@ class AppRepository(private val context: Context) {
             )
             if (uid.isNotBlank()) {
                 db.collection("users").document(uid).set(diamondUpdate, SetOptions.merge())
-                db.collection("students").document(uid).set(diamondUpdate, SetOptions.merge())
-            }
-            if (isValidRealEmail(emailKey)) {
-                db.collection("user_access_control").document(emailKey).set(diamondUpdate, SetOptions.merge())
             }
         } catch (_: Exception) {}
     }
