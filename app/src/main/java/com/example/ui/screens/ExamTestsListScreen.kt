@@ -2383,44 +2383,62 @@ private fun TestsListView(
                 }
 
                 items(paginatedTests, key = { it.id }) { test ->
-                    val attempt = savedAttempts.firstOrNull { att ->
-                        att.testId.isNotBlank() &&
-                            att.totalQuestions > 0 &&
-                        (att.testId == test.id || att.testId in test.alternateIds)
-                }
+                    val attempt = remember(test.id, test.alternateIds, savedAttempts) {
+                        savedAttempts.firstOrNull { att ->
+                            att.testId.isNotBlank() &&
+                                att.totalQuestions > 0 &&
+                                (att.testId == test.id || att.testId in test.alternateIds)
+                        }
+                    }
 
-                val isStudentEntitled = isTestEntitledForUser(
-                    test = test,
-                    activeFolderFullPath = subtitle,
-                    unlockedFolderIds = unlockedFolderIds,
-                    purchasedTestIds = purchasedTestIds,
-                    isAllUnlocked = isAllUnlocked,
-                    revokedTestIds = revokedTestIds,
-                    revokedFolderIds = revokedFolderIds,
-                    accessExpiryTimestamps = accessExpiryTimestamps,
-                    userDoc = latestUserDocSnapshot
-                )
+                    val isStudentEntitled = remember(
+                        test.id,
+                        subtitle,
+                        unlockedFolderIds,
+                        purchasedTestIds,
+                        isAllUnlocked,
+                        revokedTestIds,
+                        revokedFolderIds,
+                        accessExpiryTimestamps,
+                        latestUserDocSnapshot
+                    ) {
+                        isTestEntitledForUser(
+                            test = test,
+                            activeFolderFullPath = subtitle,
+                            unlockedFolderIds = unlockedFolderIds,
+                            purchasedTestIds = purchasedTestIds,
+                            isAllUnlocked = isAllUnlocked,
+                            revokedTestIds = revokedTestIds,
+                            revokedFolderIds = revokedFolderIds,
+                            accessExpiryTimestamps = accessExpiryTimestamps,
+                            userDoc = latestUserDocSnapshot
+                        )
+                    }
 
-                // Effective Lock Formula for a Test:
-                // Any test where isDemo == true OR isFreeDemo == true OR isLocked == false is a Free Demo test and ALWAYS unlocked!
-                val isTestLockedForUser = !test.isFreeDemoTest && test.hasAnyLockPrice && !isStudentEntitled
-                val isTestUnlockedByStudent = !test.isFreeDemoTest && test.hasAnyLockPrice && isStudentEntitled
+                    // Effective Lock Formula for a Test:
+                    // Any test where isDemo == true OR isFreeDemo == true OR isLocked == false is a Free Demo test and ALWAYS unlocked!
+                    val isTestLockedForUser = !test.isFreeDemoTest && test.hasAnyLockPrice && !isStudentEntitled
+                    val isTestUnlockedByStudent = !test.isFreeDemoTest && test.hasAnyLockPrice && isStudentEntitled
 
-                val item = if (attempt != null) {
-                    test.copy(
-                        isAttempted = true,
-                        scoreBadge = "✓ Score: ${attempt.scoreFormatted} / ${attempt.maxMarksFormatted} (${attempt.percentageFormatted}%)"
-                    )
-                } else {
-                    test.copy(
-                        isAttempted = false,
-                        scoreBadge = null
-                    )
-                }
+                    val item = remember(test, attempt) {
+                        if (attempt != null) {
+                            test.copy(
+                                isAttempted = true,
+                                scoreBadge = "✓ Score: ${attempt.scoreFormatted} / ${attempt.maxMarksFormatted} (${attempt.percentageFormatted}%)"
+                            )
+                        } else {
+                            test.copy(
+                                isAttempted = false,
+                                scoreBadge = null
+                            )
+                        }
+                    }
 
-                val isTestExpired = isTestLockedForUser && (listOf(test.id) + test.alternateIds).any { tid ->
-                    isItemExpired(tid, accessExpiryTimestamps, latestUserDocSnapshot)
-                }
+                    val isTestExpired = remember(test.id, test.alternateIds, isTestLockedForUser, accessExpiryTimestamps, latestUserDocSnapshot) {
+                        isTestLockedForUser && (listOf(test.id) + test.alternateIds).any { tid ->
+                            isItemExpired(tid, accessExpiryTimestamps, latestUserDocSnapshot)
+                        }
+                    }
 
                 val pausedVersion = repository?.testEngine?.pausedStateVersion?.collectAsState()?.value ?: 0
                 val isTestPaused = remember(test.id, test.alternateIds, pausedVersion) {

@@ -51,11 +51,6 @@ fun LessonScreen(
     onFeatureClick: (String) -> Unit
 ) {
     val selectedGoalCategory by repository.selectedGoalCategory.collectAsState()
-    val dailyStudyTargetMinutes by repository.dailyStudyTargetMinutes.collectAsState()
-    val todayStudyMinutes by repository.todayStudyMinutes.collectAsState()
-    val todayStudySeconds by repository.todayStudySeconds.collectAsState()
-    val studyRewardDiamondsPerHour by repository.studyRewardDiamondsPerHour.collectAsState()
-    val customTargetRewardMap by repository.customTargetRewardMap.collectAsState()
     val examList by repository.examCategoriesFlow.collectAsState()
     val fileSystemNodes by repository.fileSystemNodes.collectAsState()
     val subjectList by repository.subjectCategoriesFlow.collectAsState()
@@ -490,7 +485,8 @@ fun LessonScreen(
                                 )
                             }
                         } else {
-                            val subjectColors = listOf(
+                            val subjectColors = remember {
+                                listOf(
                                 Pair(Color(0xFFFFF1F2), Color(0xFFFECDD3)), // Coral/Rose
                                 Pair(Color(0xFFF0F9FF), Color(0xFFBAE6FD)), // Sky Blue
                                 Pair(Color(0xFFFFFBEB), Color(0xFFFDE68A)), // Amber
@@ -503,7 +499,8 @@ fun LessonScreen(
                                 Pair(Color(0xFFECFEFF), Color(0xFFA5F3FC)), // Cyan
                                 Pair(Color(0xFFF8FAFC), Color(0xFFCBD5E1)), // Slate
                                 Pair(Color(0xFFF7FEE7), Color(0xFFD9F99D))  // Lime
-                            )
+                                )
+                            }
 
                             // 3-column Grid of Subjects strictly from Firebase
                             for (rowIndex in 0 until (realSubjectList.size + 2) / 3) {
@@ -807,134 +804,10 @@ fun LessonScreen(
         Spacer(modifier = Modifier.height(18.dp))
 
         // ================= 4. VIBRANT ORANGE DAILY STUDY TARGET CARD =================
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .shadow(3.dp, RoundedCornerShape(22.dp)),
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFFEA580C)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onFeatureClick("set_target") }
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Daily Study Target",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.9f)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Edit Target",
-                                tint = Color.White.copy(alpha = 0.8f),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        val studiedMinsPart = todayStudySeconds / 60
-                        val studiedSecsPart = todayStudySeconds % 60
-                        val safeTargetMins = dailyStudyTargetMinutes.coerceAtLeast(1)
-                        val completedCycles = studiedMinsPart / safeTargetMins
-                        val currentCycleTargetMins = (completedCycles + 1) * safeTargetMins
-                        Text(
-                            text = "${studiedMinsPart}m %02ds / $currentCycleTargetMins Min".format(studiedSecsPart),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onFeatureClick("set_target") },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.25f)),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = "Set Target",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = Color.White
-                            )
-                        }
-
-                        Button(
-                            onClick = { onFeatureClick("focus") },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = "Study Now",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = Color(0xFFEA580C)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Progress Bar based on current cycle (resets smoothly after each 30m/target cycle and keeps counting!)
-                val singleCycleTargetSecs = (dailyStudyTargetMinutes * 60).coerceAtLeast(60)
-                val completedCyclesCount = todayStudySeconds / singleCycleTargetSecs
-                val secsInCurrentCycle = todayStudySeconds % singleCycleTargetSecs
-                val progressFraction = (secsInCurrentCycle.toFloat() / singleCycleTargetSecs.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { progressFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(CircleShape),
-                    color = Color.White,
-                    trackColor = Color.White.copy(alpha = 0.3f)
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val progressPercent = (progressFraction * 100).toInt()
-                val remainingSecsInCycle = (singleCycleTargetSecs - secsInCurrentCycle).coerceAtLeast(0)
-                val remainingMinsInCycle = (remainingSecsInCycle + 59) / 60
-                val targetDiamonds = remember(dailyStudyTargetMinutes, studyRewardDiamondsPerHour, customTargetRewardMap) {
-                    repository.calculateDailyTargetDiamondReward(dailyStudyTargetMinutes)
-                }
-                val totalEarnedToday = completedCyclesCount * targetDiamonds
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (completedCyclesCount > 0) {
-                            "✅ Round $completedCyclesCount Done (+$totalEarnedToday 💎) • Round ${completedCyclesCount + 1}: $remainingMinsInCycle min left for +$targetDiamonds "
-                        } else {
-                            "🔥 $progressPercent% completed • $remainingMinsInCycle mins left for +$targetDiamonds "
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.95f)
-                    )
-                    CyanDiamondIcon(modifier = Modifier.size(13.dp))
-                    Text(
-                        text = "!",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.95f)
-                    )
-                }
-            }
-        }
+        DailyStudyTargetCard(
+            repository = repository,
+            onFeatureClick = onFeatureClick
+        )
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -1799,6 +1672,149 @@ fun YouTubeStyleHomeSkeleton() {
                 .clip(RoundedCornerShape(22.dp))
                 .background(shimmerBrush)
         )
+    }
+}
+
+/**
+ * Isolated composable for the 1-second study timer card so ticking every second
+ * only recomposes this card instead of the entire HomeScreen.
+ */
+@Composable
+private fun DailyStudyTargetCard(
+    repository: AppRepository,
+    onFeatureClick: (String) -> Unit
+) {
+    val dailyStudyTargetMinutes by repository.dailyStudyTargetMinutes.collectAsState()
+    val todayStudySeconds by repository.todayStudySeconds.collectAsState()
+    val studyRewardDiamondsPerHour by repository.studyRewardDiamondsPerHour.collectAsState()
+    val customTargetRewardMap by repository.customTargetRewardMap.collectAsState()
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(3.dp, RoundedCornerShape(22.dp)),
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xFFEA580C)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onFeatureClick("set_target") }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Daily Study Target",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Target",
+                            tint = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    val studiedMinsPart = todayStudySeconds / 60
+                    val studiedSecsPart = todayStudySeconds % 60
+                    val safeTargetMins = dailyStudyTargetMinutes.coerceAtLeast(1)
+                    val completedCycles = studiedMinsPart / safeTargetMins
+                    val currentCycleTargetMins = (completedCycles + 1) * safeTargetMins
+                    Text(
+                        text = "${studiedMinsPart}m %02ds / $currentCycleTargetMins Min".format(studiedSecsPart),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onFeatureClick("set_target") },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.25f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Set Target",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = Color.White
+                        )
+                    }
+
+                    Button(
+                        onClick = { onFeatureClick("focus") },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Study Now",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFFEA580C)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val singleCycleTargetSecs = (dailyStudyTargetMinutes * 60).coerceAtLeast(60)
+            val completedCyclesCount = todayStudySeconds / singleCycleTargetSecs
+            val secsInCurrentCycle = todayStudySeconds % singleCycleTargetSecs
+            val progressFraction = (secsInCurrentCycle.toFloat() / singleCycleTargetSecs.toFloat()).coerceIn(0f, 1f)
+            LinearProgressIndicator(
+                progress = { progressFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape),
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.3f)
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            val progressPercent = (progressFraction * 100).toInt()
+            val remainingSecsInCycle = (singleCycleTargetSecs - secsInCurrentCycle).coerceAtLeast(0)
+            val remainingMinsInCycle = (remainingSecsInCycle + 59) / 60
+            val targetDiamonds = remember(dailyStudyTargetMinutes, studyRewardDiamondsPerHour, customTargetRewardMap) {
+                repository.calculateDailyTargetDiamondReward(dailyStudyTargetMinutes)
+            }
+            val totalEarnedToday = completedCyclesCount * targetDiamonds
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (completedCyclesCount > 0) {
+                        "✅ Round $completedCyclesCount Done (+$totalEarnedToday 💎) • Round ${completedCyclesCount + 1}: $remainingMinsInCycle min left for +$targetDiamonds "
+                    } else {
+                        "🔥 $progressPercent% completed • $remainingMinsInCycle mins left for +$targetDiamonds "
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.95f)
+                )
+                CyanDiamondIcon(modifier = Modifier.size(13.dp))
+                Text(
+                    text = "!",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.95f)
+                )
+            }
+        }
     }
 }
 
