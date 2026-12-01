@@ -1404,38 +1404,6 @@ class AppRepository(private val context: Context) {
         preferredUid: String? = null
     ): String {
         return try {
-            val cleanEmail = email?.trim()?.lowercase(Locale.ROOT)?.takeIf { isValidRealEmail(it) } ?: ""
-            val cleanAuthUid = authUid?.trim() ?: ""
-            val existingLocalUid = (preferredUid ?: prefs.getString("local_user_uid", null))?.trim()
-            val existingLocalNum = existingLocalUid?.toLongOrNull()
-            if (existingLocalNum != null && existingLocalNum > 0L) {
-                val quickUserDoc = try { db.collection("users").document(existingLocalUid).get().await() } catch (_: Exception) { null }
-                if (quickUserDoc != null && quickUserDoc.exists()) {
-                    val docEmail = (quickUserDoc.getString("lowercaseEmail") ?: quickUserDoc.getString("email") ?: "").trim().lowercase(Locale.ROOT)
-                    val docAuthUid = (quickUserDoc.getString("authUid") ?: "").trim()
-                    if ((cleanEmail.isNotBlank() && docEmail == cleanEmail) || (cleanAuthUid.isNotBlank() && docAuthUid == cleanAuthUid)) {
-                        setSequentialUid(existingLocalNum)
-                        return existingLocalUid
-                    }
-                }
-            }
-            if (cleanEmail.isNotBlank()) {
-                val uacDoc = try { db.collection("user_access_control").document(cleanEmail).get().await() } catch (_: Exception) { null }
-                val uacUid = uacDoc?.getString("uid")?.trim()?.takeIf { it.toLongOrNull()?.let { n -> n > 0L } == true }
-                if (uacUid != null) {
-                    setSequentialUid(uacUid.toLong())
-                    return uacUid
-                }
-                val emailMatch = try {
-                    db.collection("users").whereEqualTo("lowercaseEmail", cleanEmail).limit(1).get().await().documents.firstOrNull()
-                } catch (_: Exception) { null }
-                val emailUidNum = emailMatch?.id?.toLongOrNull()
-                if (emailUidNum != null && emailUidNum > 0L) {
-                    setSequentialUid(emailUidNum)
-                    return emailUidNum.toString()
-                }
-            }
-
             // 1. Delete all documents in redundant 'usernames' collection
             try {
                 val usernamesSnap = db.collection("usernames").get().await()
@@ -1450,7 +1418,9 @@ class AppRepository(private val context: Context) {
             val uacSnap = try { db.collection("user_access_control").get().await() } catch (_: Exception) { null }
             val uidOwnedByOtherEmail = mutableMapOf<String, String>()
             var uacUidForThisEmail: String? = null
+            val cleanEmail = email?.trim()?.lowercase(Locale.ROOT)?.takeIf { isValidRealEmail(it) } ?: ""
             val cleanHandle = handle?.trim()?.lowercase(Locale.ROOT) ?: ""
+            val cleanAuthUid = authUid?.trim() ?: ""
 
             if (uacSnap != null) {
                 for (uDoc in uacSnap.documents) {
@@ -7047,6 +7017,16 @@ class AppRepository(private val context: Context) {
             }
         }
 
+        examsCol.get(com.google.firebase.firestore.Source.SERVER)
+            .addOnSuccessListener { snap -> if (snap != null) processExamsSnapshot(snap) }
+            .addOnFailureListener {
+                examsCol.get().addOnSuccessListener { snap ->
+                    if (snap != null) processExamsSnapshot(snap) else pendingInitialCategoryExamIds.remove(catDocId)
+                }.addOnFailureListener {
+                    pendingInitialCategoryExamIds.remove(catDocId)
+                }
+            }
+
         val listener = examsCol.addSnapshotListener { examSnap, examErr ->
             if (examErr != null || examSnap == null) {
                 pendingInitialCategoryExamIds.remove(catDocId)
@@ -8497,6 +8477,20 @@ class AppRepository(private val context: Context) {
 
                 if (signalTs > lastSyncedTs) {
                     executeOneTimeServerSync(signalTs, signalAction)
+                } else {
+                    // Also silently verify approved tests from public 'tests' collection in background
+                    val testsSnap = try {
+                        com.google.android.gms.tasks.Tasks.await(
+                            db.collection("tests").get(com.google.firebase.firestore.Source.SERVER)
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (testsSnap != null) {
+                        val approvedDocs = testsSnap.documents.filter { FolderStructureSyncService.isDocApproved(it) }
+                        liveTestsCollectionDocs = approvedDocs
+                        rebuildInMemoryTestsAndEmit()
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AppRepository", "Silent resume metadata check notice: ${e.message}")
