@@ -3043,6 +3043,7 @@ private fun TestResultReviewScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         // Question Header
+                        val reviewCtx = androidx.compose.ui.platform.LocalContext.current
                         val savedList by com.example.data.SavedQuestionsManager.savedQuestions.collectAsState()
                         val saveKey = "${config.testId}_${q.id}"
                         val isQuestionSaved = savedList.any { it.id == saveKey }
@@ -3062,7 +3063,7 @@ private fun TestResultReviewScreen(
                                 IconButton(
                                     onClick = {
                                         val nowSaved = com.example.data.SavedQuestionsManager.toggleSave(
-                                            context,
+                                            reviewCtx,
                                             com.example.data.SavedQuestionItem(
                                                 id = saveKey,
                                                 testId = config.testId,
@@ -3070,11 +3071,11 @@ private fun TestResultReviewScreen(
                                                 questionText = qText,
                                                 options = qOpts,
                                                 correctOptionIndex = q.correctOptionIndex,
-                                                explanation = qExp
+                                                explanation = qExp.orEmpty()
                                             )
                                         )
                                         android.widget.Toast.makeText(
-                                            context,
+                                            reviewCtx,
                                             if (nowSaved) "Question saved to Vault" else "Removed from Saved",
                                             android.widget.Toast.LENGTH_SHORT
                                         ).show()
