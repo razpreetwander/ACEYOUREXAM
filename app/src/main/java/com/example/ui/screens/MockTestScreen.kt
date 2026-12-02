@@ -1926,8 +1926,9 @@ private fun ActiveMockTestQuestionScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
 
-                        // In-Test Calculator Button (Testbook-style, shown only when enabled for this test)
-                        if (config.showCalculator) {
+                        // In-Test Calculator Button (Testbook-style, shown when enabled for this test or Remote Config)
+                        val globalCalcOverride by com.example.data.RemoteConfigManager.globalCalculatorOverride.collectAsState()
+                        if (config.showCalculator || globalCalcOverride) {
                             IconButton(onClick = { showCalculatorDialog = true }) {
                                 Icon(Icons.Default.Calculate, contentDescription = "Calculator", tint = AceTextDark)
                             }
@@ -3042,18 +3043,52 @@ private fun TestResultReviewScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         // Question Header
+                        val savedList by com.example.data.SavedQuestionsManager.savedQuestions.collectAsState()
+                        val saveKey = "${config.testId}_${q.id}"
+                        val isQuestionSaved = savedList.any { it.id == saveKey }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Q${qIndex + 1}. [$cleanQSubj]",
-                                fontFamily = FontFamily.Default,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = AceGreenDark
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Q${qIndex + 1}. [$cleanQSubj]",
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = AceGreenDark
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val nowSaved = com.example.data.SavedQuestionsManager.toggleSave(
+                                            context,
+                                            com.example.data.SavedQuestionItem(
+                                                id = saveKey,
+                                                testId = config.testId,
+                                                testTitle = config.title,
+                                                questionText = qText,
+                                                options = qOpts,
+                                                correctOptionIndex = q.correctOptionIndex,
+                                                explanation = qExp
+                                            )
+                                        )
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (nowSaved) "Question saved to Vault" else "Removed from Saved",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isQuestionSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = "Save Question",
+                                        tint = if (isQuestionSaved) AceGreen else Color(0xFF94A3B8),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
 
                             val badgeColor = when {
                                 isSkipped -> Color(0xFF64748B)

@@ -131,6 +131,8 @@ dependencies {
   // implementation(libs.play.services.location)
   // Firebase Crashlytics for production real-time crash tracking:
   implementation(libs.firebase.crashlytics)
+  // Firebase Remote Config for dynamic banners, feature flags & offers without APK update:
+  implementation("com.google.firebase:firebase-config")
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

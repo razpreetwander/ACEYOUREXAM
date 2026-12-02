@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
       }
     } catch (_: Throwable) {}
     com.example.util.PlayBillingManager.initialize(applicationContext, repository)
+    com.example.data.RemoteConfigManager.initAndFetch()
 
     // Configure global Coil ImageLoader for smooth GIF animations and video frame poster decoding
     try {
