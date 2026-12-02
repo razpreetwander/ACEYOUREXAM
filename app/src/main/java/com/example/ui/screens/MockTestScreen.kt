@@ -2786,6 +2786,29 @@ private fun TestResultReviewScreen(
                                     Text("Re-attempt", fontWeight = FontWeight.Bold, color = AceGreen)
                                 }
                             }
+
+                            if (evaluation.incorrectCount > 0) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        reviewFilter = "Wrong"
+                                        selectedSectionTab = 1
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFFDC2626)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                ) {
+                                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Review Wrong Questions (${evaluation.incorrectCount})",
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFDC2626)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
