@@ -1926,9 +1926,11 @@ private fun ActiveMockTestQuestionScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
 
-                        // In-Test Calculator Button (Testbook-style)
-                        IconButton(onClick = { showCalculatorDialog = true }) {
-                            Icon(Icons.Default.Calculate, contentDescription = "Calculator", tint = AceTextDark)
+                        // In-Test Calculator Button (Testbook-style, shown only when enabled for this test)
+                        if (config.showCalculator) {
+                            IconButton(onClick = { showCalculatorDialog = true }) {
+                                Icon(Icons.Default.Calculate, contentDescription = "Calculator", tint = AceTextDark)
+                            }
                         }
 
                         // Question Palette Grid Button

@@ -656,6 +656,7 @@ object LocalEncryptedCacheManager {
             meta.put("topic", config.topic)
             meta.put("folderPath", config.folderPath)
             meta.put("folderFirestorePath", config.folderFirestorePath)
+            meta.put("showCalculator", config.showCalculator)
             val langsArr = JSONArray()
             config.languages.forEach { langsArr.put(it) }
             meta.put("languages", langsArr)
@@ -692,7 +693,7 @@ object LocalEncryptedCacheManager {
                 testId = meta.optString("testId", testId),
                 title = meta.optString("title", testId),
                 durationSeconds = meta.optInt("durationSeconds", 3600),
-                languages = if (langs.isNotEmpty()) langs else listOf("English", "Hindi"),
+                languages = if (langs.isNotEmpty()) langs else listOf("English"),
                 questions = questions,
                 marksPerCorrect = posMarks,
                 negativeMarks = negMarks,
@@ -703,7 +704,8 @@ object LocalEncryptedCacheManager {
                 subject = meta.optString("subject", "General"),
                 topic = meta.optString("topic", ""),
                 folderPath = meta.optString("folderPath", ""),
-                folderFirestorePath = meta.optString("folderFirestorePath", "")
+                folderFirestorePath = meta.optString("folderFirestorePath", ""),
+                showCalculator = meta.optBoolean("showCalculator", false)
             )
         } catch (_: Exception) {
             null

@@ -26,7 +26,8 @@ data class MockTestConfig(
     val subject: String = "General",
     val topic: String = "",
     val folderPath: String = "",
-    val folderFirestorePath: String = ""
+    val folderFirestorePath: String = "",
+    val showCalculator: Boolean = false
 ) {
     val durationMinutes: Int get() = (durationSeconds / 60).coerceAtLeast(1)
     val timeLimitMinutes: Int get() = durationMinutes
@@ -332,9 +333,15 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         val diskCachedConfig = LocalEncryptedCacheManager.getCachedMockTestConfig(cleanKey)
             ?: LocalEncryptedCacheManager.getCachedMockTestConfig(cleanRawKey)
         if (diskCachedConfig != null && diskCachedConfig.questions.isNotEmpty()) {
-            cacheLoadedConfig(diskCachedConfig, cleanKey, cleanRawKey)
-            resumeOrStart(diskCachedConfig, initialLanguage)
-            applyPostLoadMode(diskCachedConfig.testId)
+            val verifiedLangs = resolveSupportedLanguages(diskCachedConfig.questions, null)
+            val verifiedConfig = if (verifiedLangs.isNotEmpty()) {
+                diskCachedConfig.copy(languages = verifiedLangs)
+            } else {
+                diskCachedConfig
+            }
+            cacheLoadedConfig(verifiedConfig, cleanKey, cleanRawKey)
+            resumeOrStart(verifiedConfig, initialLanguage)
+            applyPostLoadMode(verifiedConfig.testId)
             return
         }
 
@@ -431,7 +438,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                     testId = rawKey,
                     title = rawKey,
                     durationSeconds = 60 * 60,
-                    languages = listOf("English", "Hindi"),
+                    languages = listOf(LanguageUtils.ENGLISH),
                     questions = fallbackQs
                 )
                 resumeOrStart(emptyConfig, null)
@@ -700,7 +707,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 testId = doc.id,
                 title = title,
                 durationSeconds = 60 * 60,
-                languages = listOf("English", "Hindi"),
+                languages = listOf(LanguageUtils.ENGLISH),
                 questions = fallbackQs,
                 subject = subject
             )
@@ -1332,7 +1339,8 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
                 subject = cleanSubject.ifBlank { "General" },
                 topic = cleanTopic,
                 folderPath = folderPath,
-                folderFirestorePath = folderFirestorePath
+                folderFirestorePath = folderFirestorePath,
+                showCalculator = (doc.getBoolean("showCalculator") ?: doc.getBoolean("hasCalculator") ?: doc.getBoolean("enableCalculator") ?: false)
             )
         } catch (e: Exception) {
             e.printStackTrace()
