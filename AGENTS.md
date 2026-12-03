@@ -1,5 +1,9 @@
 # Project Engineering Rules (Read Before Editing)
 
+0. **Strict Surgical Scope (Zero Unrequested Changes):**
+   - ONLY touch the exact bug, function, or feature the user explicitly asked you to work on.
+   - NEVER modify, refactor, rename, delete, or alter any unrelated function, screen, or working subsystem. Keep existing working code 100% untouched.
+
 1. **Strict Modular Architecture:**
    - NEVER add new screens, dialogs, managers, or large feature blocks into monolithic files (`AppRepository.kt`, `MockTestScreen.kt`, `FriendsScreen.kt`, `MainActivity.kt`).
    - Every new feature, dialog, or data manager MUST live in its own focused `.kt` file (target <= 500 lines) in the appropriate package (`com.example.data.*`, `com.example.ui.components.*`, `com.example.ui.screens.*`), and only be wired with a minimal call from the parent file.
