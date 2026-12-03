@@ -59,6 +59,7 @@ enum class ScreenRoute {
     MOCK_TEST,
     EXAM_TESTS_LIST,
     ATTEMPTED_TESTS,
+    SAVED_QUESTIONS,
     NOTICE_BOARD,
     VIDEO_SESSIONS,
     SUPPORT,
@@ -444,6 +445,7 @@ fun MainAppScreen(
                                             "focus" -> currentTab = AppTab.FOCUS
                                             "widgets" -> navigateTo(ScreenRoute.WIDGETS_HUB)
                                             "attempted_tests" -> navigateTo(ScreenRoute.ATTEMPTED_TESTS)
+                                            "saved_questions" -> navigateTo(ScreenRoute.SAVED_QUESTIONS)
                                             "mock_tests", "tests" -> {
                                                 activeExamName = "Mock Tests"
                                                 activeExamIcon = "book"
@@ -768,6 +770,14 @@ fun MainAppScreen(
                                 currentRoute = ScreenRoute.MAIN
                                 currentTab = AppTab.WORLD
                             }
+                        )
+                    }
+                }
+
+                ScreenRoute.SAVED_QUESTIONS -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        SavedQuestionsScreen(
+                            onBack = { navigateBack() }
                         )
                     }
                 }

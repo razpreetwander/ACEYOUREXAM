@@ -871,6 +871,17 @@ fun LessonScreen(
             )
         }
 
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FeatureActionCard(
+            title = "Saved Questions Vault",
+            iconVector = Icons.Filled.Bookmark,
+            badgeText = "VAULT",
+            bgColor = Color(0xFF7C3AED),
+            onClick = { onFeatureClick("saved_questions") },
+            modifier = Modifier.fillMaxWidth()
+        )
+
         Spacer(modifier = Modifier.height(30.dp))
 
         // Footer: "With love, from AceYourExam."
