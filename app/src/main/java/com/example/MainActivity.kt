@@ -1,18 +1,22 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import com.example.data.AppRepository
 import com.example.ui.MainAppScreen
 import com.example.ui.theme.AceYourExamTheme
+import com.example.util.DeepLinkHelper
 
 class MainActivity : ComponentActivity() {
   private var appRepository: AppRepository? = null
+  private val deepLinkTestIdState = mutableStateOf<String?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -57,10 +61,15 @@ class MainActivity : ComponentActivity() {
     } catch (_: Throwable) {}
 
     val navigateTo = intent?.getStringExtra("navigate_to")
+    deepLinkTestIdState.value = DeepLinkHelper.extractTestIdFromIntent(intent)
     setContent {
       AceYourExamTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
-          MainAppScreen(repository = repository, initialDestination = navigateTo)
+          MainAppScreen(
+            repository = repository,
+            initialDestination = navigateTo,
+            initialTestId = deepLinkTestIdState.value
+          )
         }
       }
     }
@@ -74,6 +83,14 @@ class MainActivity : ComponentActivity() {
           if (!jsCache.exists()) jsCache.mkdirs()
         } catch (_: Throwable) {}
       }.start()
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    DeepLinkHelper.extractTestIdFromIntent(intent)?.let { id ->
+      deepLinkTestIdState.value = id
     }
   }
 

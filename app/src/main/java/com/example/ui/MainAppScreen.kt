@@ -74,7 +74,8 @@ enum class ScreenRoute {
 @Composable
 fun MainAppScreen(
     repository: AppRepository,
-    initialDestination: String? = null
+    initialDestination: String? = null,
+    initialTestId: String? = null
 ) {
     val context = LocalContext.current
     remember(context) {
@@ -92,6 +93,7 @@ fun MainAppScreen(
     val accessControlState by repository.accessControlState.collectAsState()
     val onboardingCompleted by repository.onboardingCompleted.collectAsState()
     val isGuest by repository.isGuestMode.collectAsState()
+    var handledDeepLinkTestId by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Keep SplashScreen 100% isolated so heavy Main Screen state & composables are never composed underneath SplashScreen
     if (currentRoute == ScreenRoute.SPLASH) {
@@ -295,6 +297,18 @@ fun MainAppScreen(
             if (permsNeeded.isNotEmpty()) {
                 startupPermissionsLauncher.launch(permsNeeded.toTypedArray())
             }
+        }
+    }
+
+    LaunchedEffect(initialTestId, isHomeCatalogReady, currentRoute) {
+        val targetId = initialTestId?.trim()
+        if (!targetId.isNullOrBlank() &&
+            targetId != handledDeepLinkTestId &&
+            isHomeCatalogReady &&
+            currentRoute == ScreenRoute.MAIN
+        ) {
+            handledDeepLinkTestId = targetId
+            launchTestWithRewardAd(targetId)
         }
     }
 

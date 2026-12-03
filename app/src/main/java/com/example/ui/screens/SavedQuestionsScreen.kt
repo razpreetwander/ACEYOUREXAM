@@ -210,11 +210,12 @@ private fun SavedQuestionVaultCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
+            com.example.ui.components.MathTextView(
                 text = item.questionText,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF0F172A)
+                color = Color(0xFF0F172A),
+                lineHeight = 21.sp
             )
 
             Spacer(modifier = Modifier.height(8.dp))

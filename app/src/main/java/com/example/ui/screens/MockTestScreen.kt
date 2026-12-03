@@ -1096,6 +1096,14 @@ private fun PreTestLanguageSelectionScreen(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = AceTextDark)
                         }
                     },
+                    actions = {
+                        val shareCtx = androidx.compose.ui.platform.LocalContext.current
+                        IconButton(onClick = {
+                            com.example.util.DeepLinkHelper.shareTestLink(shareCtx, config.title, config.testId)
+                        }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share Test", tint = AceTextDark)
+                        }
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
                 )
             }
@@ -2043,8 +2051,8 @@ private fun ActiveMockTestQuestionScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Question Text (Simple Sans-Serif font, high legibility)
-                    Text(
+                    // Question Text (Native Compose Text + automatic KaTeX Math Rendering when LaTeX is present)
+                    com.example.ui.components.MathTextView(
                         text = questionText,
                         fontFamily = FontFamily.Default,
                         fontSize = 17.sp,

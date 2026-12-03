@@ -43,6 +43,21 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aceyourexam" android:host="test" />
+            </intent-filter>
+
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="aceyourexam.com" android:pathPrefix="/test" />
+                <data android:scheme="https" android:host="www.aceyourexam.com" android:pathPrefix="/test" />
+            </intent-filter>
         </activity>
 
         <!-- Dino Wide Streak Widget (4x2) -->
