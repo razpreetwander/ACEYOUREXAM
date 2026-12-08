@@ -14,6 +14,22 @@
       },
       "oauth_client": [
         {
+          "client_id": "479635141849-1ljt6cps2an23gcdnjlmncpeee7q3kb2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.xsuperme.aceyourexaam",
+            "certificate_hash": "b31c740a32b33c5628d6b2ec638826be3e871757"
+          }
+        },
+        {
+          "client_id": "479635141849-rp3rrken36lh9evn6h9j6ud07pcplrk4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.xsuperme.aceyourexaam",
+            "certificate_hash": "4eede1370ca76f9f2ec04658c58a1cf21c888d39"
+          }
+        },
+        {
           "client_id": "479635141849-gfi3uuo07mnbs1if4fnbtvl8eetjs4mb.apps.googleusercontent.com",
           "client_type": 3
         }
