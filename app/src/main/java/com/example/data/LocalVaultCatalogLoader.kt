@@ -261,7 +261,7 @@ object LocalVaultCatalogLoader {
                 TestCategoryType.valueOf(catStr)
             } catch (_: Exception) {
                 when {
-                    typeStr.equals(LocalModeConfig.NOTE_TYPE, ignoreCase = true) -> TestCategoryType.STUDY_NOTES
+                    typeStr.equals(LocalModeConfig.NOTE_TYPE, ignoreCase = true) -> TestCategoryType.CUSTOM_FOLDER
                     typeStr.equals("PYQ", ignoreCase = true) -> TestCategoryType.PYQ
                     catStr.contains("PRACTICE", ignoreCase = true) -> TestCategoryType.PRACTICE_TEST
                     else -> TestCategoryType.MOCK_TEST
