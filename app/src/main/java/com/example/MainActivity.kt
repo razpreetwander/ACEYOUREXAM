@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     }
     enableEdgeToEdge()
     val repository = AppRepository(applicationContext)
+    appRepository = repository
     try {
       com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.let { uid ->
         com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setUserId(uid)

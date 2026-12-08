@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -10,12 +11,19 @@ plugins {
   alias(libs.plugins.firebase.crashlytics)
 }
 
+val dotEnvProps = Properties().apply {
+  val envFile = file("${rootDir}/.env")
+  if (envFile.exists()) {
+    envFile.inputStream().use { load(it) }
+  }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.aceyourexam.kqrzvw"
+    applicationId = "com.xsuperme.aceyourexaam"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
@@ -26,7 +34,7 @@ android {
 
   signingConfigs {
     create("release") {
-      val envPath = System.getenv("KEYSTORE_PATH")
+      val envPath = System.getenv("KEYSTORE_PATH") ?: dotEnvProps.getProperty("KEYSTORE_PATH")
       val keystoreFile = when {
         !envPath.isNullOrBlank() && file(envPath).exists() -> file(envPath)
         file("${rootDir}/my-upload-key.jks").exists() -> file("${rootDir}/my-upload-key.jks")
@@ -34,9 +42,15 @@ android {
         else -> file("${rootDir}/debug.keystore")
       }
       storeFile = keystoreFile
-      storePassword = System.getenv("STORE_PASSWORD") ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "aceyourexam123" else "android")
-      keyAlias = System.getenv("KEY_ALIAS") ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "upload" else "androiddebugkey")
-      keyPassword = System.getenv("KEY_PASSWORD") ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "aceyourexam123" else "android")
+      storePassword = System.getenv("STORE_PASSWORD")
+        ?: dotEnvProps.getProperty("STORE_PASSWORD")
+        ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "aceyourexam123" else "android")
+      keyAlias = System.getenv("KEY_ALIAS")
+        ?: dotEnvProps.getProperty("KEY_ALIAS")
+        ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "upload" else "androiddebugkey")
+      keyPassword = System.getenv("KEY_PASSWORD")
+        ?: dotEnvProps.getProperty("KEY_PASSWORD")
+        ?: (if (storeFile?.name?.endsWith("my-upload-key.jks") == true) "aceyourexam123" else "android")
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -49,7 +63,7 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
@@ -76,6 +90,11 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("STORE_PASSWORD")
+  ignoreList.add("KEY_ALIAS")
+  ignoreList.add("KEY_PASSWORD")
+  ignoreList.add("KEYSTORE_PATH")
+  ignoreList.add("SUPABASE_SECRET_KEY")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

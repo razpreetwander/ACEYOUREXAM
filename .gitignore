@@ -16,7 +16,14 @@
 local.properties
 .env
 debug.keystore
+*.jks
+*.keystore
+*.base64
 *.py
 *.tmp
 *.log
-
+content_raw/
+tools/*.class
+release-assets/
+*.apk
+*.aab

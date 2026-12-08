@@ -141,8 +141,9 @@ fun FocusScreen(
         Pair("Mountain Forest Breeze", "https://actions.google.com/sounds/v1/environments/forest_birds.ogg")
     )) }
 
-    // Fetch audio tracks from Firebase Firestore collections "ambient_music", "focus_music", and "songs" in real-time
+    // Fetch audio tracks from Firebase Firestore collections only when online catalog mode is enabled
     LaunchedEffect(Unit) {
+        if (com.example.data.LocalModeConfig.OFFLINE_CATALOG_ONLY) return@LaunchedEffect
         try {
             val db = repository.db
             val handleSnap: (com.google.firebase.firestore.QuerySnapshot?, com.google.firebase.firestore.FirebaseFirestoreException?) -> Unit = { snap, err ->

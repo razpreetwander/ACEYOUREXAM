@@ -53,7 +53,7 @@ object GoogleAuthHelper {
     private const val PREFS_NAME = "ace_your_exam_prefs"
     private const val KEY_GOOGLE_EMAIL = "google_signed_in_email"
     private const val KEY_GOOGLE_NAME = "google_signed_in_name"
-    const val OAUTH_WEB_CLIENT_ID = "757607804857-7jaqpto6dr65t3bjjh070j17504biapb.apps.googleusercontent.com"
+    const val OAUTH_WEB_CLIENT_ID = "479635141849-gfi3uuo07mnbs1if4fnbtvl8eetjs4mb.apps.googleusercontent.com"
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {
         is Activity -> this
@@ -139,7 +139,8 @@ object GoogleAuthHelper {
 
         val hostActivity = context.findActivity() ?: context
         val webClientId = try {
-            val configured = context.getString(R.string.default_web_client_id)
+            val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+            val configured = if (resId != 0) context.getString(resId) else ""
             if (configured.isNotBlank() && !configured.contains("webclient")) {
                 configured
             } else {
@@ -192,28 +193,30 @@ object GoogleAuthHelper {
                             }
 
                             // Pre-Login Access Control Gate (Rule 4) with timeout so login never hangs
-                            val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
-                                repository?.checkUserAccessGateFromServer(
-                                    rawEmail = cleanEmail,
-                                    rawUid = user.uid,
-                                    rawHandle = cleanHandle
-                                )
-                            }
-                            if (gateState != null && gateState.isBlockedFromApp()) {
-                                forceSignOutPreservingBlockState(context, repository)
-                                onError(gateState.formatBlockMessage())
-                                return@launch
-                            }
+                            if (!com.example.data.LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+                                val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                                    repository?.checkUserAccessGateFromServer(
+                                        rawEmail = cleanEmail,
+                                        rawUid = user.uid,
+                                        rawHandle = cleanHandle
+                                    )
+                                }
+                                if (gateState != null && gateState.isBlockedFromApp()) {
+                                    forceSignOutPreservingBlockState(context, repository)
+                                    onError(gateState.formatBlockMessage())
+                                    return@launch
+                                }
 
-                            val deletionCheck = AccountDeletionManager.checkAndHandlePendingDeletionOnLogin(
-                                context = context,
-                                repository = repository,
-                                rawUid = user.uid,
-                                rawEmail = cleanEmail
-                            )
-                            if (deletionCheck == AccountDeletionManager.LoginCheckResult.PERMANENTLY_DELETED_AFTER_90_DAYS) {
-                                onError("This account was permanently deleted after 90 days of inactivity.")
-                                return@launch
+                                val deletionCheck = AccountDeletionManager.checkAndHandlePendingDeletionOnLogin(
+                                    context = context,
+                                    repository = repository,
+                                    rawUid = user.uid,
+                                    rawEmail = cleanEmail
+                                )
+                                if (deletionCheck == AccountDeletionManager.LoginCheckResult.PERMANENTLY_DELETED_AFTER_90_DAYS) {
+                                    onError("This account was permanently deleted after 90 days of inactivity.")
+                                    return@launch
+                                }
                             }
 
                             _currentUserState.value = user
@@ -231,29 +234,31 @@ object GoogleAuthHelper {
                         val cleanHandle = "@" + cleanEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.ROOT)
                         val deterministicUid = "google_" + cleanEmail.substringBefore("@").replace(Regex("[^a-zA-Z0-9]"), "") + "_" + Math.abs(cleanEmail.hashCode()).toString().take(6)
 
-                        // Pre-Login Access Control Gate (Rule 4) with timeout so login never hangs
-                        val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
-                            repository?.checkUserAccessGateFromServer(
-                                rawEmail = cleanEmail,
-                                rawUid = deterministicUid,
-                                rawHandle = cleanHandle
-                            )
-                        }
-                        if (gateState != null && gateState.isBlockedFromApp()) {
-                            forceSignOutPreservingBlockState(context, repository)
-                            onError(gateState.formatBlockMessage())
-                            return@launch
-                        }
+                        if (!com.example.data.LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+                            // Pre-Login Access Control Gate (Rule 4) with timeout so login never hangs
+                            val gateState = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                                repository?.checkUserAccessGateFromServer(
+                                    rawEmail = cleanEmail,
+                                    rawUid = deterministicUid,
+                                    rawHandle = cleanHandle
+                                )
+                            }
+                            if (gateState != null && gateState.isBlockedFromApp()) {
+                                forceSignOutPreservingBlockState(context, repository)
+                                onError(gateState.formatBlockMessage())
+                                return@launch
+                            }
 
-                        val deletionCheck = AccountDeletionManager.checkAndHandlePendingDeletionOnLogin(
-                            context = context,
-                            repository = repository,
-                            rawUid = deterministicUid,
-                            rawEmail = cleanEmail
-                        )
-                        if (deletionCheck == AccountDeletionManager.LoginCheckResult.PERMANENTLY_DELETED_AFTER_90_DAYS) {
-                            onError("This account was permanently deleted after 90 days of inactivity.")
-                            return@launch
+                            val deletionCheck = AccountDeletionManager.checkAndHandlePendingDeletionOnLogin(
+                                context = context,
+                                repository = repository,
+                                rawUid = deterministicUid,
+                                rawEmail = cleanEmail
+                            )
+                            if (deletionCheck == AccountDeletionManager.LoginCheckResult.PERMANENTLY_DELETED_AFTER_90_DAYS) {
+                                onError("This account was permanently deleted after 90 days of inactivity.")
+                                return@launch
+                            }
                         }
 
                         saveGoogleSessionPrefs(context, cleanEmail, fallbackDisplayName, deterministicUid)
@@ -317,7 +322,7 @@ object GoogleAuthHelper {
                 val uid = repository?.getEffectiveUserId() ?: user?.uid ?: ""
                 val email = (_signedInEmailState.value ?: user?.email ?: "").trim().lowercase(Locale.ROOT)
 
-                if (repository != null && (uid.isNotBlank() || email.isNotBlank())) {
+                if (!com.example.data.LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS && repository != null && (uid.isNotBlank() || email.isNotBlank())) {
                     try {
                         withContext(Dispatchers.IO) {
                             val logoutData = hashMapOf<String, Any>(

@@ -236,6 +236,9 @@ fun SocialMediaScreen(
 
     // Real-time Firebase Firestore listener for social media links
     DisposableEffect(Unit) {
+        if (com.example.data.LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+            return@DisposableEffect onDispose { }
+        }
         val db = try { FirebaseFirestore.getInstance() } catch (_: Exception) { null }
 
         fun applyMap(data: Map<String, Any>?) {

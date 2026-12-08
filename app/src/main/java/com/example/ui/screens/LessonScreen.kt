@@ -183,23 +183,26 @@ fun LessonScreen(
 
     val skillTracks = remember {
         listOf(
-            SkillTrackItem("st_web", "Full-Stack Web Dev", "Engineering", "HTML, CSS, React & Node.js", "Job Ready", Icons.Default.Code, Color(0xFF2563EB), Color(0xFFEFF6FF), "code"),
-            SkillTrackItem("st_python", "Python & Data Science", "Data & AI", "Python 3, Pandas, NumPy", "Beginner to Pro", Icons.Default.Terminal, Color(0xFF059669), Color(0xFFECFDF5), "python"),
-            SkillTrackItem("st_cloud", "Cloud & DevOps (AWS/GCP)", "Infrastructure", "Linux, Docker, CI/CD", "Certification Ready", Icons.Default.Cloud, Color(0xFFD97706), Color(0xFFFFFBEB), "cloud"),
-            SkillTrackItem("st_cyber", "Cyber Security", "Information Security", "Network Security, Ethical Hacking", "Advanced", Icons.Default.Security, Color(0xFFDC2626), Color(0xFFFEF2F2), "security"),
-            SkillTrackItem("st_mobile", "Android App Dev", "Mobile Engineering", "Kotlin, Jetpack Compose, APIs", "Industry Standard", Icons.Default.Smartphone, Color(0xFF7C3AED), Color(0xFFFAF5FF), "android"),
-            SkillTrackItem("st_ai", "AI & Machine Learning", "Artificial Intelligence", "ML Models, Prompting, PyTorch", "Cutting Edge", Icons.Default.AutoAwesome, Color(0xFF0D9488), Color(0xFFF0FDFA), "ai")
+            SkillTrackItem("skill_language_skills", "Language Skills", "Communication", "Spoken English, Grammar & Fluency", "Notes + Quiz", Icons.Default.Translate, Color(0xFF2563EB), Color(0xFFEFF6FF), "language"),
+            SkillTrackItem("skill_typing_skills", "Typing Skills", "Speed & Accuracy", "PSSSB / SSC Touch Typing Mastery", "Notes + Quiz", Icons.Default.Keyboard, Color(0xFF059669), Color(0xFFECFDF5), "computer"),
+            SkillTrackItem("skill_ai_prompting", "AI Prompting", "AI Productivity", "ChatGPT, Gemini & Prompt Frameworks", "Notes + Quiz", Icons.Default.AutoAwesome, Color(0xFF0D9488), Color(0xFFF0FDFA), "brain"),
+            SkillTrackItem("skill_digital_marketing", "Digital Marketing", "Growth & SEO", "SEO, Meta Ads & Sales Funnels", "Notes + Quiz", Icons.Default.Campaign, Color(0xFFD97706), Color(0xFFFFFBEB), "rocket"),
+            SkillTrackItem("skill_music_production", "Music Production", "Audio Engineering", "DAW Workflow, Beats, Mixing & Mastering", "Notes + Quiz", Icons.Default.MusicNote, Color(0xFF7C3AED), Color(0xFFFAF5FF), "music"),
+            SkillTrackItem("skill_lyrics_writing", "Lyrics Writing", "Songwriting Craft", "Rhyme Schemes, Meter & Hooks", "Notes + Quiz", Icons.Default.Edit, Color(0xFFDC2626), Color(0xFFFEF2F2), "feather")
         )
     }
 
     val universityPrograms = remember {
         listOf(
-            UniversityProgramItem("uni_btech", "B.Tech / B.E.", "Engineering & Technology", "Undergraduate", "8 Semesters", Icons.Default.Engineering, Color(0xFF2563EB), Color(0xFFEFF6FF), "AICTE"),
-            UniversityProgramItem("uni_bsc", "B.Sc / M.Sc", "Sciences & Mathematics", "UG / PG", "6 Semesters", Icons.Default.Biotech, Color(0xFF059669), Color(0xFFECFDF5), "UGC"),
-            UniversityProgramItem("uni_bcom", "B.Com / M.Com", "Commerce & Finance", "UG / PG", "6 Semesters", Icons.Default.AccountBalance, Color(0xFFD97706), Color(0xFFFFFBEB), "UGC"),
-            UniversityProgramItem("uni_ba", "B.A. / M.A.", "Humanities & Arts", "UG / PG", "6 Semesters", Icons.Default.HistoryEdu, Color(0xFF7C3AED), Color(0xFFFAF5FF), "UGC"),
-            UniversityProgramItem("uni_bca", "BCA / MCA", "Computer Applications", "UG / PG", "6 Semesters", Icons.Default.Computer, Color(0xFF0D9488), Color(0xFFF0FDFA), "AICTE"),
-            UniversityProgramItem("uni_bba", "BBA / MBA", "Management & Business", "UG / PG", "4-6 Semesters", Icons.Default.BusinessCenter, Color(0xFFEA580C), Color(0xFFFFF7ED), "AICTE")
+            UniversityProgramItem("college_bca", "BCA", "Computer Applications", "UG", "6 Semesters", Icons.Default.Computer, Color(0xFF0D9488), Color(0xFFF0FDFA), "Top 500 Qs"),
+            UniversityProgramItem("college_b_sc", "B.Sc", "Medical & Non-Medical", "UG", "6 Semesters", Icons.Default.Biotech, Color(0xFF059669), Color(0xFFECFDF5), "Top 500 Qs"),
+            UniversityProgramItem("college_b_a", "B.A.", "Humanities & Arts", "UG", "6 Semesters", Icons.Default.HistoryEdu, Color(0xFF7C3AED), Color(0xFFFAF5FF), "Top 500 Qs"),
+            UniversityProgramItem("college_b_ed", "B.Ed", "Teaching & Pedagogy", "UG", "4 Semesters", Icons.Default.School, Color(0xFF2563EB), Color(0xFFEFF6FF), "Top 500 Qs"),
+            UniversityProgramItem("college_b_com", "B.Com", "Commerce & Finance", "UG", "6 Semesters", Icons.Default.AccountBalance, Color(0xFFD97706), Color(0xFFFFFBEB), "Top 500 Qs"),
+            UniversityProgramItem("college_bba", "BBA", "Management & Business", "UG", "6 Semesters", Icons.Default.BusinessCenter, Color(0xFFEA580C), Color(0xFFFFF7ED), "Top 500 Qs"),
+            UniversityProgramItem("college_b_tech", "B.Tech", "Engineering Core", "UG", "8 Semesters", Icons.Default.Engineering, Color(0xFF1D4ED8), Color(0xFFEFF6FF), "Top 500 Qs"),
+            UniversityProgramItem("college_mca", "MCA", "Master of Computer App", "PG", "4 Semesters", Icons.Default.Terminal, Color(0xFF0F766E), Color(0xFFF0FDFA), "Top 500 Qs"),
+            UniversityProgramItem("college_mba", "MBA", "Master of Business Admin", "PG", "4 Semesters", Icons.Default.TrendingUp, Color(0xFFB45309), Color(0xFFFFFBEB), "Top 500 Qs")
         )
     }
 
@@ -569,7 +572,7 @@ fun LessonScreen(
                 }
             }
 
-            // ------------------ CATEGORY 2: SCHOOL EDUCATION (CLASSES 1-12) ------------------
+            // ------------------ CATEGORY 2: SCHOOL EDUCATION (CLASSES 6-12) ------------------
             MainExamSection.SCHOOL -> {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -587,8 +590,8 @@ fun LessonScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "School Education Hub",
-                                fontSize = 16.sp,
+                                text = "School Education (Classes 6–12)",
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AceTextDark
                             )
@@ -606,7 +609,7 @@ fun LessonScreen(
                             }
                         }
 
-                        // 2-column Grid of School Cards
+                        // 2-column Grid of School Cards (6th to 12th)
                         val itemsToRender = schoolList
                         for (rowIndex in 0 until (itemsToRender.size + 1) / 2) {
                             Row(
@@ -619,9 +622,10 @@ fun LessonScreen(
                                     val itemIndex = rowIndex * 2 + colIndex
                                     if (itemIndex < itemsToRender.size) {
                                         val item = itemsToRender[itemIndex]
+                                        val parsedGrade = item.name.filter { it.isDigit() }.toIntOrNull() ?: (itemIndex + 6)
                                         Box(modifier = Modifier.weight(1f)) {
                                             SchoolClassCard(
-                                                grade = itemIndex + 1,
+                                                grade = parsedGrade,
                                                 name = item.name,
                                                 onClick = { onExamClick(item) }
                                             )
@@ -636,9 +640,8 @@ fun LessonScreen(
                 }
             }
 
-            // ------------------ CATEGORY 3: PROFESSIONAL SKILLS & CERTIFICATIONS ------------------
+            // ------------------ CATEGORY 3: PRACTICAL SKILLS & CREATOR/CAREER TRACKS ------------------
             MainExamSection.SKILLS -> {
-                val context = LocalContext.current
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -652,14 +655,14 @@ fun LessonScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFFEF3C7),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                            color = Color(0xFFECFDF5),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF10B981))
                         ) {
                             Text(
-                                text = "🚀 COMING SOON",
-                                fontSize = 13.sp,
+                                text = "✨ ACTIVE • JSON NOTES & QUIZZES",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFB45309),
+                                color = Color(0xFF065F46),
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )
                         }
@@ -667,7 +670,7 @@ fun LessonScreen(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
-                            text = "Professional Skills & Tech Hub",
+                            text = "Career & Creative Skills Hub",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = AceTextDark,
@@ -677,7 +680,7 @@ fun LessonScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
-                            text = "We are preparing high-quality courses for Web Dev, AI, Cloud, and Cyber Security. This section will launch soon!",
+                            text = "Master Language, Typing Speed, AI Prompting, Digital Marketing, Music Production & Lyrics Writing with exportable PDF handbooks!",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF64748B),
@@ -687,7 +690,6 @@ fun LessonScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // 2-column Grid of Skills Cards with Coming Soon click
                         val itemsToRender = skillTracks
                         for (rowIndex in 0 until (itemsToRender.size + 1) / 2) {
                             Row(
@@ -704,7 +706,16 @@ fun LessonScreen(
                                             SkillTrackCard(
                                                 item = item,
                                                 onClick = {
-                                                    android.widget.Toast.makeText(context, "Skills courses are Coming Soon! 🚀", android.widget.Toast.LENGTH_SHORT).show()
+                                                    onExamClick(
+                                                        ExamCategory(
+                                                            id = item.id,
+                                                            name = item.title,
+                                                            subtitle = item.subtitle,
+                                                            iconType = item.iconType,
+                                                            questionCount = 20,
+                                                            timeMinutes = 15
+                                                        )
+                                                    )
                                                 }
                                             )
                                         }
@@ -720,7 +731,6 @@ fun LessonScreen(
 
             // ------------------ CATEGORY 4: UNIVERSITY & COLLEGE DEGREES ------------------
             MainExamSection.COLLEGE -> {
-                val context = LocalContext.current
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -738,8 +748,8 @@ fun LessonScreen(
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA855F7))
                         ) {
                             Text(
-                                text = "🎓 COMING SOON",
-                                fontSize = 13.sp,
+                                text = "🎓 ACTIVE • TOP 500 EXAM PASS SETS",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF7E22CE),
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -749,7 +759,7 @@ fun LessonScreen(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
-                            text = "University & Higher Education",
+                            text = "University & College Semesters",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = AceTextDark,
@@ -759,7 +769,7 @@ fun LessonScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
-                            text = "Semester study guides & degree notes for B.Tech, B.Sc, BCA, B.Com & MBA are coming soon!",
+                            text = "Semester-wise most repeated Top 500 Pass Questions & printable Unit Notes for BCA, B.Sc, B.A., B.Ed, B.Com, BBA & more!",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF64748B),
@@ -769,7 +779,6 @@ fun LessonScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // 2-column Grid of University Cards with Coming Soon click
                         val itemsToRender = universityPrograms
                         for (rowIndex in 0 until (itemsToRender.size + 1) / 2) {
                             Row(
@@ -786,7 +795,16 @@ fun LessonScreen(
                                             UniversityDegreeCard(
                                                 program = item,
                                                 onClick = {
-                                                    android.widget.Toast.makeText(context, "University modules are Coming Soon! 🎓", android.widget.Toast.LENGTH_SHORT).show()
+                                                    onExamClick(
+                                                        ExamCategory(
+                                                            id = item.id,
+                                                            name = item.title,
+                                                            subtitle = item.streamName,
+                                                            iconType = "college",
+                                                            questionCount = 500,
+                                                            timeMinutes = 60
+                                                        )
+                                                    )
                                                 }
                                             )
                                         }

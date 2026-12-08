@@ -68,7 +68,7 @@ fun TestLeaderboardCard(
             isCurrentUser = true
         )
 
-        if (testId.isNotBlank()) {
+        if (!com.example.data.LocalModeConfig.OFFLINE_CATALOG_ONLY && testId.isNotBlank()) {
             try {
                 val db = FirebaseFirestore.getInstance()
                 val snap = db.collection("user_attempts")

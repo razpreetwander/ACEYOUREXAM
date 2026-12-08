@@ -171,6 +171,16 @@ fun FriendsScreen(
     onOpenProfile: (String) -> Unit = {},
     onActiveChatChanged: (Boolean) -> Unit = {}
 ) {
+    if (com.example.data.LocalModeConfig.ENABLE_SUPABASE_EPHEMERAL_CHAT) {
+        com.example.ui.screens.chat.SupabaseEphemeralChatScreen(
+            repository = repository,
+            onNavigateBack = onNavigateBack,
+            initialActiveUserId = initialActiveUserId,
+            onClearInitialActiveUser = onClearInitialActiveUser,
+            onActiveChatChanged = onActiveChatChanged
+        )
+        return
+    }
     if (!IS_CHAT_SYSTEM_ENABLED) {
         LaunchedEffect(Unit) {
             onActiveChatChanged(false)

@@ -380,6 +380,63 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             return
         }
 
+        // 0c. Instant Encrypted APK Vault Check (lazy per-test decryption, zero Firestore reads)
+        val vaultPayload = LocalVaultTestLoader.loadTestPayload(context, cleanKey)
+            ?: LocalVaultTestLoader.loadTestPayload(context, cleanRawKey)
+        if (vaultPayload != null && vaultPayload.questionMaps.isNotEmpty()) {
+            val cachedMeta = FolderStructureSyncService.cachedApprovedTestItems.value.firstOrNull {
+                it.id.equals(cleanKey, ignoreCase = true) ||
+                    it.id.equals(cleanRawKey, ignoreCase = true) ||
+                    it.id.equals(vaultPayload.testId, ignoreCase = true)
+            }
+            val parsedQs = vaultPayload.questionMaps.mapIndexed { idx, qMap ->
+                parseSingleQuestionMap(qMap, idx)
+            }.let { list ->
+                if (list.any { it.questionNumber > 0 }) {
+                    list.sortedWith(compareBy { if (it.questionNumber > 0) it.questionNumber else Int.MAX_VALUE })
+                } else list
+            }
+            val verifiedLangs = resolveSupportedLanguages(parsedQs, null).ifEmpty {
+                vaultPayload.declaredLanguages.ifEmpty { listOf(LanguageUtils.ENGLISH) }
+            }
+            val vaultConfig = MockTestConfig(
+                testId = vaultPayload.testId.ifBlank { cleanKey },
+                title = vaultPayload.title.ifBlank { cachedMeta?.title ?: cleanRawKey.ifBlank { cleanKey } },
+                durationSeconds = cachedMeta?.durationSeconds?.takeIf { it > 0 } ?: vaultPayload.durationSeconds,
+                languages = verifiedLangs,
+                questions = parsedQs,
+                marksPerCorrect = vaultPayload.marksPerCorrect,
+                negativeMarks = vaultPayload.negativeMarks,
+                hasNegativeMarking = vaultPayload.negativeMarks > 0.0,
+                totalMarks = vaultPayload.totalMarks.takeIf { it > 0.0 } ?: (parsedQs.size * vaultPayload.marksPerCorrect),
+                totalQuestionsCount = parsedQs.size,
+                testType = vaultPayload.testType,
+                subject = vaultPayload.subject,
+                topic = vaultPayload.topic,
+                folderPath = vaultPayload.folderPath,
+                folderFirestorePath = cachedMeta?.folderFirestorePath.orEmpty(),
+                showCalculator = vaultPayload.showCalculator
+            )
+            cacheLoadedConfig(vaultConfig, vaultConfig.testId, cleanKey, cleanRawKey)
+            resumeOrStart(vaultConfig, initialLanguage)
+            applyPostLoadMode(vaultConfig.testId)
+            return
+        }
+
+        if (LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+            val fallbackQs = generateSampleQuestions(cleanRawKey.ifBlank { cleanKey }, "General")
+            val offlineConfig = MockTestConfig(
+                testId = cleanKey,
+                title = cleanRawKey.ifBlank { cleanKey },
+                durationSeconds = 60 * 60,
+                languages = listOf(LanguageUtils.ENGLISH),
+                questions = fallbackQs
+            )
+            resumeOrStart(offlineConfig, initialLanguage)
+            applyPostLoadMode(cleanKey)
+            return
+        }
+
         _testConfig.value = null
 
         val db = try {
@@ -399,7 +456,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             }
         }
 
-        // 0c. Check in-memory test documents loaded from 'tests' collection
+        // 0d. Check in-memory test documents loaded from 'tests' collection
         val inMemDoc = FolderStructureSyncService.inMemoryTestDocs.firstOrNull { d ->
             (d.id.equals(cleanKey, ignoreCase = true) ||
              d.id.equals(cleanRawKey, ignoreCase = true) ||
@@ -1494,7 +1551,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             }
         }
 
-        val textObj = qObj["text"] ?: qObj["question"] ?: qObj["questionText"] ?: qObj["question_text"] ?: qObj["title"]
+        val textObj = qObj["textByLang"] ?: qObj["text"] ?: qObj["question"] ?: qObj["questionText"] ?: qObj["question_text"] ?: qObj["title"]
         if (textObj is Map<*, *>) {
             textObj.forEach { (k, v) ->
                 val l = LanguageUtils.normalizeLanguage(k.toString())
@@ -1556,7 +1613,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         }
 
         // Parse Options
-        val optsObj = qObj["options"] ?: qObj["choices"] ?: qObj["answers"] ?: qObj["optionsList"]
+        val optsObj = qObj["optionsByLang"] ?: qObj["options"] ?: qObj["choices"] ?: qObj["answers"] ?: qObj["optionsList"]
 
         fun assignOptionListByDetectedScripts(rawList: List<String>, hintedLang: String? = null) {
             val cleanList = rawList.map { it.trim() }
@@ -1751,7 +1808,8 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         }
 
         // Parse Explanation / Solution
-        val expObj = qObj["explanation"]
+        val expObj = qObj["explanationByLang"]
+            ?: qObj["explanation"]
             ?: qObj["solution"]
             ?: qObj["answerExplanation"]
             ?: qObj["detailedSolution"]

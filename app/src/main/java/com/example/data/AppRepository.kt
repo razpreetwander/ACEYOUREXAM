@@ -856,6 +856,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun syncDailyRecordToFirestore(date: String) {
+        if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) return
         try {
             val uid = getEffectiveUserId()
             val note = _dailyNotes.value[date].orEmpty()
@@ -1308,10 +1309,10 @@ class AppRepository(private val context: Context) {
         }
     }
 
-    // School Education Classes 1 to 12
-    val schoolClasses: List<ExamCategory> = (1..12).map { grade ->
+    // School Education Classes 6 to 12
+    val schoolClasses: List<ExamCategory> = (6..12).map { grade ->
         ExamCategory(
-            id = "class_$grade",
+            id = "school_class_$grade",
             name = "Class $grade",
             subtitle = "CBSE & State Board Syllabus",
             iconType = "book",
@@ -1435,6 +1436,17 @@ class AppRepository(private val context: Context) {
             val cleanEmail = email?.trim()?.lowercase(Locale.ROOT)?.takeIf { isValidRealEmail(it) } ?: ""
             val cleanHandle = handle?.trim()?.lowercase(Locale.ROOT) ?: ""
             val cleanAuthUid = authUid?.trim() ?: ""
+
+            if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+                val savedNum = prefs.getString("local_user_uid", null)?.toLongOrNull()?.takeIf { it > 0L }
+                val prefNum = preferredUid?.toLongOrNull()?.takeIf { it > 0L }
+                val seed = cleanEmail.ifBlank { cleanAuthUid.ifBlank { cleanHandle } }
+                val resolvedNum = savedNum
+                    ?: prefNum
+                    ?: ((kotlin.math.abs(seed.hashCode().toLong()) % 899999L) + 100000L)
+                setSequentialUid(resolvedNum)
+                return resolvedNum.toString()
+            }
 
             // 1. Match by real email (1 read)
             if (cleanEmail.isNotBlank()) {
@@ -2251,6 +2263,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun startUserAccessControlRealtimeListener(rawEmail: String = "", rawUid: String = "") {
+        if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) return
         val explicitUid = rawUid.trim()
         val hasAssignedUid = prefs.getBoolean("has_assigned_sequential_uid", false)
         val resolvedUid = if (explicitUid.isNotBlank()) {
@@ -2305,6 +2318,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun syncUserDataToFirestore() {
+        if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) return
         repoScope.launch(Dispatchers.IO) {
             try {
                 // Never sync or overwrite if blocked by Admin or while restoring an existing user's session on login!
@@ -2480,6 +2494,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun setUserOnlineStatus(online: Boolean) {
+        if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) return
         // NOTE: Do NOT mutate _isAppInForeground here! Only MainActivity onResume/onPause/onStop
         // may control _isAppInForeground so background heartbeats never trigger study time counting.
         repoScope.launch(Dispatchers.IO) {
@@ -2508,6 +2523,7 @@ class AppRepository(private val context: Context) {
     private val _examFoldersGlobalLockMap = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
     fun startListeningToUserData() {
+        if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) return
         try {
             val uid = getEffectiveUserId()
             userDataListenerReg?.remove()
@@ -2983,6 +2999,13 @@ class AppRepository(private val context: Context) {
                 reloadScopedStreakForUid(uid)
                 reloadScopedDiamondsForAccount(uid = uid, email = email)
 
+                if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+                    isRestoringUserSession = false
+                    recordDailyLogin()
+                    com.example.widget.WidgetHelper.updateAllWidgets(context)
+                    return@launch
+                }
+
                 val doc = try {
                     db.collection("users").document(uid).get().await()
                 } catch (_: Exception) { null }
@@ -3244,6 +3267,13 @@ class AppRepository(private val context: Context) {
                 val numericUid = uid.toLongOrNull() ?: 1L
                 reloadScopedStreakForUid(uid)
                 reloadScopedDiamondsForAccount(uid = uid, email = cleanEmail)
+
+                if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+                    isRestoringUserSession = false
+                    recordDailyLogin()
+                    com.example.widget.WidgetHelper.updateAllWidgets(context)
+                    return@launch
+                }
 
                 val doc = try {
                     db.collection("users").document(uid).get().await()
@@ -7534,10 +7564,15 @@ class AppRepository(private val context: Context) {
     }
 
     fun forceServerSync(onComplete: (() -> Unit)? = null) {
+        if (LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+            onComplete?.invoke()
+            return
+        }
         forceSyncAllDataFromServer(onComplete)
     }
 
     fun startListeningToFileSystem() {
+        if (LocalModeConfig.OFFLINE_CATALOG_ONLY) return
         if (hasStartedListeningToFileSystem) return
         hasStartedListeningToFileSystem = true
 
@@ -8183,6 +8218,7 @@ class AppRepository(private val context: Context) {
      * (runs at most once every 60 seconds on Dispatchers.IO).
      */
     fun triggerSilentMetadataCheckOnResume() {
+        if (LocalModeConfig.OFFLINE_CATALOG_ONLY) return
         val nowMs = System.currentTimeMillis()
         if (nowMs - lastResumeMetadataCheckMs < 60_000L) return
         lastResumeMetadataCheckMs = nowMs
@@ -8286,8 +8322,31 @@ class AppRepository(private val context: Context) {
                                 }
                                 checkAndAwardDailyTargetDiamonds()
                                 if (newSecs % 60 == 0) {
-                                    syncUserDataToFirestore()
-                                    syncDailyRecordToFirestore(todayStr)
+                                    if (LocalModeConfig.USE_SUPABASE_LEADERBOARD_AND_CHAT) {
+                                        repoScope.launch(Dispatchers.IO) {
+                                            val validAttempts = _testAttempts.value.filter { !it.isSuspectedCheat }
+                                            val avgAcc = if (validAttempts.isNotEmpty()) validAttempts.map { it.accuracyPercentage }.average().toInt() else 0
+                                            com.example.data.supabase.SupabaseLeaderboardRepository.pushDailyStudyMetrics(
+                                                uid = getEffectiveUserId(),
+                                                displayName = _userName.value,
+                                                username = _userHandle.value,
+                                                targetExam = _userGoal.value,
+                                                userDigit = _userDigit.value.toInt(),
+                                                avatarBgColor = _userProfileBgColor.value,
+                                                userCharId = _userCharId.value,
+                                                userPoseIndex = _userPoseIndex.value,
+                                                studyMinutesToday = newMins,
+                                                testsCompletedToday = validAttempts.size,
+                                                totalScoreToday = validAttempts.sumOf { it.score.coerceAtLeast(0.0) },
+                                                accuracyPercent = avgAcc,
+                                                streakDays = _userStreak.value,
+                                                forceImmediate = false
+                                            )
+                                        }
+                                    } else if (!LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+                                        syncUserDataToFirestore()
+                                        syncDailyRecordToFirestore(todayStr)
+                                    }
                                 }
                             }
                         }
@@ -8391,6 +8450,57 @@ class AppRepository(private val context: Context) {
     }
 
     fun startListeningToLeaderboard() {
+        if (LocalModeConfig.USE_SUPABASE_LEADERBOARD_AND_CHAT || LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+            repoScope.launch(Dispatchers.IO) {
+                try {
+                    val period = _leaderboardPeriod.value
+                    val uid = getEffectiveUserId()
+                    val myAttempts = _testAttempts.value.filter { !it.isSuspectedCheat }
+                    val list = AppRepositoryOfflineHelper.fetchSupabaseLeaderboard(
+                        period = period,
+                        currentUid = uid,
+                        localSelfBuilder = {
+                            val totalScore = myAttempts.sumOf { it.score.coerceAtLeast(0.0) }
+                            val acc = if (myAttempts.isNotEmpty()) {
+                                myAttempts.map { it.accuracyPercentage }.average().toInt().coerceIn(0, 100)
+                            } else {
+                                0
+                            }
+                            val tMins = _todayStudyMinutes.value
+                            val pts = (tMins * 1.5) + (totalScore * 2.0) + (myAttempts.size * 10.0)
+                            LeaderboardUser(
+                                rank = 1,
+                                name = _userName.value.ifBlank { "You" },
+                                accuracy = acc,
+                                studyTime = "${tMins / 60}h ${tMins % 60}m",
+                                isUser = true,
+                                username = _userHandle.value,
+                                targetExam = _userGoal.value,
+                                joinedDate = _joinedDate.value,
+                                averageScore = if (myAttempts.isNotEmpty()) totalScore / myAttempts.size else 0.0,
+                                totalTests = myAttempts.size,
+                                goal = "AIR < 100",
+                                streakDays = _userStreak.value,
+                                points = pts,
+                                uid = uid,
+                                userDigit = _userDigit.value.toInt(),
+                                avatarBgColor = _userProfileBgColor.value,
+                                userCharId = _userCharId.value,
+                                userPoseIndex = _userPoseIndex.value,
+                                bio = _userBio.value,
+                                photoUrl = "",
+                                bgThemeIndex = _userBgThemeIndex.value,
+                                avatarCropMode = _userAvatarCropMode.value
+                            )
+                        }
+                    )
+                    _leaderboardUsers.value = list
+                } catch (e: Exception) {
+                    android.util.Log.w("AppRepository", "Supabase leaderboard notice: ${e.message}")
+                }
+            }
+            return
+        }
         try {
             val period = _leaderboardPeriod.value
             val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -8760,7 +8870,7 @@ class AppRepository(private val context: Context) {
                     ),
                     updateUrl = obj.optString(
                         "updateUrl",
-                        "https://play.google.com/store/apps/details?id=com.aistudio.aceyourexam.kqrzvw"
+                        "https://play.google.com/store/apps/details?id=com.xsuperme.aceyourexaam"
                     ),
                     apkDirectUrl = obj.optString(
                         "apkDirectUrl",
@@ -8775,7 +8885,7 @@ class AppRepository(private val context: Context) {
             minRequiredVersionCode = installedCode,
             latestVersionCode = installedCode,
             latestVersionName = installedName,
-            updateUrl = "https://play.google.com/store/apps/details?id=com.aistudio.aceyourexam.kqrzvw",
+            updateUrl = "https://play.google.com/store/apps/details?id=com.xsuperme.aceyourexaam",
             apkDirectUrl = ""
         )
     }
@@ -8929,6 +9039,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun startListeningToPaymentConfig() {
+        if (LocalModeConfig.OFFLINE_CATALOG_ONLY) return
         val configSnaps = java.util.concurrent.ConcurrentHashMap<String, com.google.firebase.firestore.DocumentSnapshot>()
 
         fun recomputePaymentConfig() {
@@ -9595,37 +9706,64 @@ class AppRepository(private val context: Context) {
         // with file I/O, AES decryption, or large JSON parsing on startup.
         repoScope.launch(Dispatchers.IO) {
             var loadedFromCache = false
-            try {
-                LocalEncryptedCacheManager.init(context)
-                val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
-                if (cachedBundle != null) {
-                    startupCachedBundle = cachedBundle
-                    if (_deletedItemsRegistrySet.value.isEmpty() && cachedBundle.deletedItems.isNotEmpty()) {
-                        _deletedItemsRegistrySet.value = cachedBundle.deletedItems
-                        FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
-                    }
-                    if (_examFoldersGlobalLockMap.value.isEmpty() && cachedBundle.examFoldersLockMap.isNotEmpty()) {
-                        _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
-                    }
-                    if (cachedBundle.fileSystemNodes.isNotEmpty()) {
-                        val delIds = cachedBundle.deletedItems
-                        val filteredNodes = cachedBundle.fileSystemNodes.filterNot { n ->
-                            val cleanId = n.id.trim().lowercase(java.util.Locale.ROOT)
-                            val cleanTitle = cleanSlug(n.title)
-                            (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanId) && cleanId in delIds) ||
-                                (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanTitle) && cleanTitle in delIds)
+            if (LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                try {
+                    LocalEncryptedCacheManager.init(context)
+                    val hydrated = AppRepositoryOfflineHelper.hydrateFromLocalVault(
+                        context = context,
+                        deletedIds = _deletedItemsRegistrySet.value
+                    )
+                    if (hydrated != null) {
+                        _fileSystemNodes.value = hydrated.nodes
+                        updateActiveExamCategories(hydrated.nodes, _selectedGoalCategory.value)
+                        updateActiveSubjectCategories(hydrated.nodes)
+                        _liveExamCategories.value = hydrated.examCategories
+                        _liveAllGovernmentExams.value = hydrated.allGovernmentExams
+                        _liveSubjectCategories.value = hydrated.subjectCategories
+                        if (_adBanners.value.isEmpty()) {
+                            _adBanners.value = hydrated.banners
                         }
-                        _fileSystemNodes.value = filteredNodes
-                        updateActiveExamCategories(filteredNodes, _selectedGoalCategory.value)
-                        updateActiveSubjectCategories(filteredNodes)
-                        loadedFromCache = filteredNodes.isNotEmpty()
+                        if (_noticesFlow.value.isEmpty()) {
+                            _noticesFlow.value = hydrated.notices
+                        }
+                        loadedFromCache = hydrated.nodes.isNotEmpty()
                     }
-                    if (cachedBundle.approvedTests.isNotEmpty()) {
-                        FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
-                    }
+                } catch (e: Throwable) {
+                    android.util.Log.w("AppRepository", "Error hydrating local APK vault on startup: ${e.message}")
                 }
-            } catch (e: Throwable) {
-                android.util.Log.w("AppRepository", "Error loading encrypted cache on startup: ${e.message}")
+            } else {
+                try {
+                    LocalEncryptedCacheManager.init(context)
+                    val cachedBundle = LocalEncryptedCacheManager.loadCacheBundle()
+                    if (cachedBundle != null) {
+                        startupCachedBundle = cachedBundle
+                        if (_deletedItemsRegistrySet.value.isEmpty() && cachedBundle.deletedItems.isNotEmpty()) {
+                            _deletedItemsRegistrySet.value = cachedBundle.deletedItems
+                            FolderStructureSyncService.liveDeletedRegistryIds = cachedBundle.deletedItems
+                        }
+                        if (_examFoldersGlobalLockMap.value.isEmpty() && cachedBundle.examFoldersLockMap.isNotEmpty()) {
+                            _examFoldersGlobalLockMap.value = cachedBundle.examFoldersLockMap
+                        }
+                        if (cachedBundle.fileSystemNodes.isNotEmpty()) {
+                            val delIds = cachedBundle.deletedItems
+                            val filteredNodes = cachedBundle.fileSystemNodes.filterNot { n ->
+                                val cleanId = n.id.trim().lowercase(java.util.Locale.ROOT)
+                                val cleanTitle = cleanSlug(n.title)
+                                (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanId) && cleanId in delIds) ||
+                                    (!FolderStructureSyncService.isGenericLeafOrFormatSlug(cleanTitle) && cleanTitle in delIds)
+                            }
+                            _fileSystemNodes.value = filteredNodes
+                            updateActiveExamCategories(filteredNodes, _selectedGoalCategory.value)
+                            updateActiveSubjectCategories(filteredNodes)
+                            loadedFromCache = filteredNodes.isNotEmpty()
+                        }
+                        if (cachedBundle.approvedTests.isNotEmpty()) {
+                            FolderStructureSyncService.updateCachedTests(cachedBundle.approvedTests)
+                        }
+                    }
+                } catch (e: Throwable) {
+                    android.util.Log.w("AppRepository", "Error loading encrypted cache on startup: ${e.message}")
+                }
             }
 
             if (loadedFromCache) {
@@ -9637,14 +9775,16 @@ class AppRepository(private val context: Context) {
                 }
             }
 
-            // Priority 1: Run background server synchronization asynchronously on Dispatchers.IO
+            // Priority 1: Always run offline-safe local study usage tracker; run Firestore listeners ONLY if enabled
             try {
-                startListeningToFileSystem()
-                startListeningToPaymentConfig()
-                startListeningToStudyRewardConfig()
                 startForegroundStudyUsageTicker()
-                registerOfflineAttemptSyncNetworkObserver()
-                flushPendingOfflineTestAttempts()
+                if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                    startListeningToFileSystem()
+                    startListeningToPaymentConfig()
+                    startListeningToStudyRewardConfig()
+                    registerOfflineAttemptSyncNetworkObserver()
+                    flushPendingOfflineTestAttempts()
+                }
             } catch (e: Throwable) {
                 android.util.Log.w("AppRepository", "startListeningToFileSystem error: ${e.message}")
             }
@@ -9686,15 +9826,17 @@ class AppRepository(private val context: Context) {
                 com.example.util.GoogleAuthHelper.initSession(context)
             } catch (_: Throwable) {}
 
-            try {
-                if (!_isGuestMode.value || com.example.util.GoogleAuthHelper.isLoggedIn) {
-                    startUserAccessControlRealtimeListener(
-                        rawEmail = resolveCurrentEmailKey(),
-                        rawUid = getEffectiveUserId()
-                    )
+            if (!LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+                try {
+                    if (!_isGuestMode.value || com.example.util.GoogleAuthHelper.isLoggedIn) {
+                        startUserAccessControlRealtimeListener(
+                            rawEmail = resolveCurrentEmailKey(),
+                            rawUid = getEffectiveUserId()
+                        )
+                    }
+                } catch (e: Throwable) {
+                    android.util.Log.w("AppRepository", "init accessControlListener error: ${e.message}")
                 }
-            } catch (e: Throwable) {
-                android.util.Log.w("AppRepository", "init accessControlListener error: ${e.message}")
             }
 
             if (!_isGuestMode.value || com.example.util.GoogleAuthHelper.isLoggedIn) {
@@ -9714,26 +9856,28 @@ class AppRepository(private val context: Context) {
                 }
             }
 
-            try {
-                fetchTestAttemptsFromFirestore()
-            } catch (e: Throwable) {
-                android.util.Log.w("AppRepository", "fetchTestAttemptsFromFirestore error: ${e.message}")
-            }
+            if (!LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+                try {
+                    fetchTestAttemptsFromFirestore()
+                } catch (e: Throwable) {
+                    android.util.Log.w("AppRepository", "fetchTestAttemptsFromFirestore error: ${e.message}")
+                }
 
-            // Stagger non-critical background listeners so initial UI & folder rendering is 100% lag-free
-            kotlinx.coroutines.delay(400L)
+                // Stagger non-critical background listeners so initial UI & folder rendering is 100% lag-free
+                kotlinx.coroutines.delay(400L)
 
-            try {
-                startListeningToUserData()
-            } catch (e: Throwable) {
-                android.util.Log.w("AppRepository", "startListeningToUserData error: ${e.message}")
-            }
+                try {
+                    startListeningToUserData()
+                } catch (e: Throwable) {
+                    android.util.Log.w("AppRepository", "startListeningToUserData error: ${e.message}")
+                }
 
-            try {
-                startListeningToFirestoreUsers()
-                startListeningToAllAcceptedChatsForNotifications()
-            } catch (e: Throwable) {
-                android.util.Log.w("AppRepository", "startListeningToFirestoreUsers error: ${e.message}")
+                try {
+                    startListeningToFirestoreUsers()
+                    startListeningToAllAcceptedChatsForNotifications()
+                } catch (e: Throwable) {
+                    android.util.Log.w("AppRepository", "startListeningToFirestoreUsers error: ${e.message}")
+                }
             }
 
             try {
@@ -9806,8 +9950,8 @@ class AppRepository(private val context: Context) {
                                 ?: doc.getString("storeUrl")
                                 ?: doc.getString("downloadUrl")
                                 ?: doc.getString("link")
-                                ?: "https://play.google.com/store/apps/details?id=com.aistudio.aceyourexam.kqrzvw").trim().ifBlank {
-                                "https://play.google.com/store/apps/details?id=com.aistudio.aceyourexam.kqrzvw"
+                                ?: "https://play.google.com/store/apps/details?id=com.xsuperme.aceyourexaam").trim().ifBlank {
+                                "https://play.google.com/store/apps/details?id=com.xsuperme.aceyourexaam"
                             }
 
                             val apkDirectUrl = (doc.getString("apkDirectUrl")
@@ -9839,35 +9983,37 @@ class AppRepository(private val context: Context) {
                     }
                 }
 
-                val versionControlRef = db.collection("app_config").document("version_control")
-                versionControlRef.addSnapshotListener { doc, _ -> processVersionDoc(doc) }
+                if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                    val versionControlRef = db.collection("app_config").document("version_control")
+                    versionControlRef.addSnapshotListener { doc, _ -> processVersionDoc(doc) }
 
-                // Seed/Normalize app_config/version_control so AdminX and AceYourExam are synchronized to 0.0.1
-                versionControlRef.get().addOnSuccessListener { doc ->
-                    val (installedCode, installedName) = resolveInstalledVersionPair()
-                    val remoteName = doc?.getString("latestVersionName")?.trim() ?: ""
-                    val isLegacyDoc = remoteName.startsWith("2.") || remoteName.startsWith("1.") || doc == null || !doc.exists()
+                    // Seed/Normalize app_config/version_control so AdminX and AceYourExam are synchronized to 0.0.1
+                    versionControlRef.get().addOnSuccessListener { doc ->
+                        val (installedCode, installedName) = resolveInstalledVersionPair()
+                        val remoteName = doc?.getString("latestVersionName")?.trim() ?: ""
+                        val isLegacyDoc = remoteName.startsWith("2.") || remoteName.startsWith("1.") || doc == null || !doc.exists()
 
-                    if (isLegacyDoc) {
-                        val seedData = mapOf(
-                            "minRequiredVersionCode" to 1,
-                            "latestVersionCode" to installedCode,
-                            "latestVersionName" to installedName,
-                            "forceUpdate" to false,
-                            "blockedVersions" to emptyList<String>(),
-                            "updateTitle" to "AceYourExam v$installedName",
-                            "updateMessage" to "AceYourExam ka naya version (v$installedName) launch ho chuka hai! Naye features, security updates aur latest test series ke liye app taiyaar hai.",
-                            "whatsNew" to listOf(
-                                "✨ Real-Time Test Series Sync",
-                                "💎 Study Timer & Diamond Rewards",
-                                "🔒 Safe & Secure Google Play Updates"
-                            ),
-                            "updateUrl" to "https://play.google.com/store/apps/details?id=com.aistudio.aceyourexam.kqrzvw",
-                            "apkDirectUrl" to "",
-                            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-                        )
-                        versionControlRef.set(seedData, com.google.firebase.firestore.SetOptions.merge())
-                        db.collection("app_settings").document("version_control").set(seedData, com.google.firebase.firestore.SetOptions.merge())
+                        if (isLegacyDoc) {
+                            val seedData = mapOf(
+                                "minRequiredVersionCode" to 1,
+                                "latestVersionCode" to installedCode,
+                                "latestVersionName" to installedName,
+                                "forceUpdate" to false,
+                                "blockedVersions" to emptyList<String>(),
+                                "updateTitle" to "AceYourExam v$installedName",
+                                "updateMessage" to "AceYourExam ka naya version (v$installedName) launch ho chuka hai! Naye features, security updates aur latest test series ke liye app taiyaar hai.",
+                                "whatsNew" to listOf(
+                                    "✨ Real-Time Test Series Sync",
+                                    "💎 Study Timer & Diamond Rewards",
+                                    "🔒 Safe & Secure Google Play Updates"
+                                ),
+                                "updateUrl" to "https://play.google.com/store/apps/details?id=com.xsuperme.aceyourexaam",
+                                "apkDirectUrl" to "",
+                                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                            )
+                            versionControlRef.set(seedData, com.google.firebase.firestore.SetOptions.merge())
+                            db.collection("app_settings").document("version_control").set(seedData, com.google.firebase.firestore.SetOptions.merge())
+                        }
                     }
                 }
 
@@ -9918,9 +10064,11 @@ class AppRepository(private val context: Context) {
                         }
                     }
                 }
-                db.collection("hero_banners").addSnapshotListener { s, _ -> processBanners(s) }
-                db.collection("home_banners").addSnapshotListener { s, _ -> processBanners(s) }
-                db.collection("banners").addSnapshotListener { s, _ -> processBanners(s) }
+                if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                    db.collection("hero_banners").addSnapshotListener { s, _ -> processBanners(s) }
+                    db.collection("home_banners").addSnapshotListener { s, _ -> processBanners(s) }
+                    db.collection("banners").addSnapshotListener { s, _ -> processBanners(s) }
+                }
 
                 // Real-time Notice Board listener (merges AdminX notices + auto-generated Test & Folder notices)
                 val adminNoticesMap = java.util.concurrent.ConcurrentHashMap<String, NoticeItem>()
@@ -9981,9 +10129,11 @@ class AppRepository(private val context: Context) {
                         }
                     }
                 }
-                db.collection("notices").addSnapshotListener { s, _ -> processNotices("notices", s) }
-                db.collection("notifications").addSnapshotListener { s, _ -> processNotices("notifications", s) }
-                db.collection("announcements").addSnapshotListener { s, _ -> processNotices("announcements", s) }
+                if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                    db.collection("notices").addSnapshotListener { s, _ -> processNotices("notices", s) }
+                    db.collection("notifications").addSnapshotListener { s, _ -> processNotices("notifications", s) }
+                    db.collection("announcements").addSnapshotListener { s, _ -> processNotices("announcements", s) }
+                }
 
                 // Auto-generate real-time Test & Folder notices from live Firestore tests & folders
                 val processAutoTestNotices: (String, com.google.firebase.firestore.QuerySnapshot?) -> Unit = { prefix, snapshot ->
@@ -10037,60 +10187,62 @@ class AppRepository(private val context: Context) {
                         }
                     }
                 }
-                // In-Memory Real-Time Notice Generator from local encrypted/cached tests & folders (0 Firestore reads!)
-                repoScope.launch(Dispatchers.Default) {
-                    FolderStructureSyncService.cachedApprovedTestItems.collect { testItems ->
-                        for (test in testItems) {
-                            val key = "auto_test_${test.id}"
-                            val examName = test.folderName.ifBlank { test.subject }.ifBlank { "Competitive Exam" }
-                            val totalQ = test.questions
-                            val durationMin = test.durationMinutes
-                            val timeMillis = System.currentTimeMillis() - 3600_000L
-                            val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(timeMillis))
-                            val detailsParts = mutableListOf<String>()
-                            if (examName.isNotBlank()) detailsParts.add("Folder: $examName")
-                            if (totalQ > 0) detailsParts.add("$totalQ Questions")
-                            if (durationMin > 0) detailsParts.add("$durationMin Mins")
-                            val desc = "New Test Uploaded: \"${test.title}\" (${detailsParts.joinToString(" • ")}). Open the exam folder to attempt now!"
+                if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                    // In-Memory Real-Time Notice Generator from local encrypted/cached tests & folders
+                    repoScope.launch(Dispatchers.Default) {
+                        FolderStructureSyncService.cachedApprovedTestItems.collect { testItems ->
+                            for (test in testItems) {
+                                val key = "auto_test_${test.id}"
+                                val examName = test.folderName.ifBlank { test.subject }.ifBlank { "Competitive Exam" }
+                                val totalQ = test.questions
+                                val durationMin = test.durationMinutes
+                                val timeMillis = System.currentTimeMillis() - 3600_000L
+                                val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(timeMillis))
+                                val detailsParts = mutableListOf<String>()
+                                if (examName.isNotBlank()) detailsParts.add("Folder: $examName")
+                                if (totalQ > 0) detailsParts.add("$totalQ Questions")
+                                if (durationMin > 0) detailsParts.add("$durationMin Mins")
+                                val desc = "New Test Uploaded: \"${test.title}\" (${detailsParts.joinToString(" • ")}). Open the exam folder to attempt now!"
 
-                            autoContentNoticesMap[key] = NoticeItem(
-                                id = key,
-                                title = "New Test Live: ${test.title}",
-                                date = dateStr,
-                                category = "Test",
-                                description = desc,
-                                isUrgent = false,
-                                link = null,
-                                timestampMillis = timeMillis
-                            )
+                                autoContentNoticesMap[key] = NoticeItem(
+                                    id = key,
+                                    title = "New Test Live: ${test.title}",
+                                    date = dateStr,
+                                    category = "Test",
+                                    description = desc,
+                                    isUrgent = false,
+                                    link = null,
+                                    timestampMillis = timeMillis
+                                )
+                            }
+                            publishMergedNotices()
                         }
-                        publishMergedNotices()
                     }
-                }
 
-                repoScope.launch(Dispatchers.Default) {
-                    _fileSystemNodes.collect { nodes ->
-                        for (node in nodes) {
-                            if (node.level > 3) continue
-                            val key = "auto_folder_${node.id}"
-                            val folderName = node.title
-                            val sectionName = node.sectionTitle.ifBlank { "Exam Folder" }
-                            val timeMillis = System.currentTimeMillis() - 7200_000L
-                            val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(timeMillis))
-                            val desc = "Exam Folder \"$folderName\" is available under $sectionName with updated test series, PYQs, and study materials."
+                    repoScope.launch(Dispatchers.Default) {
+                        _fileSystemNodes.collect { nodes ->
+                            for (node in nodes) {
+                                if (node.level > 3) continue
+                                val key = "auto_folder_${node.id}"
+                                val folderName = node.title
+                                val sectionName = node.sectionTitle.ifBlank { "Exam Folder" }
+                                val timeMillis = System.currentTimeMillis() - 7200_000L
+                                val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(timeMillis))
+                                val desc = "Exam Folder \"$folderName\" is available under $sectionName with updated test series, PYQs, and study materials."
 
-                            autoContentNoticesMap[key] = NoticeItem(
-                                id = key,
-                                title = "Folder Updated: $folderName",
-                                date = dateStr,
-                                category = "Folder",
-                                description = desc,
-                                isUrgent = false,
-                                link = null,
-                                timestampMillis = timeMillis
-                            )
+                                autoContentNoticesMap[key] = NoticeItem(
+                                    id = key,
+                                    title = "Folder Updated: $folderName",
+                                    date = dateStr,
+                                    category = "Folder",
+                                    description = desc,
+                                    isUrgent = false,
+                                    link = null,
+                                    timestampMillis = timeMillis
+                                )
+                            }
+                            publishMergedNotices()
                         }
-                        publishMergedNotices()
                     }
                 }
 
@@ -10134,8 +10286,10 @@ class AppRepository(private val context: Context) {
                         }
                     }
                 }
-                db.collection("video_sessions").addSnapshotListener { s, _ -> processVideos(s) }
-                db.collection("videos").addSnapshotListener { s, _ -> processVideos(s) }
+                if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                    db.collection("video_sessions").addSnapshotListener { s, _ -> processVideos(s) }
+                    db.collection("videos").addSnapshotListener { s, _ -> processVideos(s) }
+                }
 
                 // Start live content notifiers & daily target notifications
                 startNewContentAutoNotifier()
@@ -10510,12 +10664,34 @@ class AppRepository(private val context: Context) {
                 }
                 LocalEncryptedCacheManager.enqueuePendingOfflineAttempt(offlineQueueJson)
 
-                if (isDeviceOnline()) {
+                if (!LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS && isDeviceOnline()) {
                     pushAttemptMapToFirestore(enrichedRecord.attemptId, uid, attemptMap, isSuspectedCheat)
                 }
             }
 
-            if (isDeviceOnline()) {
+            if (LocalModeConfig.USE_SUPABASE_LEADERBOARD_AND_CHAT) {
+                repoScope.launch(Dispatchers.IO) {
+                    val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    val validToday = _testAttempts.value.filter { !it.isSuspectedCheat }
+                    val avgAcc = if (validToday.isNotEmpty()) validToday.map { it.accuracyPercentage }.average().toInt() else 0
+                    com.example.data.supabase.SupabaseLeaderboardRepository.pushDailyStudyMetrics(
+                        uid = uid,
+                        displayName = _userName.value,
+                        username = _userHandle.value,
+                        targetExam = _userGoal.value,
+                        userDigit = _userDigit.value.toInt(),
+                        avatarBgColor = _userProfileBgColor.value,
+                        userCharId = _userCharId.value,
+                        userPoseIndex = _userPoseIndex.value,
+                        studyMinutesToday = _todayStudyMinutes.value,
+                        testsCompletedToday = validToday.size,
+                        totalScoreToday = validToday.sumOf { it.score.coerceAtLeast(0.0) },
+                        accuracyPercent = avgAcc,
+                        streakDays = _userStreak.value,
+                        forceImmediate = true
+                    )
+                }
+            } else if (!LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS && isDeviceOnline()) {
                 syncUserDataToFirestore()
             }
         } catch (e: Exception) {
@@ -10550,6 +10726,7 @@ class AppRepository(private val context: Context) {
         attemptMap: Map<String, Any>,
         isSuspectedCheat: Boolean
     ) {
+        if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) return
         if (isSuspectedCheat || attemptId.isBlank()) {
             LocalEncryptedCacheManager.removePendingOfflineAttempt(attemptId)
             return
@@ -10574,6 +10751,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun flushPendingOfflineTestAttempts() {
+        if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) return
         repoScope.launch(Dispatchers.IO) {
             try {
                 if (!isDeviceOnline()) return@launch
@@ -10662,6 +10840,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun fetchTestAttemptsFromFirestore() {
+        if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) return
         try {
             val uid = getEffectiveUserId()
             db.collection("users").document(uid)

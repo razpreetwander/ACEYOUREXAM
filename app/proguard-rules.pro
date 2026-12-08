@@ -12,10 +12,24 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep line numbers cleanly mapped for Crashlytics stack traces
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Secrets / BuildConfig fields cleanly
+-keep class com.example.BuildConfig { *; }
+
+# Keep Google Play Billing & Credential Manager classes
+-keep class com.android.billingclient.api.** { *; }
+-dontwarn com.android.billingclient.api.**
+-keep class androidx.credentials.** { *; }
+-dontwarn androidx.credentials.**
+
+# Keep Firebase Auth & Crashlytics annotations/reflection
+-keepattributes *Annotation*
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
+-dontwarn org.bouncycastle.**
+-dontwarn sun.misc.Unsafe
+

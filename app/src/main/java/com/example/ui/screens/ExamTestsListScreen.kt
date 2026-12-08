@@ -350,7 +350,10 @@ fun ExamTestsListScreen(
 
         val hasNonFormatSubExam = directChildren.any { !FolderStructureSyncService.isFormatBoxSlug(it.name) }
         val filteredChildren = if (hasNonFormatSubExam) {
-            directChildren.filterNot { FolderStructureSyncService.isFormatBoxSlug(it.name) }
+            directChildren.filterNot {
+                FolderStructureSyncService.isFormatBoxSlug(it.name) &&
+                    !(rootId.isNotBlank() && it.parentName.equals(cleanInitialExam, ignoreCase = true))
+            }
         } else {
             directChildren
         }
@@ -2494,12 +2497,27 @@ private fun TestsListView(
     }
 
     if (activePdfViewerTest != null) {
-        com.example.ui.screens.pdf.PdfViewerDialog(
-            pdfUrl = activePdfViewerTest!!.pdfUrl,
-            title = activePdfViewerTest!!.title,
-            isDownloadable = activePdfViewerTest!!.isDownloadable,
-            onDismiss = { activePdfViewerTest = null }
-        )
+        val activeNoteTest = activePdfViewerTest!!
+        if (com.example.ui.screens.notes.LocalVaultNoteLoader.isJsonNoteItem(
+                id = activeNoteTest.id,
+                type = activeNoteTest.type,
+                pdfUrl = activeNoteTest.pdfUrl
+            )
+        ) {
+            com.example.ui.screens.notes.JsonNotesReaderDialog(
+                noteId = activeNoteTest.id,
+                noteTitle = activeNoteTest.title,
+                pdfUrl = activeNoteTest.pdfUrl,
+                onDismiss = { activePdfViewerTest = null }
+            )
+        } else {
+            com.example.ui.screens.pdf.PdfViewerDialog(
+                pdfUrl = activeNoteTest.pdfUrl,
+                title = activeNoteTest.title,
+                isDownloadable = activeNoteTest.isDownloadable,
+                onDismiss = { activePdfViewerTest = null }
+            )
+        }
     }
 }
 

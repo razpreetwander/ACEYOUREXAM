@@ -591,7 +591,7 @@ data class AppVersionControlState(
         "💎 Improved Study Timer & Diamond Rewards",
         "🔒 Enhanced Paid Test Security & Faster Performance"
     ),
-    val updateUrl: String = "https://play.google.com/store/apps/details?id=com.aistudio.aceyourexam.kqrzvw",
+    val updateUrl: String = "https://play.google.com/store/apps/details?id=com.xsuperme.aceyourexaam",
     val apkDirectUrl: String = ""
 ) {
     val isCurrentVersionExplicitlyBlocked: Boolean

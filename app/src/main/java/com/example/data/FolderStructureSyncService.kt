@@ -197,7 +197,16 @@ object FolderStructureSyncService {
         "folder",
         "folders",
         "level",
-        "levels"
+        "levels",
+        "school",
+        "school_education",
+        "skills",
+        "skill_tracks",
+        "skill_development",
+        "college",
+        "university",
+        "college_university",
+        "college_and_university"
     )
 
     private val SECTION_CONTAINER_WORDS = setOf(
@@ -1448,6 +1457,23 @@ object FolderStructureSyncService {
         val normTargetPath = normalizeFullPath(fullPath)
         if (normTargetPath.isBlank()) {
             onComplete(emptyList())
+            return
+        }
+        if (LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+            serviceScope.launch(Dispatchers.Default) {
+                val localMatches = getApprovedTestsForFullPathImmediate(
+                    fullPath = normTargetPath,
+                    examName = examName,
+                    subExamName = subExamName,
+                    firestorePath = firestorePath,
+                    folderId = folderId,
+                    sectionType = sectionType,
+                    childFolderNames = childFolderNames
+                )
+                withContext(Dispatchers.Main) {
+                    onComplete(localMatches)
+                }
+            }
             return
         }
         serviceScope.launch(Dispatchers.IO) {
