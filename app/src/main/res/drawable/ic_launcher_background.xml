@@ -4,34 +4,34 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Solid Warm Cream Base -->
+    <!-- Solid Periwinkle Blue Base matching logo -->
     <path
-        android:fillColor="#FFF9E6"
+        android:fillColor="#C1D4FF"
         android:pathData="M0,0h108v108h-108z" />
-    
-    <!-- Sunburst Radiating Rays -->
+
+    <!-- Subtle Radiating Rays -->
     <path
-        android:fillColor="#FFE8B0"
+        android:fillColor="#EEF3FF"
         android:pathData="M54,54 L0,0 L27,0 Z" />
     <path
-        android:fillColor="#FFE8B0"
+        android:fillColor="#EEF3FF"
         android:pathData="M54,54 L54,0 L81,0 Z" />
     <path
-        android:fillColor="#FFE8B0"
+        android:fillColor="#EEF3FF"
         android:pathData="M54,54 L108,0 L108,27 Z" />
     <path
-        android:fillColor="#FFE8B0"
+        android:fillColor="#EEF3FF"
         android:pathData="M54,54 L108,54 L108,81 Z" />
     <path
-        android:fillColor="#FFE8B0"
+        android:fillColor="#EEF3FF"
         android:pathData="M54,54 L108,108 L81,108 Z" />
     <path
-        android:fillColor="#FFE8B0"
+        android:fillColor="#EEF3FF"
         android:pathData="M54,54 L54,108 L27,108 Z" />
     <path
-        android:fillColor="#FFE8B0"
+        android:fillColor="#EEF3FF"
         android:pathData="M54,54 L0,108 L0,81 Z" />
     <path
-        android:fillColor="#FFE8B0"
+        android:fillColor="#EEF3FF"
         android:pathData="M54,54 L0,54 L0,27 Z" />
 </vector>
