@@ -7,6 +7,8 @@ import com.example.util.PlayBillingManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -141,7 +143,7 @@ data class TestItem(
         get() = !isFreeDemoTest && isLocked && (effectivePrice > 0 || effectiveDiamondPrice > 0)
 
     val dualLockBadgeText: String
-        get() = if (isFreeDemoTest) "🟢 FREE DEMO" else formatDualLockBadge(effectivePrice, effectiveDiamondPrice, resolvedPaymentMode)
+        get() = if (isFreeDemoTest) "FREE DEMO" else formatDualLockBadge(effectivePrice, effectiveDiamondPrice, resolvedPaymentMode)
 }
 
 /**
@@ -689,7 +691,7 @@ fun ExamTestsListScreen(
                 Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(36.dp))
             },
             title = {
-                Text("Content Locked by Admin", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = AceTextDark)
+                Text("Access Restricted", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = AceTextDark)
             },
             text = {
                 Text(
@@ -737,7 +739,7 @@ fun ExamTestsListScreen(
 
         DualUnlockItemDialog(
             itemTitle = f.name,
-            itemSubtitle = "Unlock full access to all mock tests, PYQs & practice sets inside '${f.name}'.",
+            itemSubtitle = "Includes all paid mock tests, PYQs & practice sets inside '${f.name}'.",
             isFolder = true,
             priceInr = effectivePriceInr,
             diamondPrice = effectiveDiamondPrice,
@@ -761,7 +763,7 @@ fun ExamTestsListScreen(
                     selectedSubExam = f
                     android.widget.Toast.makeText(
                         context,
-                        "🎉 ${f.name} Full Batch is now Unlocked!",
+                        "${f.name} Full Batch unlocked!",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
@@ -782,7 +784,7 @@ fun ExamTestsListScreen(
                 selectedSubExam = f
                 android.widget.Toast.makeText(
                     context,
-                    "🎉 Payment Successful! ${f.name} Full Batch is now Unlocked!",
+                    "Payment successful! ${f.name} Full Batch unlocked.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             },
@@ -807,7 +809,7 @@ fun ExamTestsListScreen(
                 showDiamondStoreForFolder = false
                 android.widget.Toast.makeText(
                     context,
-                    "🎉 Payment Successful! +${pack.diamonds} 💎 Diamonds added to your wallet!",
+                    "Payment successful! +${pack.diamonds} Diamonds added.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }
@@ -875,7 +877,11 @@ fun ExamTestsListScreen(
                     )
                 )
 
-                // Breadcrumb Navigation Row (Clickable)
+                // Breadcrumb Navigation Row (Auto-scrolling + Clickable)
+                val breadcrumbScroll = rememberScrollState()
+                LaunchedEffect(selectedSubExam?.id, subjectStack.size) {
+                    breadcrumbScroll.animateScrollTo(breadcrumbScroll.maxValue)
+                }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = Color(0xFFF8FAFC)
@@ -883,7 +889,7 @@ fun ExamTestsListScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
+                            .horizontalScroll(breadcrumbScroll)
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -972,58 +978,51 @@ fun ExamTestsListScreen(
             val combinedFolderAndTestEntitlements = remember(unlockedFolderIds, purchasedTestIds) {
                 unlockedFolderIds + purchasedTestIds
             }
-            if (!isHomeCatalogReady && allNodes.isEmpty()) {
-                YouTubeStyleFolderTestsSkeleton()
-            } else if (isPaidCoursesOnlyMode && selectedSubExam == null) {
-                if (isLoadingFolderTests) {
+            val navDepth = if (selectedSubExam == null) 0 else subjectStack.size + 1
+            var previousNavDepth by remember { mutableIntStateOf(navDepth) }
+            LaunchedEffect(navDepth) {
+                previousNavDepth = navDepth
+            }
+            val folderNavStateKey = "${selectedSubExam?.id ?: "__ROOT__"}|${subjectStack.size}|$isPaidCoursesOnlyMode"
+
+            AnimatedContent(
+                targetState = folderNavStateKey,
+                transitionSpec = {
+                    AppRouteTransitions.folderDepthTransition(goingDeeper = navDepth >= previousNavDepth)
+                },
+                label = "exam_folder_explorer_depth"
+            ) { _ ->
+                if (!isHomeCatalogReady && allNodes.isEmpty()) {
                     YouTubeStyleFolderTestsSkeleton()
-                } else {
-                    TestsListView(
-                        title = "Paid Tests & Courses",
-                        subtitle = if (liveFolderTests.isNotEmpty()) {
-                            "${liveFolderTests.size} Paid Tests Available"
-                        } else {
-                            "Only paid & locked tests appear here"
-                        },
-                        tests = liveFolderTests,
-                        savedAttempts = savedAttempts,
-                        onAttemptTest = onAttemptTest,
-                        repository = repository,
-                        paidOnlyMode = true,
-                        onLockedClick = { title ->
-                            lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
-                        }
-                    )
-                }
-            } else if (selectedSubExam == null && isRootExplorer) {
-                RootFolderExplorerView(
-                    allNodes = allNodes,
-                    unlockedFolderIds = combinedFolderAndTestEntitlements,
-                    isAllUnlocked = isAllUnlocked,
-                    subjectOnlyMode = isSubjectMode,
-                    onSelectFolder = { folder ->
-                        selectedSubExam = folder
-                    },
-                    onLockedFolderClick = { folder ->
-                        selectedSubExam = folder
-                    },
-                    onUnlockPaidFolder = { folder ->
-                        selectedSubExam = folder
-                    },
-                    revokedFolderIds = revokedFolderIds,
-                    accessExpiryTimestamps = accessExpiryTimestamps,
-                    userDoc = latestUserDocSnapshot
-                )
-            } else if (selectedSubExam == null) {
-                // Specific exam or subject root (e.g. GENERAL SCIENCE, SSC, CHANDIGARH POLICE)
-                if (subExams.isNotEmpty()) {
-                    SubExamsListView(
-                        examName = cleanInitialExam,
-                        subExams = subExams,
+                } else if (isPaidCoursesOnlyMode && selectedSubExam == null) {
+                    if (isLoadingFolderTests) {
+                        YouTubeStyleFolderTestsSkeleton()
+                    } else {
+                        TestsListView(
+                            title = "Paid Tests & Courses",
+                            subtitle = if (liveFolderTests.isNotEmpty()) {
+                                "${liveFolderTests.size} Paid Tests Available"
+                            } else {
+                                "Only paid & locked tests appear here"
+                            },
+                            tests = liveFolderTests,
+                            savedAttempts = savedAttempts,
+                            onAttemptTest = onAttemptTest,
+                            repository = repository,
+                            paidOnlyMode = true,
+                            onLockedClick = { title ->
+                                lockedAlertMessage = "Access to \"$title\" is currently restricted."
+                            }
+                        )
+                    }
+                } else if (selectedSubExam == null && isRootExplorer) {
+                    RootFolderExplorerView(
+                        allNodes = allNodes,
                         unlockedFolderIds = combinedFolderAndTestEntitlements,
                         isAllUnlocked = isAllUnlocked,
-                        onSelectSubExam = { subExam ->
-                            selectedSubExam = subExam
+                        subjectOnlyMode = isSubjectMode,
+                        onSelectFolder = { folder ->
+                            selectedSubExam = folder
                         },
                         onLockedFolderClick = { folder ->
                             selectedSubExam = folder
@@ -1035,85 +1034,122 @@ fun ExamTestsListScreen(
                         accessExpiryTimestamps = accessExpiryTimestamps,
                         userDoc = latestUserDocSnapshot
                     )
-                } else if (liveFolderTests.isNotEmpty()) {
-                    TestsListView(
-                        title = "$cleanInitialExam Tests",
-                        subtitle = activeFolderFullPath,
-                        tests = liveFolderTests,
-                        savedAttempts = savedAttempts,
-                        onAttemptTest = onAttemptTest,
-                        repository = repository,
-                        onLockedClick = { title ->
-                            lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
-                        }
-                    )
-                } else if (isLoadingFolderTests) {
-                    YouTubeStyleFolderTestsSkeleton()
+                } else if (selectedSubExam == null) {
+                    // Specific exam or subject root (e.g. GENERAL SCIENCE, SSC, CHANDIGARH POLICE)
+                    if (subExams.isNotEmpty()) {
+                        SubExamsListView(
+                            examName = rootExamNode?.title ?: cleanInitialExam,
+                            examIconType = rootExamNode?.iconType?.ifBlank { examIconType } ?: examIconType,
+                            folderPath = activeFolderFullPath.ifBlank { rootExamNode?.fullPath ?: cleanInitialExam },
+                            subExams = subExams,
+                            unlockedFolderIds = combinedFolderAndTestEntitlements,
+                            isAllUnlocked = isAllUnlocked,
+                            onSelectSubExam = { subExam ->
+                                selectedSubExam = subExam
+                            },
+                            onLockedFolderClick = { folder ->
+                                selectedSubExam = folder
+                            },
+                            onUnlockPaidFolder = { folder ->
+                                selectedSubExam = folder
+                            },
+                            revokedFolderIds = revokedFolderIds,
+                            accessExpiryTimestamps = accessExpiryTimestamps,
+                            userDoc = latestUserDocSnapshot
+                        )
+                    } else if (liveFolderTests.isNotEmpty()) {
+                        TestsListView(
+                            title = formatTestsHeaderTitle(cleanInitialExam),
+                            subtitle = activeFolderFullPath,
+                            tests = liveFolderTests,
+                            savedAttempts = savedAttempts,
+                            onAttemptTest = onAttemptTest,
+                            repository = repository,
+                            onLockedClick = { title ->
+                                lockedAlertMessage = "Access to \"$title\" is currently restricted."
+                            }
+                        )
+                    } else if (isLoadingFolderTests) {
+                        YouTubeStyleFolderTestsSkeleton()
+                    } else {
+                        SubExamsListView(
+                            examName = rootExamNode?.title ?: cleanInitialExam,
+                            examIconType = rootExamNode?.iconType?.ifBlank { examIconType } ?: examIconType,
+                            folderPath = activeFolderFullPath.ifBlank { rootExamNode?.fullPath ?: cleanInitialExam },
+                            subExams = subExams,
+                            unlockedFolderIds = combinedFolderAndTestEntitlements,
+                            isAllUnlocked = isAllUnlocked,
+                            onSelectSubExam = { subExam ->
+                                selectedSubExam = subExam
+                            },
+                            onLockedFolderClick = { folder ->
+                                selectedSubExam = folder
+                            },
+                            onUnlockPaidFolder = { folder ->
+                                selectedSubExam = folder
+                            },
+                            revokedFolderIds = revokedFolderIds,
+                            accessExpiryTimestamps = accessExpiryTimestamps,
+                            userDoc = latestUserDocSnapshot
+                        )
+                    }
                 } else {
-                    SubExamsListView(
-                        examName = cleanInitialExam,
-                        subExams = subExams,
-                        unlockedFolderIds = combinedFolderAndTestEntitlements,
-                        isAllUnlocked = isAllUnlocked,
-                        onSelectSubExam = { subExam ->
-                            selectedSubExam = subExam
-                        },
-                        onLockedFolderClick = { folder ->
-                            selectedSubExam = folder
-                        },
-                        onUnlockPaidFolder = { folder ->
-                            selectedSubExam = folder
-                        },
-                        revokedFolderIds = revokedFolderIds,
-                        accessExpiryTimestamps = accessExpiryTimestamps,
-                        userDoc = latestUserDocSnapshot
-                    )
-                }
-            } else {
-                val currentSubExam = selectedSubExam
-                if (nestedSubjects.isNotEmpty()) {
-                    SubExamsListView(
-                        examName = currentSubExam?.name ?: cleanInitialExam,
-                        subExams = nestedSubjects,
-                        unlockedFolderIds = combinedFolderAndTestEntitlements,
-                        isAllUnlocked = isAllUnlocked,
-                        onSelectSubExam = { childFolder ->
-                            currentSubExam?.let { subjectStack.add(it) }
-                            selectedSubExam = childFolder
-                        },
-                        onLockedFolderClick = { folder ->
-                            currentSubExam?.let { subjectStack.add(it) }
-                            selectedSubExam = folder
-                        },
-                        onUnlockPaidFolder = { folder ->
-                            currentSubExam?.let { subjectStack.add(it) }
-                            selectedSubExam = folder
-                        },
-                        revokedFolderIds = revokedFolderIds,
-                        accessExpiryTimestamps = accessExpiryTimestamps,
-                        userDoc = latestUserDocSnapshot
-                    )
-                } else if (isLoadingFolderTests) {
-                    YouTubeStyleFolderTestsSkeleton()
-                } else {
-                    TestsListView(
-                        title = "${currentSubExam?.name ?: cleanInitialExam} Tests",
-                        subtitle = if (liveFolderTests.isNotEmpty()) {
-                            "${liveFolderTests.size} Approved Tests • $activeFolderFullPath"
-                        } else {
-                            "No approved tests in $activeFolderFullPath yet"
-                        },
-                        tests = liveFolderTests,
-                        savedAttempts = savedAttempts,
-                        onAttemptTest = onAttemptTest,
-                        repository = repository,
-                        onLockedClick = { title ->
-                            lockedAlertMessage = "This mock test ('$title') is locked by Admin. Access is currently restricted."
-                        }
-                    )
+                    val currentSubExam = selectedSubExam
+                    if (nestedSubjects.isNotEmpty()) {
+                        SubExamsListView(
+                            examName = currentSubExam?.name ?: cleanInitialExam,
+                            examIconType = currentSubExam?.iconType?.ifBlank { examIconType } ?: examIconType,
+                            folderPath = activeFolderFullPath.ifBlank { currentSubExam?.fullPath.orEmpty() },
+                            subExams = nestedSubjects,
+                            unlockedFolderIds = combinedFolderAndTestEntitlements,
+                            isAllUnlocked = isAllUnlocked,
+                            onSelectSubExam = { childFolder ->
+                                currentSubExam?.let { subjectStack.add(it) }
+                                selectedSubExam = childFolder
+                            },
+                            onLockedFolderClick = { folder ->
+                                currentSubExam?.let { subjectStack.add(it) }
+                                selectedSubExam = folder
+                            },
+                            onUnlockPaidFolder = { folder ->
+                                currentSubExam?.let { subjectStack.add(it) }
+                                selectedSubExam = folder
+                            },
+                            revokedFolderIds = revokedFolderIds,
+                            accessExpiryTimestamps = accessExpiryTimestamps,
+                            userDoc = latestUserDocSnapshot
+                        )
+                    } else if (isLoadingFolderTests) {
+                        YouTubeStyleFolderTestsSkeleton()
+                    } else {
+                        TestsListView(
+                            title = formatTestsHeaderTitle(currentSubExam?.name ?: cleanInitialExam),
+                            subtitle = if (liveFolderTests.isNotEmpty()) {
+                                "${liveFolderTests.size} Tests • $activeFolderFullPath"
+                            } else {
+                                activeFolderFullPath
+                            },
+                            tests = liveFolderTests,
+                            savedAttempts = savedAttempts,
+                            onAttemptTest = onAttemptTest,
+                            repository = repository,
+                            onLockedClick = { title ->
+                                lockedAlertMessage = "Access to \"$title\" is currently restricted."
+                            }
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+private fun formatTestsHeaderTitle(rawName: String): String {
+    val clean = rawName.trim()
+    return when {
+        clean.isBlank() -> "Mock Tests"
+        clean.endsWith("Tests", ignoreCase = true) || clean.endsWith("Test", ignoreCase = true) -> clean
+        else -> "$clean Tests"
     }
 }
 
@@ -1263,7 +1299,7 @@ fun RootFolderExplorerView(
                         .padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("All Categories", "🏆 Competitive", "📚 Subject-Wise").forEachIndexed { index, label ->
+                    listOf("All", "Competitive", "Subject-Wise").forEachIndexed { index, label ->
                         val isSelected = selectedRootTab == index
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -1301,7 +1337,12 @@ fun RootFolderExplorerView(
                             .background(Color(0xFFFEF3C7)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("🏆", fontSize = 16.sp)
+                        Icon(
+                            imageVector = Icons.Default.EmojiEvents,
+                            contentDescription = null,
+                            tint = Color(0xFFD97706),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
@@ -1312,7 +1353,7 @@ fun RootFolderExplorerView(
                             color = AceTextDark
                         )
                         Text(
-                            text = "${competitiveFolders.size} Exam Categories available",
+                            text = "${competitiveFolders.size} Exam Categories",
                             fontSize = 11.sp,
                             color = Color(0xFF64748B)
                         )
@@ -1320,18 +1361,24 @@ fun RootFolderExplorerView(
                 }
             }
 
-            items(competitiveFolders, key = { "comp_${it.id}" }) { folder ->
-                FolderCardItem(
-                    folder = folder,
-                    unlockedFolderIds = unlockedFolderIds,
-                    isAllUnlocked = isAllUnlocked,
-                    onSelect = { onSelectFolder(folder) },
-                    onLockedClick = { onLockedFolderClick(folder) },
-                    onUnlockPaid = { onUnlockPaidFolder(folder) },
-                    revokedFolderIds = revokedFolderIds,
-                    accessExpiryTimestamps = accessExpiryTimestamps,
-                    userDoc = userDoc
-                )
+            itemsIndexed(competitiveFolders, key = { _, folder -> "comp_${folder.id}" }) { idx, folder ->
+                StaggeredEntrance(
+                    index = idx,
+                    style = EntranceStyle.SLIDE_START,
+                    triggerKey = folder.id
+                ) {
+                    FolderCardItem(
+                        folder = folder,
+                        unlockedFolderIds = unlockedFolderIds,
+                        isAllUnlocked = isAllUnlocked,
+                        onSelect = { onSelectFolder(folder) },
+                        onLockedClick = { onLockedFolderClick(folder) },
+                        onUnlockPaid = { onUnlockPaidFolder(folder) },
+                        revokedFolderIds = revokedFolderIds,
+                        accessExpiryTimestamps = accessExpiryTimestamps,
+                        userDoc = userDoc
+                    )
+                }
             }
         }
 
@@ -1350,7 +1397,12 @@ fun RootFolderExplorerView(
                             .background(Color(0xFFE0E7FF)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("📚", fontSize = 16.sp)
+                        Icon(
+                            imageVector = Icons.Default.MenuBook,
+                            contentDescription = null,
+                            tint = Color(0xFF4338CA),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
@@ -1369,18 +1421,24 @@ fun RootFolderExplorerView(
                 }
             }
 
-            items(subjectFolders, key = { "subj_${it.id}" }) { folder ->
-                FolderCardItem(
-                    folder = folder,
-                    unlockedFolderIds = unlockedFolderIds,
-                    isAllUnlocked = isAllUnlocked,
-                    onSelect = { onSelectFolder(folder) },
-                    onLockedClick = { onLockedFolderClick(folder) },
-                    onUnlockPaid = { onUnlockPaidFolder(folder) },
-                    revokedFolderIds = revokedFolderIds,
-                    accessExpiryTimestamps = accessExpiryTimestamps,
-                    userDoc = userDoc
-                )
+            itemsIndexed(subjectFolders, key = { _, folder -> "subj_${folder.id}" }) { idx, folder ->
+                StaggeredEntrance(
+                    index = idx,
+                    style = EntranceStyle.SLIDE_START,
+                    triggerKey = folder.id
+                ) {
+                    FolderCardItem(
+                        folder = folder,
+                        unlockedFolderIds = unlockedFolderIds,
+                        isAllUnlocked = isAllUnlocked,
+                        onSelect = { onSelectFolder(folder) },
+                        onLockedClick = { onLockedFolderClick(folder) },
+                        onUnlockPaid = { onUnlockPaidFolder(folder) },
+                        revokedFolderIds = revokedFolderIds,
+                        accessExpiryTimestamps = accessExpiryTimestamps,
+                        userDoc = userDoc
+                    )
+                }
             }
         }
     }
@@ -1894,6 +1952,8 @@ fun FolderCardItem(
 @Composable
 private fun SubExamsListView(
     examName: String,
+    examIconType: String = "folder",
+    folderPath: String = "",
     subExams: List<SubExamItem>,
     unlockedFolderIds: Set<String> = emptySet(),
     isAllUnlocked: Boolean = false,
@@ -1920,23 +1980,44 @@ private fun SubExamsListView(
             )
         }
     } else {
+        val totalTestsInSubfolders = remember(subExams) { subExams.sumOf { it.testCount.coerceAtLeast(0) } }
+        val demoFoldersCount = remember(subExams) { subExams.count { !it.isLocked || it.freeDemoCount > 0 } }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(subExams, key = { it.id }) { subExam ->
-                FolderCardItem(
-                    folder = subExam,
-                    unlockedFolderIds = unlockedFolderIds,
-                    isAllUnlocked = isAllUnlocked,
-                    onSelect = { onSelectSubExam(subExam) },
-                    onLockedClick = { onLockedFolderClick?.invoke(subExam) ?: onSelectSubExam(subExam) },
-                    onUnlockPaid = { onUnlockPaidFolder?.invoke(subExam) ?: onSelectSubExam(subExam) },
-                    revokedFolderIds = revokedFolderIds,
-                    accessExpiryTimestamps = accessExpiryTimestamps,
-                    userDoc = userDoc
+            item(key = "subexam_hero_${examName}_$folderPath") {
+                FolderExplorerHeaderCard(
+                    title = examName,
+                    subtitle = folderPath.ifBlank { "Explore organized folders & test series" },
+                    iconType = resolveFolderIconType(examIconType, examName),
+                    depthLabel = "EXPLORE FOLDERS",
+                    accentColor = AceGreenDark,
+                    subfolderCount = subExams.size,
+                    testCount = totalTestsInSubfolders,
+                    demoCount = demoFoldersCount
                 )
+            }
+
+            itemsIndexed(subExams, key = { _, subExam -> subExam.id }) { idx, subExam ->
+                StaggeredEntrance(
+                    index = idx,
+                    style = EntranceStyle.SLIDE_START,
+                    triggerKey = subExam.id
+                ) {
+                    FolderCardItem(
+                        folder = subExam,
+                        unlockedFolderIds = unlockedFolderIds,
+                        isAllUnlocked = isAllUnlocked,
+                        onSelect = { onSelectSubExam(subExam) },
+                        onLockedClick = { onLockedFolderClick?.invoke(subExam) ?: onSelectSubExam(subExam) },
+                        onUnlockPaid = { onUnlockPaidFolder?.invoke(subExam) ?: onSelectSubExam(subExam) },
+                        revokedFolderIds = revokedFolderIds,
+                        accessExpiryTimestamps = accessExpiryTimestamps,
+                        userDoc = userDoc
+                    )
+                }
             }
         }
     }
@@ -2121,7 +2202,7 @@ private fun TestsListView(
                     paidTestToUnlock = null
                     android.widget.Toast.makeText(
                         context,
-                        if (isBatchUnlock) "🎉 Full Batch Unlocked! All tests are now ready to attempt!" else "🎉 ${test.title} is now Unlocked!",
+                        if (isBatchUnlock) "Full Batch unlocked! All tests are ready." else "${test.title} unlocked!",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
@@ -2141,7 +2222,7 @@ private fun TestsListView(
                 paidTestToUnlock = null
                 android.widget.Toast.makeText(
                     context,
-                    if (isBatchUnlock) "🎉 Payment Successful! Full Batch Unlocked!" else "🎉 Payment Successful! ${test.title} is now Unlocked!",
+                    if (isBatchUnlock) "Payment successful! Full Batch unlocked." else "Payment successful! ${test.title} unlocked.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }
@@ -2159,7 +2240,7 @@ private fun TestsListView(
                 showDiamondStoreSheet = false
                 android.widget.Toast.makeText(
                     context,
-                    "🎉 Payment Successful! +${pack.diamonds} 💎 Diamonds added to your wallet!",
+                    "Payment successful! +${pack.diamonds} Diamonds added.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }
@@ -2267,14 +2348,37 @@ private fun TestsListView(
                 }
             }
         } else {
+            val pausedVersion = repository?.testEngine?.pausedStateVersion?.collectAsState()?.value ?: 0
+            val completedTestsCount = remember(tests, savedAttempts) {
+                tests.count { test ->
+                    savedAttempts.any { att ->
+                        att.testId.isNotBlank() && att.totalQuestions > 0 &&
+                            (att.testId == test.id || att.testId in test.alternateIds)
+                    }
+                }
+            }
+            val totalDemoTestsCount = remember(tests) { tests.count { it.isFreeDemoTest } }
+            val folderCleanPath = subtitle.substringAfter("•").trim().ifBlank { subtitle }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                item {
+                item(key = "tests_hero_card_${title}_$subtitle") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FolderExplorerHeaderCard(
+                            title = title,
+                            subtitle = folderCleanPath,
+                            iconType = resolveFolderIconType("book", title),
+                            depthLabel = if (paidOnlyMode) "PAID SERIES" else "TEST FOLDER",
+                            accentColor = if (paidOnlyMode) Color(0xFFB45309) else AceGreenDark,
+                            testCount = tests.size,
+                            demoCount = totalDemoTestsCount,
+                            completedCount = completedTestsCount
+                        )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2282,8 +2386,8 @@ private fun TestsListView(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = title,
-                                    fontSize = 16.sp,
+                                    text = "${filteredTests.size} ${if (filteredTests.size == 1) "Test" else "Tests"} Shown",
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = AceTextDark
                                 )
@@ -2349,7 +2453,7 @@ private fun TestsListView(
                                             .padding(end = 10.dp)
                                     ) {
                                         Text(
-                                            text = "🎁 Unlock Full Batch (All ${lockedTestsForStudent.size} Locked Tests) — $priceSummary",
+                                            text = "Unlock Full Batch (${lockedTestsForStudent.size} Tests) • $priceSummary",
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color(0xFF92400E)
@@ -2357,9 +2461,9 @@ private fun TestsListView(
                                         Spacer(modifier = Modifier.height(3.dp))
                                         Text(
                                             text = if (freeDemoCount > 0) {
-                                                "🟢 $freeDemoCount Free Demo ${if (freeDemoCount == 1) "Test" else "Tests"} available to play now • Pay once to unlock all ${lockedTestsForStudent.size} batch tests"
+                                                "$freeDemoCount Free Demo ${if (freeDemoCount == 1) "Test" else "Tests"} ready • Unlock all ${lockedTestsForStudent.size} tests"
                                             } else {
-                                                "One-time payment unlocks all ${lockedTestsForStudent.size} locked tests in this batch together"
+                                                "Unlock all ${lockedTestsForStudent.size} batch tests together"
                                             },
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
@@ -2385,7 +2489,7 @@ private fun TestsListView(
                     }
                 }
 
-                items(paginatedTests, key = { it.id }) { test ->
+                itemsIndexed(paginatedTests, key = { _, test -> test.id }) { idx, test ->
                     val attempt = remember(test.id, test.alternateIds, savedAttempts) {
                         savedAttempts.firstOrNull { att ->
                             att.testId.isNotBlank() &&
@@ -2427,7 +2531,7 @@ private fun TestsListView(
                         if (attempt != null) {
                             test.copy(
                                 isAttempted = true,
-                                scoreBadge = "✓ Score: ${attempt.scoreFormatted} / ${attempt.maxMarksFormatted} (${attempt.percentageFormatted}%)"
+                                scoreBadge = "Score: ${attempt.scoreFormatted} / ${attempt.maxMarksFormatted} (${attempt.percentageFormatted}%)"
                             )
                         } else {
                             test.copy(
@@ -2443,57 +2547,62 @@ private fun TestsListView(
                         }
                     }
 
-                val pausedVersion = repository?.testEngine?.pausedStateVersion?.collectAsState()?.value ?: 0
-                val isTestPaused = remember(test.id, test.alternateIds, pausedVersion) {
-                    repository?.testEngine?.hasPausedSession(test.id, test.alternateIds) == true
-                }
+                    val isTestPaused = remember(test.id, test.alternateIds, pausedVersion) {
+                        repository?.testEngine?.hasPausedSession(test.id, test.alternateIds) == true
+                    }
 
-                TestCard(
-                    test = item,
-                    onClick = {
-                        if (isTestLockedForUser) {
-                            paidTestToUnlock = test
-                        } else if (isTestPaused) {
-                            onAttemptTest(test.id)
-                        } else if (item.isAttempted) {
-                            onAttemptTest("${test.id}#view_result")
-                        } else {
-                            onAttemptTest(test.id)
-                        }
-                    },
-                    onViewResult = {
-                        if (isTestLockedForUser) {
-                            paidTestToUnlock = test
-                        } else {
-                            onAttemptTest("${test.id}#view_result")
-                        }
-                    },
-                    onReattempt = {
-                        if (isTestLockedForUser) {
-                            paidTestToUnlock = test
-                        } else {
-                            onAttemptTest("${test.id}#reattempt")
-                        }
-                    },
-                    onResumeTest = {
-                        if (isTestLockedForUser) {
-                            paidTestToUnlock = test
-                        } else {
-                            onAttemptTest(test.id)
-                        }
-                    },
-                    onLanguageChanged = { lang -> repository?.setSelectedLanguage(lang) },
-                    isPurchased = isTestUnlockedByStudent,
-                    isLocked = isTestLockedForUser,
-                    isPaused = isTestPaused,
-                    isExpired = isTestExpired,
-                    onLockedClick = { paidTestToUnlock = test },
-                    onUnlockPaidTest = { paidTestToUnlock = test },
-                    onOpenPdf = { activePdfViewerTest = it }
-                )
+                    StaggeredEntrance(
+                        index = idx,
+                        style = EntranceStyle.SLIDE_END,
+                        triggerKey = test.id
+                    ) {
+                        TestCard(
+                            test = item,
+                            onClick = {
+                                if (isTestLockedForUser) {
+                                    paidTestToUnlock = test
+                                } else if (isTestPaused) {
+                                    onAttemptTest(test.id)
+                                } else if (item.isAttempted) {
+                                    onAttemptTest("${test.id}#view_result")
+                                } else {
+                                    onAttemptTest(test.id)
+                                }
+                            },
+                            onViewResult = {
+                                if (isTestLockedForUser) {
+                                    paidTestToUnlock = test
+                                } else {
+                                    onAttemptTest("${test.id}#view_result")
+                                }
+                            },
+                            onReattempt = {
+                                if (isTestLockedForUser) {
+                                    paidTestToUnlock = test
+                                } else {
+                                    onAttemptTest("${test.id}#reattempt")
+                                }
+                            },
+                            onResumeTest = {
+                                if (isTestLockedForUser) {
+                                    paidTestToUnlock = test
+                                } else {
+                                    onAttemptTest(test.id)
+                                }
+                            },
+                            onLanguageChanged = { lang -> repository?.setSelectedLanguage(lang) },
+                            isPurchased = isTestUnlockedByStudent,
+                            isLocked = isTestLockedForUser,
+                            isPaused = isTestPaused,
+                            isExpired = isTestExpired,
+                            onLockedClick = { paidTestToUnlock = test },
+                            onUnlockPaidTest = { paidTestToUnlock = test },
+                            onOpenPdf = { activePdfViewerTest = it }
+                        )
+                    }
+                }
             }
         }
-    }
     }
 
     if (activePdfViewerTest != null) {
@@ -2588,7 +2697,7 @@ fun TestCard(
                 }
             },
         shape = RoundedCornerShape(22.dp),
-        shadowElevation = 6.dp,
+        shadowElevation = 2.dp,
         color = Color.White,
         border = androidx.compose.foundation.BorderStroke(
             1.5.dp,
@@ -2636,7 +2745,7 @@ fun TestCard(
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC))
                             ) {
                                 Text(
-                                    text = "✅ Unlocked",
+                                    text = "Unlocked",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF166534),
@@ -2652,7 +2761,7 @@ fun TestCard(
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
                             ) {
                                 Text(
-                                    text = "⏸ PAUSED",
+                                    text = "PAUSED",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color(0xFFB45309),
@@ -2671,7 +2780,7 @@ fun TestCard(
                         color = AceCardBg
                     ) {
                         val badgeTextStr = test.scoreBadge.orEmpty()
-                        val scoreBadgeLabel = if (badgeTextStr.contains("Score", ignoreCase = true)) badgeTextStr else "✓ Score: $badgeTextStr"
+                        val scoreBadgeLabel = if (badgeTextStr.contains("Score", ignoreCase = true)) badgeTextStr.removePrefix("✓ ").trim() else "Score: $badgeTextStr"
                         Text(
                             text = scoreBadgeLabel,
                             fontSize = 10.sp,
@@ -3181,7 +3290,7 @@ fun DualUnlockItemDialog(
                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCA5A5))
                     ) {
                         Text(
-                            text = "⚠️ Your previous validity plan for this item has expired. Select a validity plan to renew access.",
+                            text = "Your previous validity plan expired. Choose a plan to renew.",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFFDC2626),
@@ -3204,10 +3313,10 @@ fun DualUnlockItemDialog(
                     )
                 }
 
-                // Validity Plan Selection Row / Chips (1 Month, 3 Months, 6 Months, 12 Months, Lifetime)
+                // Validity Plan Selection Row
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Choose Validity Plan:",
+                        text = "Validity Plan:",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = AceTextDark
@@ -3230,7 +3339,7 @@ fun DualUnlockItemDialog(
                                 ValidityPlan.THREE_MONTHS -> "3M"
                                 ValidityPlan.SIX_MONTHS -> "6M"
                                 ValidityPlan.TWELVE_MONTHS -> "1 Yr"
-                                ValidityPlan.LIFETIME -> "♾️ Life"
+                                ValidityPlan.LIFETIME -> "Life"
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -3254,7 +3363,7 @@ fun DualUnlockItemDialog(
                                         color = if (isSelected) Color.White else Color(0xFF334155),
                                         maxLines = 1
                                     )
-                                    val chipPrice = if (showCashOption) "₹${plan.calculatePrice(baseRupees)}" else "💎${plan.calculateDiamondPrice(baseDiamonds)}"
+                                    val chipPrice = if (showCashOption) "₹${plan.calculatePrice(baseRupees)}" else "${plan.calculateDiamondPrice(baseDiamonds)} D"
                                     Text(
                                         text = chipPrice,
                                         fontSize = 8.5.sp,
@@ -3270,9 +3379,9 @@ fun DualUnlockItemDialog(
 
                 // Price Summary Card reflecting selected validity plan
                 val summaryPriceLabel = when {
-                    showCashOption && showDiamondOption -> "₹$planRupees • 💎 $planDiamonds (${selectedPlan.label})"
+                    showCashOption && showDiamondOption -> "₹$planRupees • $planDiamonds D (${selectedPlan.label})"
                     showCashOption -> "₹$planRupees (${selectedPlan.label})"
-                    showDiamondOption -> "💎 $planDiamonds (${selectedPlan.label})"
+                    showDiamondOption -> "$planDiamonds Diamonds (${selectedPlan.label})"
                     else -> "₹$planRupees (${selectedPlan.label})"
                 }
                 Surface(
@@ -3289,13 +3398,13 @@ fun DualUnlockItemDialog(
                     ) {
                         Column {
                             Text(
-                                text = "Unlock Price:",
+                                text = "Price",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.sp,
                                 color = Color(0xFF92400E)
                             )
                             Text(
-                                text = if (isBatchSeries) "Access: ${selectedPlan.label} (Full Series)" else "Access: ${selectedPlan.label}",
+                                text = if (isBatchSeries) "${selectedPlan.label} • Full Series" else selectedPlan.label,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Color(0xFFB45309)
@@ -3304,13 +3413,13 @@ fun DualUnlockItemDialog(
                         Text(
                             text = summaryPriceLabel,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             color = Color(0xFFB45309)
                         )
                     }
                 }
 
-                // Student's Diamond Wallet Balance Card (shown when Diamonds are an allowed payment option)
+                // Student's Diamond Wallet Balance Card
                 if (showDiamondOption) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -3332,13 +3441,13 @@ fun DualUnlockItemDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Your Diamond Balance:",
+                                    text = "Diamond Balance",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (hasEnoughDiamonds) Color(0xFF065F46) else Color(0xFF1E40AF)
                                 )
                                 Text(
-                                    text = "💎 $studentDiamonds",
+                                    text = "$studentDiamonds Diamonds",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = if (hasEnoughDiamonds) Color(0xFF047857) else Color(0xFF1D4ED8)
@@ -3346,7 +3455,7 @@ fun DualUnlockItemDialog(
                             }
                             if (!hasEnoughDiamonds) {
                                 Text(
-                                    text = "You need 💎 $diamondsShortfall more diamonds. Tap the Diamond button below to top up!",
+                                    text = "Need $diamondsShortfall more Diamonds. Tap below to add.",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Color(0xFFB45309)
@@ -3363,8 +3472,6 @@ fun DualUnlockItemDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (showCashOption && showDiamondOption) {
-                    // CASE C — BOTH ("BOTH" / allowCash && allowDiamonds):
-                    // Button 1 (Full Width, min 48.dp height): 💳 Buy with Google Play (₹[price] in INR)
                     Button(
                         onClick = {
                             val act = context as? Activity
@@ -3394,7 +3501,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "💳 Buy with Google Play (₹$planRupees • ${selectedPlan.label})",
+                            text = "Pay ₹$planRupees (${selectedPlan.label})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -3402,7 +3509,6 @@ fun DualUnlockItemDialog(
                         )
                     }
 
-                    // Button 2 (Full Width, min 48.dp height): 💎 Unlock with [diamondPrice] Diamonds
                     Button(
                         onClick = {
                             if (hasEnoughDiamonds) {
@@ -3419,7 +3525,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "💎 Unlock with $planDiamonds Diamonds",
+                            text = "Unlock with $planDiamonds Diamonds",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -3427,8 +3533,6 @@ fun DualUnlockItemDialog(
                         )
                     }
                 } else if (showCashOption) {
-                    // CASE A — CASH_ONLY (allowCash == true && allowDiamonds == false):
-                    // Show ONLY the Google Play payment button, HIDE the Diamond unlock button completely
                     Button(
                         onClick = {
                             val act = context as? Activity
@@ -3458,7 +3562,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Pay ₹$planRupees via Google Play (${selectedPlan.label})",
+                            text = "Pay ₹$planRupees (${selectedPlan.label})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp,
                             maxLines = 1,
@@ -3466,8 +3570,6 @@ fun DualUnlockItemDialog(
                         )
                     }
                 } else if (showDiamondOption) {
-                    // CASE B — DIAMOND_ONLY (allowDiamonds == true && allowCash == false):
-                    // Show ONLY the Diamond unlock button, HIDE the UPI payment button completely
                     Button(
                         onClick = {
                             if (hasEnoughDiamonds) {
@@ -3484,7 +3586,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Unlock with 💎 $planDiamonds Diamonds (${selectedPlan.label})",
+                            text = "Unlock with $planDiamonds Diamonds (${selectedPlan.label})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -3504,7 +3606,7 @@ fun DualUnlockItemDialog(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Open Folder (Try 🔓 Free Demo Tests)",
+                            text = "Try Free Demo Tests",
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp,
                             color = AceGreenDark,
@@ -3523,10 +3625,6 @@ fun DualUnlockItemDialog(
     )
 }
 
-/**
- * Live 💎 Buy Diamonds Store Sheet / Dialog synced in real-time from `app_settings/payment_config`
- * (with fallback to `app_directory/payment_config`).
- */
 @Composable
 fun BuyDiamondsStoreDialog(
     studentDiamonds: Int,
@@ -3545,21 +3643,22 @@ fun BuyDiamondsStoreDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Color.White,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("💎", fontSize = 22.sp)
+                com.example.ui.components.CyanDiamondIcon(modifier = Modifier.size(24.dp))
                 Column {
                     Text(
-                        text = "Instant Buy Diamonds",
+                        text = "Buy Diamonds",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 18.sp,
                         color = AceTextDark
                     )
                     Text(
-                        text = "Live Balance: 💎 $studentDiamonds Diamonds",
+                        text = "Balance: $studentDiamonds Diamonds",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF2563EB)
@@ -3570,7 +3669,7 @@ fun BuyDiamondsStoreDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(
-                    text = "Select a Diamond Purchase Plan (synced live from AdminX):",
+                    text = "Choose a pack:",
                     fontSize = 12.sp,
                     color = Color(0xFF475569)
                 )
@@ -3603,7 +3702,7 @@ fun BuyDiamondsStoreDialog(
                                     color = if (isSelected) Color(0xFF1D4ED8) else Color(0xFF64748B)
                                 )
                                 Text(
-                                    text = "💎 ${pack.diamonds} Diamonds",
+                                    text = "${pack.diamonds} Diamonds",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = AceTextDark

@@ -65,16 +65,16 @@ object WidgetHelper {
             streak >= 30 -> "Super Dino charged!\nCruising to victory!"
             streak >= 14 -> "Skateboard blazing!\nDodging every meteor!"
             streak >= 7 -> "Fire power active!\nRex is flying high!"
-            streak >= 4 -> "Level 4 reached!\nMama, watch me fly!"
-            else -> "Day 1 ignited!\nRex is awakening!"
+            streak >= 4 -> "Momentum active!\nKeep pushing forward!"
+            else -> "Day 1 ignited!\nBuild your streak!"
         }
 
         val squareQuote = when {
-            streak <= 4 -> "Mama, help"
-            streak <= 10 -> "Fossil reviving..."
-            streak <= 25 -> "Rex is heating up!"
-            streak <= 60 -> "Rocket Dino active!"
-            else -> "Rex in orbit! 🚀"
+            streak <= 4 -> "Keep it going"
+            streak <= 10 -> "Steady progress"
+            streak <= 25 -> "Strong streak"
+            streak <= 60 -> "Consistent focus"
+            else -> "Streak master"
         }
 
         return WidgetData(

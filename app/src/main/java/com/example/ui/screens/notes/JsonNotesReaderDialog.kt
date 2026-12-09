@@ -19,10 +19,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -233,7 +236,7 @@ fun JsonNotesReaderDialog(
                                 }
                             }
 
-                            itemsIndexed(doc.sections) { _, sec ->
+                            itemsIndexed(doc.sections, key = { idx, sec -> "${idx}_${sec.heading}" }) { _, sec ->
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = cardColor),
                                     shape = RoundedCornerShape(14.dp),
@@ -262,13 +265,24 @@ fun JsonNotesReaderDialog(
                                         if (sec.keyPoints.isNotEmpty()) {
                                             Spacer(modifier = Modifier.height(8.dp))
                                             sec.keyPoints.forEach { kp ->
-                                                Text(
-                                                    text = "★ $kp",
-                                                    color = if (nightMode) Color(0xFFFDE68A) else Color(0xFF92400E),
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 13.5.sp,
-                                                    modifier = Modifier.padding(vertical = 2.dp)
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(vertical = 2.dp),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Star,
+                                                        contentDescription = null,
+                                                        tint = if (nightMode) Color(0xFFFDE68A) else Color(0xFFD97706),
+                                                        modifier = Modifier.padding(top = 3.dp).size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = kp,
+                                                        color = if (nightMode) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 13.5.sp
+                                                    )
+                                                }
                                             }
                                         }
                                         if (sec.formulasOrTables.isNotEmpty()) {
@@ -306,13 +320,24 @@ fun JsonNotesReaderDialog(
                                                 color = if (nightMode) Color(0xFF422006) else Color(0xFFFEF3C7),
                                                 shape = RoundedCornerShape(10.dp)
                                             ) {
-                                                Text(
-                                                    text = "💡 Exam Tip: ${sec.tip}",
-                                                    color = if (nightMode) Color(0xFFFDE68A) else Color(0xFF78350F),
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    modifier = Modifier.fillMaxWidth().padding(10.dp)
-                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Lightbulb,
+                                                        contentDescription = null,
+                                                        tint = if (nightMode) Color(0xFFFDE68A) else Color(0xFFD97706),
+                                                        modifier = Modifier.padding(top = 2.dp).size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "Exam Tip: ${sec.tip}",
+                                                        color = if (nightMode) Color(0xFFFDE68A) else Color(0xFF78350F),
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -328,12 +353,21 @@ fun JsonNotesReaderDialog(
                                         shape = RoundedCornerShape(14.dp)
                                     ) {
                                         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                                            Text(
-                                                text = "⚡ Quick Revision One-Liners",
-                                                color = if (nightMode) Color(0xFF6EE7B7) else Color(0xFF065F46),
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Bolt,
+                                                    contentDescription = null,
+                                                    tint = if (nightMode) Color(0xFF6EE7B7) else Color(0xFF065F46),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Quick Revision One-Liners",
+                                                    color = if (nightMode) Color(0xFF6EE7B7) else Color(0xFF065F46),
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                             Spacer(modifier = Modifier.height(8.dp))
                                             doc.quickRevisionOneLiners.forEachIndexed { i, line ->
                                                 Text(

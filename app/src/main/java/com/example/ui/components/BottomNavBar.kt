@@ -1,6 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -82,8 +86,16 @@ fun BottomNavBar(
                 )
                 val pillBgColor by animateColorAsState(
                     targetValue = if (isSelected) Color(0xFFE8F5E9) else Color.Transparent,
-                    animationSpec = tween(250),
+                    animationSpec = tween(220),
                     label = "pill_bg"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (isSelected) 1.12f else 1.0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "nav_icon_scale"
                 )
 
                 Box(
@@ -99,6 +111,10 @@ fun BottomNavBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .testTag("nav_tab_${tab.name.lowercase()}")
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
                             .clip(RoundedCornerShape(16.dp))
                             .background(pillBgColor)
                             .padding(horizontal = 10.dp, vertical = 6.dp)

@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -13,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import com.example.ui.components.AppRouteTransitions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -30,7 +32,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -277,8 +281,8 @@ fun MainAppScreen(
         if (results[Manifest.permission.POST_NOTIFICATIONS] == true) {
             NotificationHelper.sendNotification(
                 context,
-                "🎉 Notifications Activated!",
-                "You'll receive daily study alerts and friend streak updates."
+                "Notifications Enabled",
+                "You'll receive daily study reminders and goal alerts."
             )
         }
     }
@@ -318,57 +322,65 @@ fun MainAppScreen(
         currentRoute == ScreenRoute.ONBOARDING
 
     if (isAuthRoute) {
-        when (currentRoute) {
-            ScreenRoute.ENTER_PASSKEY_LOGIN -> {
-                PasskeyUnlockScreen(
-                    repository = repository,
-                    onUnlockSuccess = {
-                        routeBackStack.clear()
-                        currentRoute = ScreenRoute.MAIN
-                    },
-                    onSwitchAccount = {
-                        routeBackStack.clear()
-                        currentRoute = ScreenRoute.SIGN_IN
-                    }
-                )
-            }
-
-            ScreenRoute.SIGN_IN -> {
-                SignInScreen(
-                    repository = repository,
-                    onSignInSuccess = {
-                        routeBackStack.clear()
-                        if (repository.onboardingCompleted.value) {
+        AnimatedContent(
+            targetState = currentRoute,
+            transitionSpec = {
+                AppRouteTransitions.onboardingStepTransition(targetState.ordinal >= initialState.ordinal)
+            },
+            label = "auth_route_transition"
+        ) { authRoute ->
+            when (authRoute) {
+                ScreenRoute.ENTER_PASSKEY_LOGIN -> {
+                    PasskeyUnlockScreen(
+                        repository = repository,
+                        onUnlockSuccess = {
+                            routeBackStack.clear()
                             currentRoute = ScreenRoute.MAIN
-                        } else {
-                            currentRoute = ScreenRoute.ONBOARDING
+                        },
+                        onSwitchAccount = {
+                            routeBackStack.clear()
+                            currentRoute = ScreenRoute.SIGN_IN
                         }
-                    },
-                    onNavigateToOnboarding = {
-                        navigateTo(ScreenRoute.ONBOARDING)
-                    }
-                )
-            }
+                    )
+                }
 
-            ScreenRoute.ONBOARDING -> {
-                OnboardingFlow(
-                    repository = repository,
-                    onOnboardingComplete = {
-                        repository.setIsGuestMode(false)
-                        repository.setOnboardingCompleted(true)
-                        routeBackStack.clear()
-                        currentRoute = ScreenRoute.MAIN
-                    },
-                    onContactSupport = {
-                        navigateTo(ScreenRoute.SUPPORT)
-                    },
-                    onBackToSignIn = {
-                        currentRoute = ScreenRoute.SIGN_IN
-                    }
-                )
-            }
+                ScreenRoute.SIGN_IN -> {
+                    SignInScreen(
+                        repository = repository,
+                        onSignInSuccess = {
+                            routeBackStack.clear()
+                            if (repository.onboardingCompleted.value) {
+                                currentRoute = ScreenRoute.MAIN
+                            } else {
+                                currentRoute = ScreenRoute.ONBOARDING
+                            }
+                        },
+                        onNavigateToOnboarding = {
+                            navigateTo(ScreenRoute.ONBOARDING)
+                        }
+                    )
+                }
 
-            else -> {}
+                ScreenRoute.ONBOARDING -> {
+                    OnboardingFlow(
+                        repository = repository,
+                        onOnboardingComplete = {
+                            repository.setIsGuestMode(false)
+                            repository.setOnboardingCompleted(true)
+                            routeBackStack.clear()
+                            currentRoute = ScreenRoute.MAIN
+                        },
+                        onContactSupport = {
+                            navigateTo(ScreenRoute.SUPPORT)
+                        },
+                        onBackToSignIn = {
+                            currentRoute = ScreenRoute.SIGN_IN
+                        }
+                    )
+                }
+
+                else -> {}
+            }
         }
     } else {
         // Keep MAIN composed at the base layer so scroll state & tabs are preserved and zero re-mount lag occurs
@@ -426,156 +438,164 @@ fun MainAppScreen(
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)
                     ) {
-                        when (currentTab) {
-                            AppTab.HOME -> {
-                                HomeScreenFeature(
-                                    repository = repository,
-                                    onExamClick = { exam ->
-                                        activeExamName = exam.name
-                                        activeExamIcon = exam.iconType
-                                        isSubjectModeActive = false
-                                        navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                    },
-                                    onSubjectClick = { subject ->
-                                        activeExamName = subject.name
-                                        activeExamIcon = subject.iconType
-                                        isSubjectModeActive = true
-                                        navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                    },
-                                    onFeatureClick = { feature ->
-                                        if (feature.startsWith("http://") || feature.startsWith("https://")) {
-                                            try {
-                                                val intent = android.content.Intent(
-                                                    android.content.Intent.ACTION_VIEW,
-                                                    android.net.Uri.parse(feature)
-                                                )
-                                                context.startActivity(intent)
-                                            } catch (e: Exception) {
-                                                android.widget.Toast.makeText(context, "Opening link: $feature", android.widget.Toast.LENGTH_SHORT).show()
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                AppRouteTransitions.tabTransition(initialState.ordinal, targetState.ordinal)
+                            },
+                            label = "main_tab_transition"
+                        ) { activeTab ->
+                            when (activeTab) {
+                                AppTab.HOME -> {
+                                    HomeScreenFeature(
+                                        repository = repository,
+                                        onExamClick = { exam ->
+                                            activeExamName = exam.name
+                                            activeExamIcon = exam.iconType
+                                            isSubjectModeActive = false
+                                            navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                        },
+                                        onSubjectClick = { subject ->
+                                            activeExamName = subject.name
+                                            activeExamIcon = subject.iconType
+                                            isSubjectModeActive = true
+                                            navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                        },
+                                        onFeatureClick = { feature ->
+                                            if (feature.startsWith("http://") || feature.startsWith("https://")) {
+                                                try {
+                                                    val intent = android.content.Intent(
+                                                        android.content.Intent.ACTION_VIEW,
+                                                        android.net.Uri.parse(feature)
+                                                    )
+                                                    context.startActivity(intent)
+                                                } catch (e: Exception) {
+                                                    android.widget.Toast.makeText(context, "Opening link: $feature", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            when (feature) {
+                                                "notice_board" -> navigateTo(ScreenRoute.NOTICE_BOARD)
+                                                "focus" -> currentTab = AppTab.FOCUS
+                                                "widgets" -> navigateTo(ScreenRoute.WIDGETS_HUB)
+                                                "attempted_tests" -> navigateTo(ScreenRoute.ATTEMPTED_TESTS)
+                                                "saved_questions" -> navigateTo(ScreenRoute.SAVED_QUESTIONS)
+                                                "mock_tests", "tests" -> {
+                                                    activeExamName = "Mock Tests"
+                                                    activeExamIcon = "book"
+                                                    isSubjectModeActive = false
+                                                    navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                                }
+                                                "courses" -> {
+                                                    activeExamName = "Paid Courses"
+                                                    activeExamIcon = "certificate"
+                                                    isSubjectModeActive = false
+                                                    navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                                }
+                                                "videos", "video_sessions" -> {
+                                                    navigateTo(ScreenRoute.VIDEO_SESSIONS)
+                                                }
+                                                "all_subjects" -> navigateTo(ScreenRoute.ALL_SUBJECTS)
+                                                "set_target" -> {
+                                                    setTargetInitialTab = 1
+                                                    navigateTo(ScreenRoute.SET_TARGET)
+                                                }
+                                                "buy_diamonds" -> {
+                                                    setTargetInitialTab = 0
+                                                    navigateTo(ScreenRoute.SET_TARGET)
+                                                }
                                             }
                                         }
-                                        when (feature) {
-                                            "notice_board" -> navigateTo(ScreenRoute.NOTICE_BOARD)
-                                            "focus" -> currentTab = AppTab.FOCUS
-                                            "widgets" -> navigateTo(ScreenRoute.WIDGETS_HUB)
-                                            "attempted_tests" -> navigateTo(ScreenRoute.ATTEMPTED_TESTS)
-                                            "saved_questions" -> navigateTo(ScreenRoute.SAVED_QUESTIONS)
-                                            "mock_tests", "tests" -> {
-                                                activeExamName = "Mock Tests"
-                                                activeExamIcon = "book"
-                                                isSubjectModeActive = false
-                                                navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                            }
-                                            "courses" -> {
-                                                activeExamName = "Paid Courses"
-                                                activeExamIcon = "certificate"
-                                                isSubjectModeActive = false
-                                                navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                            }
-                                            "videos", "video_sessions" -> {
-                                                navigateTo(ScreenRoute.VIDEO_SESSIONS)
-                                            }
-                                            "all_subjects" -> navigateTo(ScreenRoute.ALL_SUBJECTS)
-                                            "set_target" -> {
-                                                setTargetInitialTab = 1
-                                                navigateTo(ScreenRoute.SET_TARGET)
-                                            }
-                                            "buy_diamonds" -> {
-                                                setTargetInitialTab = 0
-                                                navigateTo(ScreenRoute.SET_TARGET)
-                                            }
+                                    )
+                                }
+
+                                AppTab.FOCUS -> {
+                                    FocusScreenFeature(
+                                        repository = repository,
+                                        onNavigateToTests = {
+                                            launchTestWithRewardAd("Speed Test Practice")
                                         }
-                                    }
-                                )
-                            }
+                                    )
+                                }
 
-                            AppTab.FOCUS -> {
-                                FocusScreenFeature(
-                                    repository = repository,
-                                    onNavigateToTests = {
-                                        launchTestWithRewardAd("Speed Test Practice")
-                                    }
-                                )
-                            }
-
-                            AppTab.WORLD -> {
-                                WorldScreenFeature(
-                                    repository = repository,
-                                    onBackClick = { currentTab = AppTab.HOME },
-                                    onNavigateToChat = { userId ->
-                                        activeChatUserIdFromProfile = userId
-                                        currentTab = AppTab.CHAT
-                                    },
-                                    onOpenProfile = { userId ->
-                                        activeProfileUserId = userId
-                                        navigateTo(ScreenRoute.USER_PROFILE)
-                                    }
-                                )
-                            }
-
-                            AppTab.CHAT -> {
-                                ChatScreenFeature(
-                                    repository = repository,
-                                    initialActiveUserId = activeChatUserIdFromProfile,
-                                    onClearInitialActiveUser = { activeChatUserIdFromProfile = null },
-                                    onOpenProfile = { userId ->
-                                        activeProfileUserId = userId
-                                        navigateTo(ScreenRoute.USER_PROFILE)
-                                    },
-                                    onActiveChatChanged = { isOpen ->
-                                        isDirectChatOpen = isOpen
-                                    }
-                                )
-                            }
-
-                            AppTab.YOU -> {
-                                YouScreenFeature(
-                                    repository = repository,
-                                    onNavigate = { dest ->
-                                        when (dest) {
-                                            "view_profile" -> {
-                                                activeProfileUserId = repository.userName.value
-                                                navigateTo(ScreenRoute.USER_PROFILE)
-                                            }
-                                            "support" -> navigateTo(ScreenRoute.SUPPORT)
-                                            "faqs" -> navigateTo(ScreenRoute.FAQS)
-                                            "feedback" -> showShareFeedbackDialog = true
-                                            "follow_us" -> navigateTo(ScreenRoute.FOLLOW_US)
-                                            "chat" -> currentTab = AppTab.CHAT
-                                            "reminders", "lesson_reminders" -> showLessonReminderDialog = true
-                                            "notifications" -> showNotificationSettingsDialog = true
-                                            "rate" -> showRateAppDialog = true
-                                            "share" -> shareAppIntent(context)
-                                            "terms" -> showLegalDialogType = "terms"
-                                            "privacy" -> showLegalDialogType = "privacy"
-                                            "login" -> {
-                                                routeBackStack.clear()
-                                                currentRoute = ScreenRoute.SIGN_IN
-                                            }
-                                            "leaderboard", "world" -> currentTab = AppTab.WORLD
-                                            "widgets" -> navigateTo(ScreenRoute.WIDGETS_HUB)
-                                            "tests", "mock_tests" -> {
-                                                activeExamName = "Mock Tests"
-                                                activeExamIcon = "book"
-                                                isSubjectModeActive = false
-                                                navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                            }
-                                            "courses" -> {
-                                                activeExamName = "Competitive"
-                                                activeExamIcon = "trophy"
-                                                isSubjectModeActive = false
-                                                navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                            }
-                                            "buy_diamonds" -> {
-                                                setTargetInitialTab = 0
-                                                navigateTo(ScreenRoute.SET_TARGET)
-                                            }
+                                AppTab.WORLD -> {
+                                    WorldScreenFeature(
+                                        repository = repository,
+                                        onBackClick = { currentTab = AppTab.HOME },
+                                        onNavigateToChat = { userId ->
+                                            activeChatUserIdFromProfile = userId
+                                            currentTab = AppTab.CHAT
+                                        },
+                                        onOpenProfile = { userId ->
+                                            activeProfileUserId = userId
+                                            navigateTo(ScreenRoute.USER_PROFILE)
                                         }
-                                    },
-                                    onOpenTest = { testId ->
-                                        launchTestWithRewardAd(testId)
-                                    }
-                                )
+                                    )
+                                }
+
+                                AppTab.CHAT -> {
+                                    ChatScreenFeature(
+                                        repository = repository,
+                                        initialActiveUserId = activeChatUserIdFromProfile,
+                                        onClearInitialActiveUser = { activeChatUserIdFromProfile = null },
+                                        onOpenProfile = { userId ->
+                                            activeProfileUserId = userId
+                                            navigateTo(ScreenRoute.USER_PROFILE)
+                                        },
+                                        onActiveChatChanged = { isOpen ->
+                                            isDirectChatOpen = isOpen
+                                        }
+                                    )
+                                }
+
+                                AppTab.YOU -> {
+                                    YouScreenFeature(
+                                        repository = repository,
+                                        onNavigate = { dest ->
+                                            when (dest) {
+                                                "view_profile" -> {
+                                                    activeProfileUserId = repository.userName.value
+                                                    navigateTo(ScreenRoute.USER_PROFILE)
+                                                }
+                                                "support" -> navigateTo(ScreenRoute.SUPPORT)
+                                                "faqs" -> navigateTo(ScreenRoute.FAQS)
+                                                "feedback" -> showShareFeedbackDialog = true
+                                                "follow_us" -> navigateTo(ScreenRoute.FOLLOW_US)
+                                                "chat" -> currentTab = AppTab.CHAT
+                                                "reminders", "lesson_reminders" -> showLessonReminderDialog = true
+                                                "notifications" -> showNotificationSettingsDialog = true
+                                                "rate" -> showRateAppDialog = true
+                                                "share" -> shareAppIntent(context)
+                                                "terms" -> showLegalDialogType = "terms"
+                                                "privacy" -> showLegalDialogType = "privacy"
+                                                "login" -> {
+                                                    routeBackStack.clear()
+                                                    currentRoute = ScreenRoute.SIGN_IN
+                                                }
+                                                "leaderboard", "world" -> currentTab = AppTab.WORLD
+                                                "widgets" -> navigateTo(ScreenRoute.WIDGETS_HUB)
+                                                "tests", "mock_tests" -> {
+                                                    activeExamName = "Mock Tests"
+                                                    activeExamIcon = "book"
+                                                    isSubjectModeActive = false
+                                                    navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                                }
+                                                "courses" -> {
+                                                    activeExamName = "Competitive"
+                                                    activeExamIcon = "trophy"
+                                                    isSubjectModeActive = false
+                                                    navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                                }
+                                                "buy_diamonds" -> {
+                                                    setTargetInitialTab = 0
+                                                    navigateTo(ScreenRoute.SET_TARGET)
+                                                }
+                                            }
+                                        },
+                                        onOpenTest = { testId ->
+                                            launchTestWithRewardAd(testId)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -709,7 +729,11 @@ fun MainAppScreen(
             val showExamTestsListLayer = currentRoute == ScreenRoute.EXAM_TESTS_LIST ||
                 (currentRoute == ScreenRoute.MOCK_TEST && routeBackStack.lastOrNull() == ScreenRoute.EXAM_TESTS_LIST)
 
-            if (showExamTestsListLayer) {
+            AnimatedVisibility(
+                visible = showExamTestsListLayer,
+                enter = AppRouteTransitions.folderLayerEnter(),
+                exit = AppRouteTransitions.folderLayerExit()
+            ) {
                 Box(modifier = Modifier.fillMaxSize().background(Color(0xFFFBFBF9))) {
                     ExamTestsListScreen(
                         examName = activeExamName,
@@ -727,7 +751,11 @@ fun MainAppScreen(
             val showAllSubjectsLayer = currentRoute == ScreenRoute.ALL_SUBJECTS ||
                 (currentRoute == ScreenRoute.MOCK_TEST && routeBackStack.lastOrNull() == ScreenRoute.ALL_SUBJECTS)
 
-            if (showAllSubjectsLayer) {
+            AnimatedVisibility(
+                visible = showAllSubjectsLayer,
+                enter = AppRouteTransitions.folderLayerEnter(),
+                exit = AppRouteTransitions.folderLayerExit()
+            ) {
                 Box(modifier = Modifier.fillMaxSize().background(Color(0xFFFBFBF9))) {
                     ExamTestsListScreen(
                         examName = "All Subjects",
@@ -742,147 +770,155 @@ fun MainAppScreen(
                 }
             }
 
-            // Secondary full-screen routes
-            when (currentRoute) {
-                ScreenRoute.MOCK_TEST -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        MockTestScreenFeature(
-                            repository = repository,
-                            testId = activeTestId,
-                            onClose = {
-                                navigateBack()
-                            }
-                        )
-                    }
-                }
-
-                ScreenRoute.SET_TARGET -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        SetTargetScreen(
-                            repository = repository,
-                            onBack = { navigateBack() },
-                            onGoToFocus = {
-                                routeBackStack.clear()
-                                currentRoute = ScreenRoute.MAIN
-                                currentTab = AppTab.FOCUS
-                            },
-                            initialTab = setTargetInitialTab
-                        )
-                    }
-                }
-
-                ScreenRoute.ATTEMPTED_TESTS -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        AttemptedTestsScreen(
-                            repository = repository,
-                            onBack = { navigateBack() },
-                            onOpenTest = { testTitle ->
-                                launchTestWithRewardAd(testTitle)
-                            },
-                            onNavigateToLeaderboard = {
-                                routeBackStack.clear()
-                                currentRoute = ScreenRoute.MAIN
-                                currentTab = AppTab.WORLD
-                            }
-                        )
-                    }
-                }
-
-                ScreenRoute.SAVED_QUESTIONS -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        SavedQuestionsScreen(
-                            onBack = { navigateBack() }
-                        )
-                    }
-                }
-
-                ScreenRoute.NOTICE_BOARD -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        NoticeBoardScreen(
-                            repository = repository,
-                            onBack = { navigateBack() }
-                        )
-                    }
-                }
-
-                ScreenRoute.VIDEO_SESSIONS -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        VideoSessionsScreen(
-                            repository = repository,
-                            onBack = { navigateBack() }
-                        )
-                    }
-                }
-
-                ScreenRoute.SUPPORT -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        HelpCenterScreen(
-                            repository = repository,
-                            onBack = { navigateBack() }
-                        )
-                    }
-                }
-
-                ScreenRoute.FOLLOW_US -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        SocialMediaScreen(
-                            onBack = { navigateBack() },
-                            onContactSupport = { navigateTo(ScreenRoute.SUPPORT) }
-                        )
-                    }
-                }
-
-                ScreenRoute.FAQS -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        FaqScreen(
-                            onBack = { navigateBack() }
-                        )
-                    }
-                }
-
-                ScreenRoute.WIDGETS_HUB -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        WidgetsHubScreen(
-                            repository = repository,
-                            onBack = { navigateBack() }
-                        )
-                    }
-                }
-
-                ScreenRoute.USER_PROFILE -> {
-                    Scaffold(
-                        bottomBar = {
-                            BottomNavBar(
-                                currentTab = currentTab,
-                                onTabSelected = { tab ->
-                                    currentTab = tab
-                                    routeBackStack.clear()
-                                    currentRoute = ScreenRoute.MAIN
+            // Secondary full-screen routes — each ScreenRoute enters with its own distinct transition
+            AnimatedContent(
+                targetState = currentRoute,
+                transitionSpec = {
+                    AppRouteTransitions.secondaryRouteTransition(targetState.name)
+                },
+                label = "secondary_route_transition"
+            ) { route ->
+                when (route) {
+                    ScreenRoute.MOCK_TEST -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            MockTestScreenFeature(
+                                repository = repository,
+                                testId = activeTestId,
+                                onClose = {
+                                    navigateBack()
                                 }
                             )
                         }
-                    ) { paddingValues ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(paddingValues)
-                        ) {
-                            UserProfileScreen(
-                                userId = activeProfileUserId ?: "",
+                    }
+
+                    ScreenRoute.SET_TARGET -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            SetTargetScreen(
                                 repository = repository,
                                 onBack = { navigateBack() },
-                                onStartChat = { targetId ->
-                                    activeChatUserIdFromProfile = targetId
-                                    currentTab = AppTab.CHAT
+                                onGoToFocus = {
                                     routeBackStack.clear()
                                     currentRoute = ScreenRoute.MAIN
+                                    currentTab = AppTab.FOCUS
+                                },
+                                initialTab = setTargetInitialTab
+                            )
+                        }
+                    }
+
+                    ScreenRoute.ATTEMPTED_TESTS -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            AttemptedTestsScreen(
+                                repository = repository,
+                                onBack = { navigateBack() },
+                                onOpenTest = { testTitle ->
+                                    launchTestWithRewardAd(testTitle)
+                                },
+                                onNavigateToLeaderboard = {
+                                    routeBackStack.clear()
+                                    currentRoute = ScreenRoute.MAIN
+                                    currentTab = AppTab.WORLD
                                 }
                             )
                         }
                     }
-                }
 
-                else -> {}
+                    ScreenRoute.SAVED_QUESTIONS -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            SavedQuestionsScreen(
+                                onBack = { navigateBack() }
+                            )
+                        }
+                    }
+
+                    ScreenRoute.NOTICE_BOARD -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            NoticeBoardScreen(
+                                repository = repository,
+                                onBack = { navigateBack() }
+                            )
+                        }
+                    }
+
+                    ScreenRoute.VIDEO_SESSIONS -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            VideoSessionsScreen(
+                                repository = repository,
+                                onBack = { navigateBack() }
+                            )
+                        }
+                    }
+
+                    ScreenRoute.SUPPORT -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            HelpCenterScreen(
+                                repository = repository,
+                                onBack = { navigateBack() }
+                            )
+                        }
+                    }
+
+                    ScreenRoute.FOLLOW_US -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            SocialMediaScreen(
+                                onBack = { navigateBack() },
+                                onContactSupport = { navigateTo(ScreenRoute.SUPPORT) }
+                            )
+                        }
+                    }
+
+                    ScreenRoute.FAQS -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            FaqScreen(
+                                onBack = { navigateBack() }
+                            )
+                        }
+                    }
+
+                    ScreenRoute.WIDGETS_HUB -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            WidgetsHubScreen(
+                                repository = repository,
+                                onBack = { navigateBack() }
+                            )
+                        }
+                    }
+
+                    ScreenRoute.USER_PROFILE -> {
+                        Scaffold(
+                            bottomBar = {
+                                BottomNavBar(
+                                    currentTab = currentTab,
+                                    onTabSelected = { tab ->
+                                        currentTab = tab
+                                        routeBackStack.clear()
+                                        currentRoute = ScreenRoute.MAIN
+                                    }
+                                )
+                            }
+                        ) { paddingValues ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(paddingValues)
+                            ) {
+                                UserProfileScreen(
+                                    userId = activeProfileUserId ?: "",
+                                    repository = repository,
+                                    onBack = { navigateBack() },
+                                    onStartChat = { targetId ->
+                                        activeChatUserIdFromProfile = targetId
+                                        currentTab = AppTab.CHAT
+                                        routeBackStack.clear()
+                                        currentRoute = ScreenRoute.MAIN
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {}
+                }
             }
         }
     }
@@ -1144,7 +1180,7 @@ fun ForceAppUpdateDialog(
                                     )
                                 ) {
                                     Text(
-                                        text = if (effectiveMandatory) "⚡ MANDATORY UPDATE REQUIRED" else "✨ NEW VERSION AVAILABLE",
+                                        text = if (effectiveMandatory) "UPDATE REQUIRED" else "NEW VERSION AVAILABLE",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Black,
                                         color = if (effectiveMandatory) Color(0xFFB45309) else Color(0xFF166534),
@@ -1172,9 +1208,11 @@ fun ForceAppUpdateDialog(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "🚀",
-                                                fontSize = 28.sp
+                                            Icon(
+                                                imageVector = Icons.Default.SystemUpdate,
+                                                contentDescription = "Update Available",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(30.dp)
                                             )
                                         }
                                     }
@@ -1183,7 +1221,7 @@ fun ForceAppUpdateDialog(
                                 Spacer(modifier = Modifier.height(12.dp))
 
                                 Text(
-                                    text = state.updateTitle.ifBlank { "New Update Available! 🚀" },
+                                    text = state.updateTitle.ifBlank { "New Update Available" },
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Black,
                                     color = Color.White,
@@ -1204,19 +1242,19 @@ fun ForceAppUpdateDialog(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
-                                            text = "Old: v${state.currentVersionName} (#${state.currentVersionCode})",
+                                            text = "v${state.currentVersionName} (#${state.currentVersionCode})",
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color(0xFFFCA5A5)
                                         )
-                                        Text(
-                                            text = "➔",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = Color(0xFFFDE047)
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFDE047),
+                                            modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = "New: v${state.latestVersionName} (#${state.latestVersionCode})",
+                                            text = "v${state.latestVersionName} (#${state.latestVersionCode})",
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color(0xFF86EFAC)
@@ -1323,16 +1361,15 @@ fun ForceAppUpdateDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "🚀 Update on Google Play Store",
+                                            text = "Update on Google Play Store",
                                             fontSize = 15.sp,
-                                            fontWeight = FontWeight.Black,
+                                            fontWeight = FontWeight.Bold,
                                             color = Color.White
                                         )
                                     }
                                 }
                             }
 
-                            // "✅ Already Updated? Continue to App" button so user is never locked out
                             TextButton(
                                 onClick = {
                                     repository?.markUpdateInstalled(state.latestVersionCode)
@@ -1343,9 +1380,9 @@ fun ForceAppUpdateDialog(
                                     .padding(top = 4.dp)
                             ) {
                                 Text(
-                                    text = "✅ Already Updated? Continue to App",
+                                    text = "Already Updated? Continue",
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontWeight = FontWeight.Bold,
                                     color = Color(0xFF16A34A)
                                 )
                             }
@@ -1361,7 +1398,7 @@ fun ForceAppUpdateDialog(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "🔒 Naye features aur security updates ke liye Google Play Store se latest version update karein.",
+                                        text = "Please install the latest version from Google Play Store to continue.",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFB91C1C),

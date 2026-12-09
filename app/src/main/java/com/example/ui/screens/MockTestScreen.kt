@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -307,7 +308,7 @@ fun MockTestScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.heightIn(max = 280.dp)
                     ) {
-                        itemsIndexed(activeQuestions) { index, q ->
+                        itemsIndexed(activeQuestions, key = { index, q -> "${index}_${q.id}" }) { index, q ->
                             val status = s.questionStatuses[q.id] ?: s.questionStatuses[q.baseId] ?: QuestionStatus.NOT_VISITED
                             val bgColor = when (status) {
                                 QuestionStatus.ANSWERED -> AceGreen
@@ -407,7 +408,7 @@ fun MockTestScreen(
                         )
                     } else {
                         LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                            items(testAttempts) { att ->
+                            items(testAttempts, key = { it.attemptId }) { att ->
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -467,82 +468,96 @@ fun MockTestScreen(
             )
         }
 
-        // Screen State 1: COMPLETED -> Result Screen
-        if (s.isCompleted) {
-            TestResultReviewScreen(
-                repository = repository,
-                config = c,
-                state = s,
-                engine = engine,
-                attemptHistory = attemptsForThisTest,
-                onReattempt = {
-                    engine.restartTest(s.currentLanguage)
-                    testStarted = true
-                },
-                onViewHistory = { showHistoryDialog = true },
-                onClose = onClose
-            )
+        val phaseKey = when {
+            s.isCompleted -> "COMPLETED"
+            !isTestEffectivelyStarted -> "PRE_TEST"
+            s.isPaused -> "PAUSED"
+            else -> "ACTIVE"
         }
-        // Screen State 2: PRE-TEST INSTRUCTIONS & LANGUAGE SELECTION SCREEN
-        else if (!isTestEffectivelyStarted) {
-            PreTestLanguageSelectionScreen(
-                config = c,
-                selectedLanguage = selectedPreLanguage ?: globalLang,
-                onSelectLanguage = { lang ->
-                    selectedPreLanguage = lang
-                    repository.setSelectedLanguage(lang)
-                    engine.setLanguage(lang)
-                },
-                onStartTest = { lang ->
-                    repository.setSelectedLanguage(lang)
-                    engine.setLanguage(lang)
-                    engine.unpauseTest()
-                    testStarted = true
-                },
-                onClose = onClose
-            )
-        }
-        // Screen State 2.5: PAUSED TEST RESUME SUMMARY SCREEN (Shows Time Remaining, Attempted & Remaining Questions before entering questions)
-        else if (s.isPaused) {
-            PausedTestResumeSummaryScreen(
-                config = c,
-                state = s,
-                questions = activeQuestions,
-                formatTime = formatTime,
-                onSelectLanguage = { lang ->
-                    selectedPreLanguage = lang
-                    repository.setSelectedLanguage(lang)
-                    engine.setLanguage(lang)
-                },
-                onResumeTest = {
-                    engine.unpauseTest()
-                    testStarted = true
-                },
-                onRestartTest = {
-                    engine.restartTest(s.currentLanguage)
-                    testStarted = true
-                },
-                onClose = onClose
-            )
-        }
-        // Screen State 3: ACTIVE TEST QUESTION SCREEN (Single language only, simple font)
-        else {
-            ActiveMockTestQuestionScreen(
-                config = c,
-                state = s,
-                questions = activeQuestions,
-                engine = engine,
-                onLanguageChange = { lang ->
-                    engine.setLanguage(lang)
-                    repository.setSelectedLanguage(lang)
-                },
-                formatTime = formatTime,
-                onOpenGrid = { showGridSheet = true },
-                onClose = {
-                    engine.pauseTest()
-                    onClose()
+
+        AnimatedContent(
+            targetState = phaseKey,
+            transitionSpec = { com.example.ui.components.AppRouteTransitions.mockTestPhaseTransition() },
+            label = "mock_test_phase_transition"
+        ) { phase ->
+            when (phase) {
+                "COMPLETED" -> {
+                    TestResultReviewScreen(
+                        repository = repository,
+                        config = c,
+                        state = s,
+                        engine = engine,
+                        attemptHistory = attemptsForThisTest,
+                        onReattempt = {
+                            engine.restartTest(s.currentLanguage)
+                            testStarted = true
+                        },
+                        onViewHistory = { showHistoryDialog = true },
+                        onClose = onClose
+                    )
                 }
-            )
+
+                "PRE_TEST" -> {
+                    PreTestLanguageSelectionScreen(
+                        config = c,
+                        selectedLanguage = selectedPreLanguage ?: globalLang,
+                        onSelectLanguage = { lang ->
+                            selectedPreLanguage = lang
+                            repository.setSelectedLanguage(lang)
+                            engine.setLanguage(lang)
+                        },
+                        onStartTest = { lang ->
+                            repository.setSelectedLanguage(lang)
+                            engine.setLanguage(lang)
+                            engine.unpauseTest()
+                            testStarted = true
+                        },
+                        onClose = onClose
+                    )
+                }
+
+                "PAUSED" -> {
+                    PausedTestResumeSummaryScreen(
+                        config = c,
+                        state = s,
+                        questions = activeQuestions,
+                        formatTime = formatTime,
+                        onSelectLanguage = { lang ->
+                            selectedPreLanguage = lang
+                            repository.setSelectedLanguage(lang)
+                            engine.setLanguage(lang)
+                        },
+                        onResumeTest = {
+                            engine.unpauseTest()
+                            testStarted = true
+                        },
+                        onRestartTest = {
+                            engine.restartTest(s.currentLanguage)
+                            testStarted = true
+                        },
+                        onClose = onClose
+                    )
+                }
+
+                else -> {
+                    ActiveMockTestQuestionScreen(
+                        config = c,
+                        state = s,
+                        questions = activeQuestions,
+                        engine = engine,
+                        onLanguageChange = { lang ->
+                            engine.setLanguage(lang)
+                            repository.setSelectedLanguage(lang)
+                        },
+                        formatTime = formatTime,
+                        onOpenGrid = { showGridSheet = true },
+                        onClose = {
+                            engine.pauseTest()
+                            onClose()
+                        }
+                    )
+                }
+            }
         }
     }
 }
@@ -2248,6 +2263,9 @@ private fun ActiveMockTestQuestionScreen(
         if (showSubmitConfirmPopup) {
             AlertDialog(
                 onDismissRequest = { showSubmitConfirmPopup = false },
+                containerColor = Color.White,
+                titleContentColor = AceTextDark,
+                textContentColor = Color(0xFF475569),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.HelpOutline, contentDescription = null, tint = AceGreen)
@@ -2264,7 +2282,7 @@ private fun ActiveMockTestQuestionScreen(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Are you sure you want to submit your test now? Check your response summary below:",
+                            text = "Review your attempt summary before submitting:",
                             fontFamily = FontFamily.Default,
                             fontSize = 13.sp,
                             color = Color(0xFF475569)
@@ -2336,9 +2354,10 @@ private fun ActiveMockTestQuestionScreen(
                 dismissButton = {
                     OutlinedButton(
                         onClick = { showSubmitConfirmPopup = false },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1))
                     ) {
-                        Text("Review", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF64748B))
+                        Text("Review", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF475569))
                     }
                 }
             )
@@ -2578,9 +2597,9 @@ private fun TestResultReviewScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             val motivationalText = when {
-                                evaluation.percentage >= 80.0 -> "Outstanding! You Aced It! 🎉"
-                                evaluation.percentage >= 50.0 -> "Good Job! Keep Practicing! 🚀"
-                                else -> "Keep Pushing! Review the solutions! 💪"
+                                evaluation.percentage >= 80.0 -> "Outstanding! You Aced It"
+                                evaluation.percentage >= 50.0 -> "Good Job! Keep Practicing"
+                                else -> "Keep Pushing! Review Solutions"
                             }
 
                             Text(
@@ -2630,7 +2649,7 @@ private fun TestResultReviewScreen(
                             ) {
                                 Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFDCFCE7)) {
                                     Text(
-                                        text = "Percentage: ${evaluation.percentageFormatted}%",
+                                        text = "${evaluation.percentageFormatted}%",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF15803D),
@@ -2639,7 +2658,7 @@ private fun TestResultReviewScreen(
                                 }
                                 Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFE0F2FE)) {
                                     Text(
-                                        text = "Accuracy: ${evaluation.accuracyPercentage}%",
+                                        text = "Accuracy ${evaluation.accuracyPercentage}%",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF0369A1),
@@ -2648,7 +2667,7 @@ private fun TestResultReviewScreen(
                                 }
                                 Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFF1F5F9)) {
                                     Text(
-                                        text = "Time: ${formatDuration(evaluation.timeSpentSeconds)}",
+                                        text = formatDuration(evaluation.timeSpentSeconds),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF334155),
@@ -2722,14 +2741,23 @@ private fun TestResultReviewScreen(
                             }
 
                             Spacer(modifier = Modifier.height(16.dp))
-                            com.example.ui.components.TestLeaderboardCard(
-                                repository = repository,
-                                testId = config.testId,
-                                currentUserScore = evaluation.score,
-                                currentUserMaxMarks = evaluation.maxMarks,
-                                currentUserAccuracy = evaluation.accuracyPercentage,
-                                currentUserTimeSeconds = evaluation.timeSpentSeconds
+                            com.example.ui.components.TestResultProgressCard(
+                                evaluation = evaluation,
+                                questions = activeReviewQuestions,
+                                userAnswers = state.answers,
+                                attemptHistory = attemptHistory
                             )
+                            if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                com.example.ui.components.TestLeaderboardCard(
+                                    repository = repository,
+                                    testId = config.testId,
+                                    currentUserScore = evaluation.score,
+                                    currentUserMaxMarks = evaluation.maxMarks,
+                                    currentUserAccuracy = evaluation.accuracyPercentage,
+                                    currentUserTimeSeconds = evaluation.timeSpentSeconds
+                                )
+                            }
                             Spacer(modifier = Modifier.height(16.dp))
                             HorizontalDivider(color = Color(0xFFF1F5F9))
                             Spacer(modifier = Modifier.height(14.dp))
@@ -2908,7 +2936,7 @@ private fun TestResultReviewScreen(
                                                     color = AceTextDark
                                                 )
                                                 Text(
-                                                    text = "${att.dateFormatted} • ✓ ${att.correctCount}  ✗ ${att.incorrectCount}  ○ ${att.unattemptedCount}",
+                                                    text = "${att.dateFormatted} • ${att.correctCount} Right • ${att.incorrectCount} Wrong • ${att.unattemptedCount} Left",
                                                     fontSize = 11.sp,
                                                     color = Color(0xFF64748B)
                                                 )
@@ -3028,7 +3056,7 @@ private fun TestResultReviewScreen(
             }
 
             // Questions List with Solutions & Explanations
-            items(filteredQuestions) { q ->
+            items(filteredQuestions, key = { q -> "${q.id}_${q.baseId}_${q.questionText.hashCode()}" }) { q ->
                 val qIndex = activeReviewQuestions.indexOf(q).takeIf { it >= 0 } ?: 0
                 val userChoice = state.answers[q.id]
                     ?: state.answers[q.baseId]
@@ -3209,7 +3237,7 @@ private fun TestResultReviewScreen(
                                         if (isCorrectAnswer) {
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "✓ Correct Answer",
+                                                text = "Correct",
                                                 fontFamily = FontFamily.Default,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 11.sp,
@@ -3218,7 +3246,7 @@ private fun TestResultReviewScreen(
                                         } else if (isUserSelected) {
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "✗ Your Answer",
+                                                text = "Your Answer",
                                                 fontFamily = FontFamily.Default,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 11.sp,

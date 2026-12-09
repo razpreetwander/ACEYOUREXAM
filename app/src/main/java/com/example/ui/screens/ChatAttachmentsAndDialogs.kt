@@ -135,7 +135,7 @@ fun saveChatPhotoToGallery(context: Context, uriStr: String, base64Data: String)
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 resolver.update(outUri, values, null, null)
             }
-            Toast.makeText(context, "Photo saved to Gallery! 📥", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Photo saved to Gallery", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(context, "Unable to save photo to Gallery", Toast.LENGTH_SHORT).show()
         }
@@ -265,7 +265,7 @@ fun saveChatPdfToDownloads(context: Context, pdfName: String, pdfUriOrPath: Stri
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(outUri, values, null, null)
-                Toast.makeText(context, "Saved $safeName to Downloads! 📥", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Saved $safeName to Downloads", Toast.LENGTH_SHORT).show()
                 return
             }
         }
@@ -273,14 +273,14 @@ fun saveChatPdfToDownloads(context: Context, pdfName: String, pdfUriOrPath: Stri
         downloadsDir.mkdirs()
         val destFile = File(downloadsDir, safeName)
         file.copyTo(destFile, overwrite = true)
-        Toast.makeText(context, "Saved $safeName to Downloads! 📥", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Saved $safeName to Downloads", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
         Toast.makeText(context, "Saved to app files: $pdfName", Toast.LENGTH_SHORT).show()
     }
 }
 
 fun parseChatVoicePayload(rawText: String): Triple<String, String, String> {
-    val label = rawText.lineSequence().firstOrNull()?.trim() ?: "🎙️ Voice Note"
+    val label = rawText.lineSequence().firstOrNull()?.trim() ?: "Voice Note"
     val voiceUri = if (rawText.contains("[[VOICE_URI:")) {
         rawText.substringAfter("[[VOICE_URI:").substringBefore("]]").trim()
     } else ""
@@ -332,7 +332,7 @@ fun saveChatVoiceNoteToDownloads(context: Context, messageId: String, voiceUri: 
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(outUri, values, null, null)
-                Toast.makeText(context, "Voice note saved to Downloads! 📥", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Voice note saved to Downloads", Toast.LENGTH_SHORT).show()
                 return
             }
         }
@@ -340,7 +340,7 @@ fun saveChatVoiceNoteToDownloads(context: Context, messageId: String, voiceUri: 
         downloadsDir.mkdirs()
         val destFile = File(downloadsDir, fileName)
         file.copyTo(destFile, overwrite = true)
-        Toast.makeText(context, "Voice note saved to Downloads! 📥", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Voice note saved to Downloads", Toast.LENGTH_SHORT).show()
     } catch (_: Exception) {
         Toast.makeText(context, "Voice note saved: ${file.name}", Toast.LENGTH_SHORT).show()
     }
@@ -740,7 +740,7 @@ fun SharedPdfViewerDialog(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (pageBitmaps.isNotEmpty()) {
-                        itemsIndexed(pageBitmaps) { idx, pageBmp ->
+                        itemsIndexed(pageBitmaps, key = { idx, _ -> idx }) { idx, pageBmp ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = Color.White,
@@ -921,7 +921,7 @@ fun ChatPasskeyResetDialog(
                                 newPasskey != confirmPasskey -> errorMsg = "Passkeys do not match"
                                 else -> {
                                     onResetPasskey(newPasskey)
-                                    Toast.makeText(context, "Passkey reset successfully! 🔐", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Passkey reset successfully", Toast.LENGTH_SHORT).show()
                                     onDismiss()
                                 }
                             }
@@ -973,9 +973,9 @@ fun CustomizeQuickChipsDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Customize Quick Chips ✨",
+                        text = "Customize Quick Chips",
                         fontSize = 16.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Bold,
                         color = Color(0xFF0F4739)
                     )
                 }

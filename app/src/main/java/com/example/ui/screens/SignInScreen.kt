@@ -82,15 +82,19 @@ fun SignInScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Top Art with intact artwork & AceYourExam logo
-        Image(
-            painter = painterResource(id = R.drawable.screen_p2_top_art),
-            contentDescription = "Ace Your Exam Logo & Mascot",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .aspectRatio(1080f / 880f),
-            contentScale = ContentScale.Fit
-        )
+        com.example.ui.components.ScreenEnterMotion(
+            style = com.example.ui.components.EntranceStyle.ZOOM_POP
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.screen_p2_top_art),
+                contentDescription = "Ace Your Exam Logo & Mascot",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .aspectRatio(1080f / 880f),
+                contentScale = ContentScale.Fit
+            )
+        }
 
         Spacer(modifier = Modifier.height(4.dp))
 

@@ -13,9 +13,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.components.AppRouteTransitions
+import com.example.ui.components.EntranceStyle
+import com.example.ui.components.FolderExplorerHeaderCard
+import com.example.ui.components.StaggeredEntrance
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -374,7 +380,10 @@ fun SubjectWiseHierarchyScreen(
                             )
                         }
 
-                        items(folderStack.size) { idx ->
+                        items(
+                            count = folderStack.size,
+                            key = { idx -> "${folderStack[idx].id}_$idx" }
+                        ) { idx ->
                             val itemFolder = folderStack[idx]
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
@@ -429,18 +438,32 @@ fun SubjectWiseHierarchyScreen(
                 }
             }
 
-            if (currentFolder == null) {
-                Step1SubjectsView(
-                    allFolders = allFolders,
-                    isLoading = isLoadingFolders,
-                    onSelectSubject = { subject ->
-                        folderStack.clear()
-                        currentFolder = subject
-                    }
-                )
-            } else {
-                val active = currentFolder!!
-                if (childFolders.isNotEmpty() && liveTests.isEmpty()) {
+            val folderDepth = currentFolder?.let { folderStack.size + 1 } ?: 0
+            var previousFolderDepth by remember { mutableIntStateOf(0) }
+            val folderNavKey = currentFolder?.fullPath ?: "__root__"
+
+            LaunchedEffect(folderDepth) {
+                previousFolderDepth = folderDepth
+            }
+
+            AnimatedContent(
+                targetState = folderNavKey,
+                transitionSpec = {
+                    AppRouteTransitions.folderDepthTransition(goingDeeper = folderDepth >= previousFolderDepth)
+                },
+                label = "subject_wise_folder_depth"
+            ) { targetPath ->
+                val active = if (targetPath == "__root__") null else currentFolder
+                if (active == null) {
+                    Step1SubjectsView(
+                        allFolders = allFolders,
+                        isLoading = isLoadingFolders,
+                        onSelectSubject = { subject ->
+                            folderStack.clear()
+                            currentFolder = subject
+                        }
+                    )
+                } else if (childFolders.isNotEmpty() && liveTests.isEmpty()) {
                     Step2LevelsView(
                         subject = active,
                         childFolders = childFolders,
@@ -551,8 +574,14 @@ private fun Step1SubjectsView(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            items(subjectFolders) { folder ->
-                SubjectCard(folder = folder, onClick = { onSelectSubject(folder) })
+            itemsIndexed(subjectFolders, key = { _, folder -> folder.id }) { idx, folder ->
+                StaggeredEntrance(
+                    index = idx,
+                    style = EntranceStyle.SLIDE_START,
+                    triggerKey = folder.id
+                ) {
+                    SubjectCard(folder = folder, onClick = { onSelectSubject(folder) })
+                }
             }
         }
     }
@@ -658,25 +687,29 @@ private fun Step2LevelsView(
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        Text(
-            text = "$subjectTitle Folders",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = AceTextDark
+        FolderExplorerHeaderCard(
+            title = subjectTitle,
+            subtitle = subject?.fullPath ?: "Choose a folder below",
+            iconType = "book",
+            depthLabel = "SUBJECT FOLDER",
+            accentColor = AceGreenPrimary,
+            subfolderCount = childFolders.size
         )
-        Text(
-            text = subject?.fullPath ?: "Choose a folder below",
-            fontSize = 12.sp,
-            color = AceTextMuted,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            items(childFolders) { levelFolder ->
-                LevelCard(levelFolder = levelFolder, onClick = { onSelectLevel(levelFolder) })
+            itemsIndexed(childFolders, key = { _, folder -> folder.id }) { idx, levelFolder ->
+                StaggeredEntrance(
+                    index = idx,
+                    style = EntranceStyle.SLIDE_START,
+                    triggerKey = levelFolder.id
+                ) {
+                    LevelCard(levelFolder = levelFolder, onClick = { onSelectLevel(levelFolder) })
+                }
             }
         }
     }
@@ -824,7 +857,27 @@ private fun SubjectTestsListView(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(testItems, key = { it.id }) { test ->
+        item(key = "subject_folder_hero_${folder.id}") {
+            val completedCount = testItems.count { test ->
+                savedAttempts.any { att ->
+                    att.testId.isNotBlank() && att.totalQuestions > 0 &&
+                        (att.testId == test.id || att.testId in test.alternateIds)
+                }
+            }
+            val demoCount = testItems.count { !it.hasAnyLockPrice }
+            FolderExplorerHeaderCard(
+                title = folder.title,
+                subtitle = folder.fullPath,
+                iconType = "book",
+                depthLabel = "TESTS FOLDER",
+                accentColor = AceGreenPrimary,
+                testCount = testItems.size,
+                demoCount = demoCount,
+                completedCount = completedCount
+            )
+        }
+
+        itemsIndexed(testItems, key = { _, test -> test.id }) { idx, test ->
             val attempt = savedAttempts.firstOrNull { att ->
                 att.testId.isNotBlank() &&
                     att.totalQuestions > 0 &&
@@ -836,7 +889,7 @@ private fun SubjectTestsListView(
             val item = if (attempt != null) {
                 test.copy(
                     isAttempted = true,
-                    scoreBadge = "✓ Score: ${attempt.scoreFormatted} / ${attempt.maxMarksFormatted} (${attempt.percentageFormatted}%)"
+                    scoreBadge = "Score: ${attempt.scoreFormatted} / ${attempt.maxMarksFormatted} (${attempt.percentageFormatted}%)"
                 )
             } else {
                 test.copy(
@@ -844,22 +897,28 @@ private fun SubjectTestsListView(
                     scoreBadge = null
                 )
             }
-            TestCard(
-                test = item,
-                onClick = {
-                    if (isTestPaused) {
-                        onAttemptTest(test.id)
-                    } else if (item.isAttempted) {
-                        onAttemptTest("${test.id}#view_result")
-                    } else {
-                        onAttemptTest(test.id)
-                    }
-                },
-                onViewResult = { onAttemptTest("${test.id}#view_result") },
-                onReattempt = { onAttemptTest("${test.id}#reattempt") },
-                onResumeTest = { onAttemptTest(test.id) },
-                isPaused = isTestPaused
-            )
+            StaggeredEntrance(
+                index = idx,
+                style = EntranceStyle.SLIDE_END,
+                triggerKey = test.id
+            ) {
+                TestCard(
+                    test = item,
+                    onClick = {
+                        if (isTestPaused) {
+                            onAttemptTest(test.id)
+                        } else if (item.isAttempted) {
+                            onAttemptTest("${test.id}#view_result")
+                        } else {
+                            onAttemptTest(test.id)
+                        }
+                    },
+                    onViewResult = { onAttemptTest("${test.id}#view_result") },
+                    onReattempt = { onAttemptTest("${test.id}#reattempt") },
+                    onResumeTest = { onAttemptTest(test.id) },
+                    isPaused = isTestPaused
+                )
+            }
         }
     }
 }

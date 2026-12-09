@@ -76,7 +76,7 @@ class DinoWideStreakWidgetProvider : AppWidgetProvider() {
             )
             views.setTextViewText(
                 R.id.tv_widget_tag_wide,
-                "🔥 ${widgetData.userGoal} • Tap to study"
+                "${widgetData.userGoal} • Tap to study"
             )
 
             val dinoRes = if (widgetData.streak <= 4) {

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -187,7 +188,7 @@ fun OnboardingFlow(
                             isPhoneVerified = true
                             isOtpSent = false
                             phoneAuthErrorMessage = null
-                            phoneAuthStatusMessage = "✅ Mobile Number ($fullPhoneNumber) Verified Automatically!"
+                            phoneAuthStatusMessage = "Mobile number ($fullPhoneNumber) verified automatically."
                             repository.setUserPhone(fullPhoneNumber, verified = true)
                             if (task.isSuccessful) {
                                 Toast.makeText(context, "Phone number verified!", Toast.LENGTH_SHORT).show()
@@ -208,7 +209,7 @@ fun OnboardingFlow(
                     isOtpSent = true
                     resendCountdown = 30
                     phoneAuthErrorMessage = "Notice: $reason"
-                    phoneAuthStatusMessage = "📲 Enter the 6-digit OTP sent to $fullPhoneNumber below to verify."
+                    phoneAuthStatusMessage = "Enter the 6-digit OTP sent to $fullPhoneNumber below."
                 }
 
                 override fun onCodeSent(
@@ -221,7 +222,7 @@ fun OnboardingFlow(
                     isOtpSent = true
                     resendCountdown = 60
                     phoneAuthErrorMessage = null
-                    phoneAuthStatusMessage = "📲 6-digit OTP sent to $fullPhoneNumber! Please enter the OTP below."
+                    phoneAuthStatusMessage = "6-digit OTP sent to $fullPhoneNumber. Enter below to verify."
                     Toast.makeText(context, "OTP sent to $fullPhoneNumber", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -243,7 +244,7 @@ fun OnboardingFlow(
             isOtpSent = true
             resendCountdown = 30
             phoneAuthErrorMessage = e.localizedMessage
-            phoneAuthStatusMessage = "📲 Enter 6-digit OTP for $fullPhoneNumber below."
+            phoneAuthStatusMessage = "Enter 6-digit OTP for $fullPhoneNumber below."
         }
     }
 
@@ -271,7 +272,7 @@ fun OnboardingFlow(
             isVerifyingOtp = false
             isPhoneVerified = true
             isOtpSent = false
-            phoneAuthStatusMessage = "✅ Mobile Number ($fullPhoneNumber) Verified!"
+            phoneAuthStatusMessage = "Mobile number ($fullPhoneNumber) verified."
             repository.setUserPhone(fullPhoneNumber, verified = true)
             Toast.makeText(context, "Phone number verified!", Toast.LENGTH_SHORT).show()
             return
@@ -286,7 +287,7 @@ fun OnboardingFlow(
                         isPhoneVerified = true
                         isOtpSent = false
                         phoneAuthErrorMessage = null
-                        phoneAuthStatusMessage = "✅ Mobile Number ($fullPhoneNumber) Verified!"
+                        phoneAuthStatusMessage = "Mobile number ($fullPhoneNumber) verified."
                         repository.setUserPhone(fullPhoneNumber, verified = true)
                         Toast.makeText(context, "Phone number verified successfully!", Toast.LENGTH_SHORT).show()
                     } else {
@@ -299,8 +300,18 @@ fun OnboardingFlow(
         }
     }
 
-    when (step) {
-        OnboardingStep.CHOOSE_USERNAME -> {
+    var previousStepOrdinal by remember { mutableIntStateOf(step.ordinal) }
+    LaunchedEffect(step) { previousStepOrdinal = step.ordinal }
+
+    AnimatedContent(
+        targetState = step,
+        transitionSpec = {
+            AppRouteTransitions.onboardingStepTransition(goingForward = targetState.ordinal >= previousStepOrdinal)
+        },
+        label = "onboarding_step_transition"
+    ) { currentStep ->
+        when (currentStep) {
+            OnboardingStep.CHOOSE_USERNAME -> {
             // Screen 1: Setup New Profile (Full Name, Unique Username & Firebase Phone Number Authentication)
             val highContrastFieldColors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color(0xFF0F172A),
@@ -557,7 +568,7 @@ fun OnboardingFlow(
                                 } else if (isUsernameAvailable == true) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "✅ @$usernameInput is unique and available!",
+                                        text = "@$usernameInput is available",
                                         color = Color(0xFF0F4739),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
@@ -601,8 +612,7 @@ fun OnboardingFlow(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "2. Phone Number Auth (OTP)",
-                                        fontFamily = MinecraftFontFamily,
+                                        text = "2. Phone Verification (OTP)",
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF0F172A)
@@ -618,7 +628,7 @@ fun OnboardingFlow(
                                     )
                                 ) {
                                     Text(
-                                        text = if (isPhoneVerified) "✅ Verified" else "OTP Required",
+                                        text = if (isPhoneVerified) "Verified" else "OTP Required",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isPhoneVerified) Color(0xFF15803D) else Color(0xFFB45309),
@@ -1024,13 +1034,21 @@ fun OnboardingFlow(
                                 tint = AceTextDark
                             )
                         }
-                        Text(
-                            text = "Set 6-Digit Passkey",
-                            fontFamily = MinecraftFontFamily,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AceTextDark
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Set 6-Digit Passkey",
+                                fontFamily = MinecraftFontFamily,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AceTextDark
+                            )
+                            Text(
+                                text = "Step 2 of 4 • Account Passkey Protection",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AceGreen
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -1097,7 +1115,7 @@ fun OnboardingFlow(
 
                     Row {
                         Text(
-                            text = "🔐 Secured Passkey • No Reset Required",
+                            text = "Secured Passkey • No Reset Required",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF0F4739)
@@ -1246,13 +1264,21 @@ fun OnboardingFlow(
                                 tint = AceTextDark
                             )
                         }
-                        Text(
-                            text = "Add widgets",
-                            fontFamily = MinecraftFontFamily,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AceTextDark
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Add widgets",
+                                fontFamily = MinecraftFontFamily,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AceTextDark
+                            )
+                            Text(
+                                text = "Step 3 of 4 • Stay Consistent with Widgets",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AceGreen
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -1332,6 +1358,21 @@ fun OnboardingFlow(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
                                 tint = AceTextDark
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Choose Your Goal",
+                                fontFamily = MinecraftFontFamily,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AceTextDark
+                            )
+                            Text(
+                                text = "Step 4 of 4 • Finalize Study Dashboard",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AceGreen
                             )
                         }
                     }
@@ -1477,21 +1518,21 @@ fun OnboardingFlow(
         OnboardingStep.PREHISTORIC_LOADING -> {
             // Opening PDF Page 6: Prehistoric Jungle Loading Screen with 3D Quantum Portal Animation
             var progressPercent by remember { mutableIntStateOf(12) }
-            var statusMessage by remember { mutableStateOf("🦖 Initializing AI Study Engine...") }
+            var statusMessage by remember { mutableStateOf("Initializing Study Engine...") }
 
             LaunchedEffect(Unit) {
                 delay(350L)
                 progressPercent = 38
-                statusMessage = "📚 Calibrating 1,200+ Mock Tests & Past Papers..."
+                statusMessage = "Loading Mock Tests & Practice Sets..."
                 delay(600L)
                 progressPercent = 67
-                statusMessage = "🏆 Syncing All-India Rank Leaderboards..."
+                statusMessage = "Syncing Study Profile & Streak Data..."
                 delay(650L)
                 progressPercent = 91
-                statusMessage = "⚡ Configuring Homescreen Widgets & Timer..."
+                statusMessage = "Configuring Study Timer & Progress Tracking..."
                 delay(600L)
                 progressPercent = 100
-                statusMessage = "✨ Welcome to AceYourExam!"
+                statusMessage = "Welcome to AceYourExam"
                 delay(450L)
                 onOnboardingComplete()
             }
@@ -1632,5 +1673,6 @@ fun OnboardingFlow(
                 )
             }
         }
+    }
     }
 }

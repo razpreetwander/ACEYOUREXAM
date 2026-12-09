@@ -307,40 +307,45 @@ fun YouScreen(
 
         // ================= 2. HERO BUSH / PROFILE PICTURE PLACEHOLDER =================
         // Displays selected Theme's Background Card (BC 1 .. BC 6)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(200.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(activeBgColor)
-                .clickable { showBackgroundPickerDialog = true },
-            contentAlignment = Alignment.Center
+        com.example.ui.components.ScreenEnterMotion(
+            style = com.example.ui.components.EntranceStyle.ZOOM_POP,
+            triggerKey = "${activeBgTheme.id}_${userCharId}_${userPoseIndex}"
         ) {
-            Image(
-                painter = painterResource(id = activeBgTheme.cardResId),
-                contentDescription = activeBgTheme.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            if (!isCurrentCharUnlocked) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(activeBgColor)
+                    .clickable { showBackgroundPickerDialog = true },
+                contentAlignment = Alignment.Center
+            ) {
                 Image(
-                    painter = painterResource(id = R.drawable.dino_bush_top_asset),
-                    contentDescription = "Dino Bush Placeholder",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp)
-                )
-            } else {
-                com.example.ui.components.MascotAvatarImage(
-                    resId = activePoseRes,
-                    cropMode = userAvatarCropMode,
-                    contentDescription = "Selected Character Pose",
-                    isCircleAvatar = false,
-                    fullPadding = 12.dp,
+                    painter = painterResource(id = activeBgTheme.cardResId),
+                    contentDescription = activeBgTheme.name,
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (!isCurrentCharUnlocked) {
+                    Image(
+                        painter = painterResource(id = R.drawable.dino_bush_top_asset),
+                        contentDescription = "Dino Bush Placeholder",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp)
+                    )
+                } else {
+                    com.example.ui.components.MascotAvatarImage(
+                        resId = activePoseRes,
+                        cropMode = userAvatarCropMode,
+                        contentDescription = "Selected Character Pose",
+                        isCircleAvatar = false,
+                        fullPadding = 12.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
@@ -637,13 +642,13 @@ fun YouScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "🔓 $batchTitle Batch",
+                                            text = "$batchTitle Batch",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color(0xFF065F46)
                                         )
                                         Text(
-                                            text = if (daysLeft > 0) "Valid till $expDateStr" else "Full Unlocked Access",
+                                            text = if (daysLeft > 0) "Valid till $expDateStr" else "Full Access",
                                             fontSize = 10.5.sp,
                                             color = Color(0xFF047857)
                                         )
@@ -654,9 +659,9 @@ fun YouScreen(
                                     ) {
                                         Text(
                                             text = if (daysLeft > 0) {
-                                                "⏳ $daysLeft ${if (daysLeft == 1) "Day" else "Days"} Left"
+                                                "$daysLeft ${if (daysLeft == 1) "Day" else "Days"} Left"
                                             } else {
-                                                "✅ Active"
+                                                "Active"
                                             },
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.ExtraBold,
@@ -835,7 +840,7 @@ fun YouScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Attempt tests (100 Qs = 25 💎) to buy characters",
+                                text = "Attempt tests to earn Diamonds & unlock characters",
                                 fontSize = 11.sp,
                                 color = Color(0xFF64748B)
                             )
@@ -873,7 +878,7 @@ fun YouScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(dinoCharactersList) { choice ->
+                        items(dinoCharactersList, key = { it.id }) { choice ->
                             val isUnlocked = choice.id in unlockedCharIds
                             val isSelected = isUnlocked && choice.id == userCharId
                             val canAfford = userDiamonds >= choice.diamondPrice
@@ -900,19 +905,19 @@ fun YouScreen(
                                         if (isUnlocked) {
                                             val targetPose = if (choice.id == userCharId && userPoseIndex in 1..4) userPoseIndex else 1
                                             repository.setDinoCharacterAndPose(choice.id, targetPose)
-                                            Toast.makeText(context, "${choice.name} equipped! Tap Done when finished.", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "${choice.name} equipped", Toast.LENGTH_SHORT).show()
                                         } else {
                                             val bought = repository.purchaseDinoCharacter(choice.id, choice.diamondPrice, 1)
                                             if (bought) {
                                                 Toast.makeText(
                                                     context,
-                                                    "🎉 ${choice.name} purchased for ${choice.diamondPrice} Diamonds!",
+                                                    "${choice.name} unlocked for ${choice.diamondPrice} Diamonds",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             } else {
                                                 Toast.makeText(
                                                     context,
-                                                    "Need ${choice.diamondPrice} 💎 to buy ${choice.name} (You have $userDiamonds 💎).",
+                                                    "Need ${choice.diamondPrice} Diamonds for ${choice.name} (Have $userDiamonds)",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             }
@@ -945,7 +950,7 @@ fun YouScreen(
                                                         imageVector = Icons.Default.Lock,
                                                         contentDescription = "Locked",
                                                         tint = Color.White,
-                                                        modifier = Modifier.size(13.dp)
+                                                        modifier = Modifier.size(12.dp)
                                                     )
                                                 }
                                             }
@@ -967,7 +972,7 @@ fun YouScreen(
                                             color = if (isSelected) Color(0xFF10B981) else Color(0xFFDCFCE7)
                                         ) {
                                             Text(
-                                                text = if (isSelected) "Equipped ✓" else "Purchased • Set DP",
+                                                text = if (isSelected) "Equipped" else "Set DP",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isSelected) Color.White else Color(0xFF15803D),
@@ -1057,7 +1062,7 @@ fun YouScreen(
                             )
                             if (isPreviewCharUnlocked) {
                                 Text(
-                                    text = "Unlocked ✓ • Tap any pose to equip",
+                                    text = "Unlocked • Tap a pose to equip",
                                     fontSize = 11.sp,
                                     color = Color(0xFF10B981),
                                     fontWeight = FontWeight.SemiBold
@@ -1137,7 +1142,7 @@ fun YouScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (isCharOwned) {
                                             Text(
-                                                text = "Owned ✓",
+                                                text = "Owned",
                                                 fontSize = 9.sp,
                                                 color = if (isTabSelected) Color(0xFF86EFAC) else Color(0xFF64748B)
                                             )
@@ -1164,7 +1169,7 @@ fun YouScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        itemsIndexed(previewChar.poses) { index, poseResId ->
+                        itemsIndexed(previewChar.poses, key = { index, _ -> index }) { index, poseResId ->
                             val poseNum = index + 1
                             val isSelected = isPreviewCharUnlocked && previewChar.id == userCharId && poseNum == userPoseIndex
                             Surface(
@@ -1184,13 +1189,13 @@ fun YouScreen(
                                             if (bought) {
                                                 Toast.makeText(
                                                     context,
-                                                    "🎉 ${previewChar.name} (Pose $poseNum) purchased for ${previewChar.diamondPrice} Diamonds!",
+                                                    "${previewChar.name} (Pose $poseNum) purchased for ${previewChar.diamondPrice} Diamonds",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             } else {
                                                 Toast.makeText(
                                                     context,
-                                                    "Need ${previewChar.diamondPrice} 💎 to unlock ${previewChar.name} & its poses (You have $userDiamonds 💎)",
+                                                    "Need ${previewChar.diamondPrice} Diamonds for ${previewChar.name} (You have $userDiamonds)",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             }
@@ -1218,7 +1223,7 @@ fun YouScreen(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     if (isSelected) {
                                         Text(
-                                            text = "Equipped ✓",
+                                            text = "Equipped",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Color(0xFF10B981),
@@ -1267,14 +1272,14 @@ fun YouScreen(
                                 if (bought) {
                                     Toast.makeText(
                                         context,
-                                        "🎉 ${previewChar.name} unlocked for ${previewChar.diamondPrice} Diamonds!",
+                                        "${previewChar.name} unlocked for ${previewChar.diamondPrice} Diamonds",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                     showPosePickerDialog = false
                                 } else {
                                     Toast.makeText(
                                         context,
-                                        "Need ${previewChar.diamondPrice} 💎 to buy ${previewChar.name} (You have $userDiamonds 💎). Attempt tests to earn Diamonds!",
+                                        "Need ${previewChar.diamondPrice} Diamonds to unlock ${previewChar.name} (Have $userDiamonds)",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -1355,7 +1360,7 @@ fun YouScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(profileBgOptions) { bgOpt ->
+                        items(profileBgOptions, key = { it.id }) { bgOpt ->
                             val isSelected = bgOpt.id == userBgThemeIndex
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -1519,28 +1524,40 @@ fun YouScreen(
 
                     when {
                         errorMsg != null -> {
-                            Text(
-                                text = "⚠️ ${errorMsg!!}",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFDC2626)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = errorMsg!!,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFDC2626)
+                                )
+                            }
                         }
                         isTakenLocal -> {
-                            Text(
-                                text = "⚠️ This username is already taken by another student. Please choose a different username.",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFDC2626)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Username already taken. Choose another.",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFDC2626)
+                                )
+                            }
                         }
                         tempHandle.trim().length >= 3 -> {
-                            Text(
-                                text = "✅ @${tempHandle.trim()} is available",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF16A34A)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "@${tempHandle.trim()} is available",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF16A34A)
+                                )
+                            }
                         }
                     }
 
@@ -1597,7 +1614,11 @@ fun YouScreen(
     }
 
     // ================= FULL SCREEN SETTINGS PAGE =================
-    if (showFullSettingsScreen && !showFullEditProfile) {
+    AnimatedVisibility(
+        visible = showFullSettingsScreen && !showFullEditProfile,
+        enter = com.example.ui.components.AppRouteTransitions.folderLayerEnter(),
+        exit = com.example.ui.components.AppRouteTransitions.folderLayerExit()
+    ) {
         FullSettingsScreen(
             repository = repository,
             onDismiss = { showFullSettingsScreen = false },
@@ -1617,7 +1638,7 @@ fun YouScreen(
 
     // ================= SELECT GOAL EXAM DIALOG (WITH CUSTOM GOAL) =================
     if (showSelectExamDialog) {
-        val exams = listOf("UPSC", "SSC CGL", "Banking", "Railway RRB", "Defence", "State PCS", "NEET / JEE")
+        val exams = listOf("SSC CGL", "SSC GD", "PSSSB", "Police", "Patwari", "Railway RRB", "Army", "Banking", "Teaching")
         var customGoalText by remember(userGoal) {
             mutableStateOf(if (userGoal in exams) "" else userGoal)
         }
@@ -1868,7 +1889,7 @@ fun EditProfileFullScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(180.dp)
+                        .height(156.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(activeBgColor)
                         .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(20.dp))
@@ -1889,7 +1910,7 @@ fun EditProfileFullScreen(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(12.dp)
+                                .padding(10.dp)
                         )
                     } else {
                         com.example.ui.components.MascotAvatarImage(
@@ -1897,7 +1918,7 @@ fun EditProfileFullScreen(
                             cropMode = tempCropMode,
                             contentDescription = "Selected DP",
                             isCircleAvatar = false,
-                            fullPadding = 12.dp,
+                            fullPadding = 10.dp,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1908,42 +1929,75 @@ fun EditProfileFullScreen(
                 // Quick Action Pills to Change Picture/Pose/Background
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFFE2E8F0),
-                        modifier = Modifier.clickable { onOpenCharacterPicker() }
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFF1F5F9),
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onOpenCharacterPicker() }
                     ) {
-                        Text("Character DP 🎨", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.Face, contentDescription = null, tint = Color(0xFF334155), modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Avatar", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                        }
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = Color(0xFFDCFCE7),
-                        modifier = Modifier.clickable { onOpenPosePicker() }
+                        border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onOpenPosePicker() }
                     ) {
-                        Text("Pose 🦖", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF16A34A), modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.AccessibilityNew, contentDescription = null, tint = Color(0xFF15803D), modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Pose", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                        }
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFFE2E8F0),
-                        modifier = Modifier.clickable { onOpenBackgroundPicker() }
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFF1F5F9),
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onOpenBackgroundPicker() }
                     ) {
-                        Text("Background 🎨", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.Palette, contentDescription = null, tint = Color(0xFF334155), modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Backdrop", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                        }
                     }
                 }
 
-                // Character Crop / Framing Selection (Full, Half, Face)
-                Spacer(modifier = Modifier.height(20.dp))
-                Text("Character View Style (Profile Framing)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
+                // Character Framing Selection (Full, Half, Face)
+                Spacer(modifier = Modifier.height(18.dp))
+                Text("Profile Framing", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
                 Spacer(modifier = Modifier.height(8.dp))
                 val cropOptions = listOf(
-                    Triple("full", "Full Body 🧍", "Full character"),
-                    Triple("half", "Half Body 🏃", "Waist up"),
-                    Triple("face", "Face Zoom 👤", "Face close-up")
+                    Triple("full", "Full Body", "Complete view"),
+                    Triple("half", "Half Body", "Waist up"),
+                    Triple("face", "Face Zoom", "Close-up")
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1965,14 +2019,14 @@ fun EditProfileFullScreen(
                             ) {
                                 Text(
                                     text = modeLabel,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isSelected) Color(0xFF166534) else Color(0xFF334155)
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = modeDesc,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     color = if (isSelected) Color(0xFF15803D) else Color(0xFF64748B),
                                     textAlign = TextAlign.Center
                                 )
@@ -1981,7 +2035,7 @@ fun EditProfileFullScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
                 // Input Fields
                 val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -2015,13 +2069,13 @@ fun EditProfileFullScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 val isUsernameTakenInForm = remember(tempHandle) {
                     tempHandle.trim().length >= 2 && repository.isUsernameTakenByAnotherUser(tempHandle)
                 }
 
-                Text("Username (Unique Handle)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
+                Text("Username", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = tempHandle,
@@ -2047,26 +2101,34 @@ fun EditProfileFullScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 if (isUsernameTakenInForm) {
-                    Text(
-                        text = "⚠️ This username is already taken by another student. Please enter a different username.",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFDC2626)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Username already taken. Choose another.",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFDC2626)
+                        )
+                    }
                 } else if (tempHandle.trim().length >= 3) {
-                    Text(
-                        text = "✅ @${tempHandle.trim()} is available",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF16A34A)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "@${tempHandle.trim()} is available",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF16A34A)
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                Text("Target Goal / Exam", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
+                Text("Target Exam", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
                 Spacer(modifier = Modifier.height(8.dp))
-                val exams = listOf("UPSC", "SSC CGL", "Banking", "Railway RRB", "Defence", "State PCS", "NEET / JEE")
+                val exams = listOf("SSC CGL", "SSC GD", "PSSSB", "Police", "Patwari", "Railway", "Army", "Banking")
                 val isTempGoalOverLimit = tempGoal.length > 35
                 OutlinedTextField(
                     value = tempGoal,
@@ -2114,9 +2176,10 @@ fun EditProfileFullScreen(
                                     text = exam,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (tempGoal == exam) Color(0xFF10B981) else Color.Black,
+                                    color = if (tempGoal == exam) Color(0xFF10B981) else Color(0xFF0F172A),
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp)
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp)
                                 )
                             }
                         }
@@ -2138,18 +2201,19 @@ fun EditProfileFullScreen(
                                     text = exam,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (tempGoal == exam) Color(0xFF10B981) else Color.Black,
+                                    color = if (tempGoal == exam) Color(0xFF10B981) else Color(0xFF0F172A),
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp)
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                Text("Bio (Visible on your profile like Instagram)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
+                Text("Bio", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1B3B36))
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = tempBio,
@@ -2308,7 +2372,9 @@ fun FullSettingsScreen(
     val customQuickChips by repository.chatCustomQuickChips.collectAsState()
 
     LaunchedEffect(Unit) {
-        repository.startListeningToFirestoreUsers()
+        if (!com.example.data.LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
+            repository.startListeningToFirestoreUsers()
+        }
     }
 
     Dialog(
@@ -2809,41 +2875,49 @@ fun FullSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         // Section 1: Account & Profile
-                        SettingsSectionCard(title = "ACCOUNT & PROFILE") {
-                            SettingsActionRow(
-                                icon = Icons.Default.Person,
+                        com.example.ui.components.AceSettingsSectionCard(title = "ACCOUNT & PROFILE") {
+                            com.example.ui.components.AceSettingsActionRow(
+                                fallbackIcon = Icons.Default.Person,
+                                iconBgTint = Color(0xFFDCFCE7),
+                                iconTint = Color(0xFF15803D),
                                 title = "Edit Profile",
                                 subtitle = "$userName ($userHandle)",
                                 onClick = onOpenEditProfile
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.AccountCircle,
-                                title = "View Public Profile",
-                                subtitle = "See how other students view your profile",
+                            com.example.ui.components.AceSettingsActionRow(
+                                fallbackIcon = Icons.Default.AccountCircle,
+                                iconBgTint = Color(0xFFE0F2FE),
+                                iconTint = Color(0xFF0369A1),
+                                title = "Public Profile",
+                                subtitle = "Preview your student card",
                                 onClick = { onNavigate("view_profile") }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.EmojiEvents,
-                                title = "Target Exam / Goal",
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_courses,
+                                title = "Target Exam",
                                 subtitle = userGoal,
                                 onClick = onOpenSelectGoal
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.Translate,
+                            com.example.ui.components.AceSettingsActionRow(
+                                fallbackIcon = Icons.Default.Translate,
+                                iconBgTint = Color(0xFFFEF3C7),
+                                iconTint = Color(0xFFB45309),
                                 title = "Study Medium",
                                 subtitle = studyMedium,
                                 onClick = { showLanguageDialog = true }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.Refresh,
+                            com.example.ui.components.AceSettingsActionRow(
+                                fallbackIcon = Icons.Default.Refresh,
+                                iconBgTint = Color(0xFFF3E8FF),
+                                iconTint = Color(0xFF7E22CE),
                                 title = "Restore Purchases",
-                                subtitle = "Restore previously purchased test passes & diamonds",
+                                subtitle = "Sync past passes & packs",
                                 onClick = {
-                                    Toast.makeText(context, "Checking Google Play for previous purchases...", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Checking Google Play purchases...", Toast.LENGTH_SHORT).show()
                                     PlayBillingManager.restorePurchases { _, msg ->
                                         Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                     }
@@ -2852,7 +2926,7 @@ fun FullSettingsScreen(
                         }
 
                         // Section 2: Study & Notifications
-                        SettingsSectionCard(title = "STUDY & NOTIFICATIONS") {
+                        com.example.ui.components.AceSettingsSectionCard(title = "STUDY & NOTIFICATIONS") {
                             val timeFormatted = remember(reminderHour, reminderMinute) {
                                 val amPm = if (reminderHour >= 12) "PM" else "AM"
                                 val hr12 = when {
@@ -2862,119 +2936,131 @@ fun FullSettingsScreen(
                                 }
                                 String.format("%02d:%02d %s", hr12, reminderMinute, amPm)
                             }
-                            SettingsActionRow(
-                                icon = Icons.Default.Alarm,
-                                title = "Daily Study Reminders",
-                                subtitle = if (reminderActive) "Active • $timeFormatted" else "Off",
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_reminder_bell,
+                                title = "Study Reminders",
+                                subtitle = if (reminderActive) "On • $timeFormatted" else "Off",
                                 onClick = { showRemindersDialogInSettings = true }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.Notifications,
-                                title = "Notification Preferences",
-                                subtitle = "Chat message alerts, chat sound & vibration, tests & streaks",
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_notification,
+                                title = "Notifications",
+                                subtitle = "Alerts, sound & streaks",
                                 onClick = { showNotificationsDialogInSettings = true }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.Widgets,
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_widget,
                                 title = "Homescreen Widgets",
-                                subtitle = "Add streak & countdown widgets",
+                                subtitle = "Streak & goal widgets",
                                 onClick = { onNavigate("widgets") }
                             )
                         }
 
                         // Section 3: Chat Settings
-                        SettingsSectionCard(title = "CHAT SETTINGS") {
-                            SettingsActionRow(
-                                icon = Icons.Default.AutoAwesome,
+                        com.example.ui.components.AceSettingsSectionCard(title = "CHAT SETTINGS") {
+                            com.example.ui.components.AceSettingsActionRow(
+                                fallbackIcon = Icons.Default.AutoAwesome,
+                                iconBgTint = Color(0xFFFEF3C7),
+                                iconTint = Color(0xFFD97706),
                                 title = "Quick Suggestion Chips",
-                                subtitle = if (chatQuickChipsEnabled) "On • ${customQuickChips.size} custom prompts" else "Off • Tap to manage & customize",
+                                subtitle = if (chatQuickChipsEnabled) "On • ${customQuickChips.size} prompts" else "Off",
                                 onClick = { showQuickChipsSubScreen = true }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsToggleRow(
-                                icon = Icons.Default.Send,
-                                title = "Enter Key Sends Message",
-                                subtitle = "Press Enter on the keyboard to send message immediately",
+                            com.example.ui.components.AceSettingsToggleRow(
+                                fallbackIcon = Icons.Default.Send,
+                                iconBgTint = Color(0xFFDCFCE7),
+                                iconTint = Color(0xFF15803D),
+                                title = "Enter Sends Message",
+                                subtitle = "Send on keyboard Enter",
                                 checked = chatEnterToSend,
                                 onCheckedChange = { repository.setChatEnterToSend(it) }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsToggleRow(
-                                icon = Icons.Default.Visibility,
-                                title = "Show Active Online Status",
-                                subtitle = "Allow connected friends to see when you are online",
+                            com.example.ui.components.AceSettingsToggleRow(
+                                fallbackIcon = Icons.Default.Visibility,
+                                iconBgTint = Color(0xFFE0F2FE),
+                                iconTint = Color(0xFF0284C7),
+                                title = "Online Status",
+                                subtitle = "Show active status in chat",
                                 checked = chatShowOnline,
                                 onCheckedChange = { repository.setChatShowOnlineStatus(it) }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.Block,
-                                title = "Blocked Students & Deleted Friends",
-                                subtitle = "${blockedUsers.size} Blocked • ${deletedFriends.size} Deleted Friends",
+                            com.example.ui.components.AceSettingsActionRow(
+                                fallbackIcon = Icons.Default.Block,
+                                iconBgTint = Color(0xFFFEE2E2),
+                                iconTint = Color(0xFFDC2626),
+                                title = "Blocked & Deleted",
+                                subtitle = "${blockedUsers.size} Blocked • ${deletedFriends.size} Removed",
                                 onClick = { showBlockedAndDeletedSubScreen = true }
                             )
                         }
 
                         // Section 4: Help & Support
-                        SettingsSectionCard(title = "HELP & SUPPORT") {
-                            SettingsActionRow(
-                                icon = Icons.Default.HelpOutline,
+                        com.example.ui.components.AceSettingsSectionCard(title = "HELP & SUPPORT") {
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_faq,
                                 title = "FAQs",
-                                subtitle = "Frequently asked questions",
+                                subtitle = "Common questions",
                                 onClick = { onNavigate("faqs") }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.SupportAgent,
-                                title = "Help & Support Center",
-                                subtitle = "Contact support or report an issue",
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_help,
+                                title = "Help Center",
+                                subtitle = "Support & issue reporting",
                                 onClick = { onNavigate("support") }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.Feedback,
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_feedback,
                                 title = "Share Feedback",
-                                subtitle = "Tell us how we can improve AceYourExam",
+                                subtitle = "Suggest improvements",
                                 onClick = { showFeedbackDialogInSettings = true }
                             )
                         }
 
                         // Section 5: Community & Legal
-                        SettingsSectionCard(title = "COMMUNITY & ABOUT") {
-                            SettingsActionRow(
-                                icon = Icons.Default.Public,
-                                title = "Follow Us on Social Media",
-                                subtitle = "Join our Telegram, YouTube & Instagram channels",
+                        com.example.ui.components.AceSettingsSectionCard(title = "COMMUNITY & ABOUT") {
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_social,
+                                title = "Social Media",
+                                subtitle = "Telegram, YouTube & Instagram",
                                 onClick = { onNavigate("follow_us") }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.StarRate,
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_rate,
                                 title = "Rate AceYourExam",
-                                subtitle = "Enjoying the app? Leave us a 5-star rating",
+                                subtitle = "Rate us on Play Store",
                                 onClick = { showRateDialogInSettings = true }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.Share,
-                                title = "Share App with Friends",
-                                subtitle = "Invite friends to prepare together",
+                            com.example.ui.components.AceSettingsActionRow(
+                                iconRes = R.drawable.ic_drawer_share,
+                                title = "Share App",
+                                subtitle = "Invite friends",
                                 onClick = { onNavigate("share") }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.Description,
+                            com.example.ui.components.AceSettingsActionRow(
+                                fallbackIcon = Icons.Default.Description,
+                                iconBgTint = Color(0xFFF1F5F9),
+                                iconTint = Color(0xFF334155),
                                 title = "Terms of Use",
-                                subtitle = "Read our terms and conditions",
+                                subtitle = "Terms & conditions",
                                 onClick = { legalDialogTypeInSettings = "terms" }
                             )
                             HorizontalDivider(color = Color(0xFFF1F5F9))
-                            SettingsActionRow(
-                                icon = Icons.Default.PrivacyTip,
+                            com.example.ui.components.AceSettingsActionRow(
+                                fallbackIcon = Icons.Default.PrivacyTip,
+                                iconBgTint = Color(0xFFF1F5F9),
+                                iconTint = Color(0xFF334155),
                                 title = "Privacy Policy",
-                                subtitle = "How we protect your data",
+                                subtitle = "Data safety & privacy",
                                 onClick = { legalDialogTypeInSettings = "privacy" }
                             )
                         }
@@ -3017,9 +3103,8 @@ fun FullSettingsScreen(
                         }
 
                         Text(
-                            text = "AceYourExam v${com.example.BuildConfig.VERSION_NAME} • Joined on $joinedDate",
+                            text = "AceYourExam v${com.example.BuildConfig.VERSION_NAME} • Joined $joinedDate",
                             fontSize = 12.sp,
-                            fontFamily = MinecraftFontFamily,
                             color = Color(0xFF64748B),
                             textAlign = TextAlign.Center,
                             modifier = Modifier
@@ -3032,7 +3117,6 @@ fun FullSettingsScreen(
         }
     }
 
-    // Dialogs opened from inside Settings stay on top of Settings and return to Settings when closed
     if (showNotificationsDialogInSettings) {
         NotificationSettingsDialog(
             repository = repository,
@@ -3068,7 +3152,7 @@ fun FullSettingsScreen(
     }
 
     if (showLanguageDialog) {
-        val languages = listOf("English", "Hindi", "Bilingual (Eng + Hin)", "Marathi", "Tamil", "Telugu", "Bengali")
+        val languages = listOf("English", "Hindi", "Punjabi", "Bilingual (Eng + Hin)", "Bilingual (Eng + Pun)")
         Dialog(onDismissRequest = { showLanguageDialog = false }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -3114,27 +3198,7 @@ fun FullSettingsScreen(
 private fun SettingsSectionCard(
     title: String,
     content: @Composable ColumnScope.() -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color(0xFF0F4739),
-            letterSpacing = 0.6.sp,
-            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-        )
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = Color.White,
-            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-            shadowElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth(), content = content)
-        }
-    }
-}
+) = com.example.ui.components.AceSettingsSectionCard(title = title, content = content)
 
 @Composable
 private fun SettingsActionRow(
@@ -3142,53 +3206,12 @@ private fun SettingsActionRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = Color(0xFFF0FDF4),
-            modifier = Modifier.size(38.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = Color(0xFF0F4739),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF0F172A)
-            )
-            if (subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    fontSize = 12.sp,
-                    color = Color(0xFF64748B)
-                )
-            }
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-            contentDescription = null,
-            tint = Color(0xFF94A3B8),
-            modifier = Modifier.size(14.dp)
-        )
-    }
-}
+) = com.example.ui.components.AceSettingsActionRow(
+    title = title,
+    subtitle = subtitle,
+    fallbackIcon = icon,
+    onClick = onClick
+)
 
 @Composable
 private fun SettingsToggleRow(
@@ -3197,55 +3220,10 @@ private fun SettingsToggleRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = Color(0xFFF0FDF4),
-            modifier = Modifier.size(38.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = Color(0xFF0F4739),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF0F172A)
-            )
-            if (subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    fontSize = 11.5.sp,
-                    color = Color(0xFF64748B)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = Color(0xFF10B981)
-            )
-        )
-    }
-}
-
-
+) = com.example.ui.components.AceSettingsToggleRow(
+    title = title,
+    subtitle = subtitle,
+    checked = checked,
+    onCheckedChange = onCheckedChange,
+    fallbackIcon = icon
+)

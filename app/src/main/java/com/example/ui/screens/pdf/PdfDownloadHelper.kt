@@ -37,7 +37,7 @@ object PdfDownloadHelper {
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
             if (manager != null) {
                 manager.enqueue(request)
-                Toast.makeText(context, "✓ Download started! Check notification tray.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Download started. Check notifications.", Toast.LENGTH_LONG).show()
                 true
             } else {
                 Toast.makeText(context, "DownloadManager is unavailable on this device", Toast.LENGTH_SHORT).show()

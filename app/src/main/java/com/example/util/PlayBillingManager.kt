@@ -313,7 +313,7 @@ object PlayBillingManager : PurchasesUpdatedListener {
                             else -> 100
                         }
                         repository?.addDiamonds(diamondsToAdd)
-                        notifyCallback(true, "🎉 Payment Successful! $diamondsToAdd Diamonds added to your wallet!")
+                        notifyCallback(true, "Payment successful! $diamondsToAdd Diamonds added.")
                     } else if (productId in ALL_SERIES_PRODUCT_IDS || productId.startsWith("plan_")) {
                         val pending = pendingSeriesPurchase
                         val plan = when (productId) {
@@ -341,10 +341,10 @@ object PlayBillingManager : PurchasesUpdatedListener {
                                 expiryMillis = expiryMillis
                             )
                         }
-                        notifyCallback(true, "🎉 Payment Successful! Test Series Unlocked (${plan.label})")
+                        notifyCallback(true, "Payment successful! Test series unlocked (${plan.label}).")
                         pendingSeriesPurchase = null
                     } else {
-                        notifyCallback(true, "🎉 Payment Successful!")
+                        notifyCallback(true, "Payment successful!")
                     }
                 }
             }
@@ -378,7 +378,7 @@ object PlayBillingManager : PurchasesUpdatedListener {
                         for (p in purchasesList) {
                             handlePurchase(p)
                         }
-                        onComplete(true, "✅ Restored ${purchasesList.size} purchase(s) successfully!")
+                        onComplete(true, "Restored ${purchasesList.size} purchase(s) successfully.")
                     }
                 } else {
                     onComplete(false, "Failed to restore: ${billingResult.debugMessage}")

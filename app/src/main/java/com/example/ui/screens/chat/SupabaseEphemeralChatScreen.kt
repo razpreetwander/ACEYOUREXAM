@@ -37,6 +37,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.animation.AnimatedContent
+import com.example.ui.components.AppRouteTransitions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -248,8 +250,16 @@ fun SupabaseEphemeralChatScreen(
             }
         }
 
-        if (activePeer == null) {
-            // Peer List + Search View
+        AnimatedContent(
+            targetState = activePeer != null,
+            transitionSpec = {
+                AppRouteTransitions.folderDepthTransition(goingDeeper = targetState)
+            },
+            label = "ephemeral_chat_room_transition",
+            modifier = Modifier.weight(1f)
+        ) { inChat ->
+            if (!inChat) {
+                // Peer List + Search View
             Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -364,17 +374,18 @@ fun SupabaseEphemeralChatScreen(
                     }
                 }
             }
-        } else {
-            // Active Conversation View
-            val peer = activePeer!!
-            val thread = messagesByPeer[peer.id].orEmpty()
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            } else {
+                // Active Conversation View
+                val peer = activePeer!!
+                val thread = messagesByPeer[peer.id].orEmpty()
+                Column(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                 items(thread, key = { it.id }) { msg ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -467,6 +478,8 @@ fun SupabaseEphemeralChatScreen(
                         contentDescription = "Send",
                         tint = if (draftText.isNotBlank() && cooldownSeconds == 0) Color(0xFF0F4739) else Color(0xFF94A3B8)
                     )
+                }
+            }
                 }
             }
         }

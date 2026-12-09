@@ -9,25 +9,25 @@ object LocalStaticContentProvider {
     fun defaultBanners(): List<AdBanner> = listOf(
         AdBanner(
             id = "banner_offline_v1",
-            title = "All-India & Punjab Exams Vault Unlocked ⚡",
-            subtitle = "SSC, PSSSB, Railway RRB NTPC, Police, Banking, Class 6–12 & Skills — 100% Instant Offline Access!",
-            badgeText = "OFFLINE VAULT",
+            title = "All-India & Punjab Exam Prep",
+            subtitle = "SSC, PSSSB, Railway, Police, Banking, Class 6–12 & Skills.",
+            badgeText = "EXAMS VAULT",
             bgGradientStart = 0xFF0F4739,
             bgGradientEnd = 0xFF0284C7
         ),
         AdBanner(
             id = "banner_notes_pdf",
-            title = "JSON Smart Notes → 1-Tap A4 PDF 📄",
-            subtitle = "Zero-bloat structured study notes across Subjects, Schools, Skills & College Semesters.",
-            badgeText = "PDF EXPORT",
+            title = "Smart Study Notes & A4 PDF Export",
+            subtitle = "Clean revision sheets for Subjects, School & College.",
+            badgeText = "PDF NOTES",
             bgGradientStart = 0xFF312E81,
             bgGradientEnd = 0xFF0F172A
         ),
         AdBanner(
             id = "banner_daily_leaderboard",
-            title = "Daily 11:59 PM Top-100 Leaderboard 🏆",
-            subtitle = "Track daily study minutes & accuracy to climb the next day's verified topper board!",
-            badgeText = "LIVE RANKING",
+            title = "Daily 11:59 PM Top-100 Leaderboard",
+            subtitle = "Build daily study minutes & accuracy to climb the rankings.",
+            badgeText = "LEADERBOARD",
             bgGradientStart = 0xFF7C2D12,
             bgGradientEnd = 0xFF0F172A
         )

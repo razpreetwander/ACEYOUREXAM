@@ -122,50 +122,68 @@ fun HelpCenterScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            HelpIssueOptionCard(
-                iconRes = R.drawable.ic_help_technical,
-                title = "technical /\nmaterial issue",
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    sendSupportTopicEmail(
-                        context = context,
-                        topicType = "technical",
-                        userName = userName,
-                        userHandle = userHandle,
-                        userEmail = activeEmail
-                    )
-                }
-            )
+            com.example.ui.components.StaggeredEntrance(
+                index = 0,
+                style = com.example.ui.components.EntranceStyle.GLIDE_GENTLE,
+                modifier = Modifier.weight(1f)
+            ) {
+                HelpIssueOptionCard(
+                    iconRes = R.drawable.ic_help_technical,
+                    title = "technical /\nmaterial issue",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        sendSupportTopicEmail(
+                            context = context,
+                            topicType = "technical",
+                            userName = userName,
+                            userHandle = userHandle,
+                            userEmail = activeEmail
+                        )
+                    }
+                )
+            }
 
-            HelpIssueOptionCard(
-                iconRes = R.drawable.ic_help_passkey,
-                title = "passkey\nrecovery",
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    sendSupportTopicEmail(
-                        context = context,
-                        topicType = "passkey",
-                        userName = userName,
-                        userHandle = userHandle,
-                        userEmail = activeEmail
-                    )
-                }
-            )
+            com.example.ui.components.StaggeredEntrance(
+                index = 1,
+                style = com.example.ui.components.EntranceStyle.GLIDE_GENTLE,
+                modifier = Modifier.weight(1f)
+            ) {
+                HelpIssueOptionCard(
+                    iconRes = R.drawable.ic_help_passkey,
+                    title = "passkey\nrecovery",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        sendSupportTopicEmail(
+                            context = context,
+                            topicType = "passkey",
+                            userName = userName,
+                            userHandle = userHandle,
+                            userEmail = activeEmail
+                        )
+                    }
+                )
+            }
 
-            HelpIssueOptionCard(
-                iconRes = R.drawable.ic_help_idea,
-                title = "Have and\nidea ?",
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    sendSupportTopicEmail(
-                        context = context,
-                        topicType = "idea",
-                        userName = userName,
-                        userHandle = userHandle,
-                        userEmail = activeEmail
-                    )
-                }
-            )
+            com.example.ui.components.StaggeredEntrance(
+                index = 2,
+                style = com.example.ui.components.EntranceStyle.GLIDE_GENTLE,
+                modifier = Modifier.weight(1f)
+            ) {
+                HelpIssueOptionCard(
+                    iconRes = R.drawable.ic_help_idea,
+                    title = "Have an\nidea ?",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        sendSupportTopicEmail(
+                            context = context,
+                            topicType = "idea",
+                            userName = userName,
+                            userHandle = userHandle,
+                            userEmail = activeEmail
+                        )
+                    }
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -381,38 +399,58 @@ fun SocialMediaScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // 1. Website
-            FollowUsGreenCard(
-                label = "Website",
-                brandType = "website",
-                onClick = { openWebUrl(context, websiteUrl) }
-            )
+            com.example.ui.components.StaggeredEntrance(
+                index = 0,
+                style = com.example.ui.components.EntranceStyle.PODIUM_RISE
+            ) {
+                FollowUsGreenCard(
+                    label = "Website",
+                    brandType = "website",
+                    onClick = { openWebUrl(context, websiteUrl) }
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
             // 2. YouTube
-            FollowUsGreenCard(
-                label = "YouTube",
-                brandType = "youtube",
-                onClick = { openWebUrl(context, youtubeUrl) }
-            )
+            com.example.ui.components.StaggeredEntrance(
+                index = 1,
+                style = com.example.ui.components.EntranceStyle.PODIUM_RISE
+            ) {
+                FollowUsGreenCard(
+                    label = "YouTube",
+                    brandType = "youtube",
+                    onClick = { openWebUrl(context, youtubeUrl) }
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
             // 3. Instagram
-            FollowUsGreenCard(
-                label = "Instagram",
-                brandType = "instagram",
-                onClick = { openWebUrl(context, instagramUrl) }
-            )
+            com.example.ui.components.StaggeredEntrance(
+                index = 2,
+                style = com.example.ui.components.EntranceStyle.PODIUM_RISE
+            ) {
+                FollowUsGreenCard(
+                    label = "Instagram",
+                    brandType = "instagram",
+                    onClick = { openWebUrl(context, instagramUrl) }
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
             // 4. Facebook
-            FollowUsGreenCard(
-                label = "Facebook",
-                brandType = "facebook",
-                onClick = { openWebUrl(context, facebookUrl) }
-            )
+            com.example.ui.components.StaggeredEntrance(
+                index = 3,
+                style = com.example.ui.components.EntranceStyle.PODIUM_RISE
+            ) {
+                FollowUsGreenCard(
+                    label = "Facebook",
+                    brandType = "facebook",
+                    onClick = { openWebUrl(context, facebookUrl) }
+                )
+            }
 
             Spacer(modifier = Modifier.weight(1f))
             Spacer(modifier = Modifier.height(48.dp))

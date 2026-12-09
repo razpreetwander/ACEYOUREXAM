@@ -13,7 +13,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import com.example.ui.components.EntranceStyle
+import com.example.ui.components.StaggeredEntrance
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -381,7 +384,7 @@ fun NoticeBoardScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Jab AdminX se koi naya Test, Folder ya Notice push hoga, wo yahan real-time me dikhega.",
+                                text = "New tests, study folders, and announcements will appear here automatically.",
                                 fontSize = 12.5.sp,
                                 color = Color(0xFF64748B),
                                 textAlign = TextAlign.Center
@@ -395,7 +398,7 @@ fun NoticeBoardScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(filteredNotices, key = { it.id }) { notice ->
+                itemsIndexed(filteredNotices, key = { _, notice -> notice.id }) { idx, notice ->
                     val isUrgent = notice.isUrgent
                     val normalizedCategory = mapNoticeTabCategory(notice.category)
                     val categoryUpper = normalizedCategory.uppercase()
@@ -412,225 +415,231 @@ fun NoticeBoardScreen(
                             Triple(Icons.Default.Campaign, Color(0xFFEDE9FE), Color(0xFF6D28D9))
                     }
 
-                    // 3D Elevated Card ("Ubhra Hua Sa Mst")
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp)
-                            .bouncyClick { selectedNoticeForPopup = notice }
+                    StaggeredEntrance(
+                        index = idx,
+                        style = EntranceStyle.DECK_DROP,
+                        triggerKey = "${selectedCategory}_${notice.id}"
                     ) {
-                        // Extruded Bottom Bevel Shadow
+                        // 3D Elevated Card ("Ubhra Hua Sa Mst")
                         Box(
                             modifier = Modifier
-                                .matchParentSize()
-                                .offset(y = 4.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(
-                                    if (isUrgent) Color(0xFFFCA5A5)
-                                    else Color(0xFFCBD5E1)
-                                )
-                        )
-
-                        // Top Card Surface
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color.White,
-                            border = androidx.compose.foundation.BorderStroke(
-                                if (isUrgent) 1.8.dp else 1.2.dp,
-                                if (isUrgent) Color(0xFFF87171) else Color(0xFFE2E8F0)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp)
+                                .bouncyClick { selectedNoticeForPopup = notice }
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                // Top Header Row: Category Badge + Urgent Tag + Date
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = categoryBg,
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, categoryFg.copy(alpha = 0.25f))
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = categoryIcon,
-                                                    contentDescription = null,
-                                                    tint = categoryFg,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = normalizedCategory.uppercase(),
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = categoryFg
-                                                )
-                                            }
-                                        }
+                            // Extruded Bottom Bevel Shadow
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .offset(y = 4.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        if (isUrgent) Color(0xFFFCA5A5)
+                                        else Color(0xFFCBD5E1)
+                                    )
+                            )
 
-                                        if (isUrgent) {
+                            // Top Card Surface
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color.White,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    if (isUrgent) 1.8.dp else 1.2.dp,
+                                    if (isUrgent) Color(0xFFF87171) else Color(0xFFE2E8F0)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    // Top Header Row: Category Badge + Urgent Tag + Date
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFFDC2626)
+                                                color = categoryBg,
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, categoryFg.copy(alpha = 0.25f))
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Icon(
-                                                        Icons.Default.Bolt,
+                                                        imageVector = categoryIcon,
+                                                        contentDescription = null,
+                                                        tint = categoryFg,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = normalizedCategory.uppercase(),
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = categoryFg
+                                                    )
+                                                }
+                                            }
+
+                                            if (isUrgent) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color(0xFFDC2626)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Bolt,
+                                                            contentDescription = null,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(2.dp))
+                                                        Text(
+                                                            text = "URGENT",
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Black,
+                                                            color = Color.White
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Date Stamp Chip
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFF1F5F9)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Schedule,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF64748B),
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = notice.date,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF64748B)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    // Notice Title
+                                    Text(
+                                        text = notice.title,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AceTextDark,
+                                        lineHeight = 22.sp
+                                    )
+
+                                    // Notice Description Preview
+                                    if (notice.description.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = notice.description,
+                                            fontSize = 13.sp,
+                                            color = Color(0xFF475569),
+                                            lineHeight = 19.sp,
+                                            maxLines = 3
+                                        )
+                                    }
+
+                                    // Actions Bar (View Notice Details Popup Button + Share)
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        // Always show 3D Tactile "View Notice Details" Button -> opens Popup Modal
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(bottom = 2.dp)
+                                                .bouncyClick {
+                                                    selectedNoticeForPopup = notice
+                                                }
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .matchParentSize()
+                                                    .offset(y = 2.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color(0xFF166534))
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = AceGreenDark
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Visibility,
                                                         contentDescription = null,
                                                         tint = Color.White,
-                                                        modifier = Modifier.size(12.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
-                                                    Spacer(modifier = Modifier.width(2.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
-                                                        text = "URGENT",
-                                                        fontSize = 9.5.sp,
-                                                        fontWeight = FontWeight.Black,
+                                                        text = "View Notice Details",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
                                                         color = Color.White
                                                     )
                                                 }
                                             }
                                         }
-                                    }
 
-                                    // Date Stamp Chip
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color(0xFFF1F5F9)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                        // Share Notice Button
+                                        IconButton(
+                                            onClick = {
+                                                try {
+                                                    val sendIntent = Intent().apply {
+                                                        action = Intent.ACTION_SEND
+                                                        putExtra(
+                                                            Intent.EXTRA_TEXT,
+                                                            "*${notice.title}*\n\n${notice.description}${if (!notice.link.isNullOrBlank()) "\n\nLink: ${notice.link}" else ""}"
+                                                        )
+                                                        type = "text/plain"
+                                                    }
+                                                    val shareIntent = Intent.createChooser(sendIntent, "Share Notice")
+                                                    shareIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    context.startActivity(shareIntent)
+                                                } catch (_: Exception) {}
+                                            },
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFF1F5F9))
                                         ) {
                                             Icon(
-                                                Icons.Default.Schedule,
-                                                contentDescription = null,
-                                                tint = Color(0xFF64748B),
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = notice.date,
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = Color(0xFF64748B)
+                                                Icons.Default.Share,
+                                                contentDescription = "Share Notice",
+                                                tint = Color(0xFF475569),
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                // Notice Title
-                                Text(
-                                    text = notice.title,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AceTextDark,
-                                    lineHeight = 22.sp
-                                )
-
-                                // Notice Description Preview
-                                if (notice.description.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = notice.description,
-                                        fontSize = 13.sp,
-                                        color = Color(0xFF475569),
-                                        lineHeight = 19.sp,
-                                        maxLines = 3
-                                    )
-                                }
-
-                                // Actions Bar (View Notice Details Popup Button + Share)
-                                Spacer(modifier = Modifier.height(12.dp))
-                                HorizontalDivider(color = Color(0xFFF1F5F9))
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    // Always show 3D Tactile "View Notice Details" Button -> opens Popup Modal
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(bottom = 2.dp)
-                                            .bouncyClick {
-                                                selectedNoticeForPopup = notice
-                                            }
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .matchParentSize()
-                                                .offset(y = 2.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color(0xFF166534))
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = AceGreenDark
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Visibility,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "View Notice Details",
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // Share Notice Button
-                                    IconButton(
-                                        onClick = {
-                                            try {
-                                                val sendIntent = Intent().apply {
-                                                    action = Intent.ACTION_SEND
-                                                    putExtra(
-                                                        Intent.EXTRA_TEXT,
-                                                        "📢 *${notice.title}*\n\n${notice.description}${if (!notice.link.isNullOrBlank()) "\n\nLink: ${notice.link}" else ""}"
-                                                    )
-                                                    type = "text/plain"
-                                                }
-                                                val shareIntent = Intent.createChooser(sendIntent, "Share Notice")
-                                                shareIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                context.startActivity(shareIntent)
-                                            } catch (_: Exception) {}
-                                        },
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFF1F5F9))
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Share,
-                                            contentDescription = "Share Notice",
-                                            tint = Color(0xFF475569),
-                                            modifier = Modifier.size(16.dp)
-                                        )
                                     }
                                 }
                             }
@@ -843,7 +852,7 @@ fun NoticeBoardScreen(
                                             action = Intent.ACTION_SEND
                                             putExtra(
                                                 Intent.EXTRA_TEXT,
-                                                "📢 *${popupNotice.title}*\n\n${popupNotice.description}${if (validUrl != null) "\n\nLink: $validUrl" else ""}"
+                                                "*${popupNotice.title}*\n\n${popupNotice.description}${if (validUrl != null) "\n\nLink: $validUrl" else ""}"
                                             )
                                             type = "text/plain"
                                         }
@@ -1024,7 +1033,7 @@ fun VideoSessionsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(filteredVideos, key = { it.id }) { video ->
+                itemsIndexed(filteredVideos, key = { _, video -> video.id }) { idx, video ->
                     val openVideo = {
                         val url = video.videoUrl
                         if (url.isNotBlank()) {
@@ -1041,131 +1050,137 @@ fun VideoSessionsScreen(
                         }
                     }
 
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { openVideo() },
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color.White,
-                        shadowElevation = 3.dp,
-                        border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFFE2E8F0))
+                    StaggeredEntrance(
+                        index = idx,
+                        style = EntranceStyle.DECK_DROP,
+                        triggerKey = video.id
                     ) {
-                        Column {
-                            // Video Thumbnail Box with Play Overlay
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp)
-                                    .background(Color(0xFF0F172A)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (video.thumbnailUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = video.thumbnailUrl,
-                                        contentDescription = video.title,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.35f))
-                                    )
-                                }
-
-                                // Large Play Icon Button
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { openVideo() },
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.White,
+                            shadowElevation = 3.dp,
+                            border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFFE2E8F0))
+                        ) {
+                            Column {
+                                // Video Thumbnail Box with Play Overlay
                                 Box(
                                     modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Red.copy(alpha = 0.9f)),
+                                        .fillMaxWidth()
+                                        .height(180.dp)
+                                        .background(Color(0xFF0F172A)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Play Video",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                }
+                                    if (video.thumbnailUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = video.thumbnailUrl,
+                                            contentDescription = video.title,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.35f))
+                                        )
+                                    }
 
-                                // Duration pill
-                                if (video.duration.isNotBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color.Black.copy(alpha = 0.75f),
+                                    // Large Play Icon Button
+                                    Box(
                                         modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(10.dp)
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Red.copy(alpha = 0.9f)),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = video.duration,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Info details
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color(0xFFEFF6FF)
-                                    ) {
-                                        Text(
-                                            text = video.subject.uppercase(),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF1D4ED8),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Play Video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(32.dp)
                                         )
                                     }
 
-                                    if (video.instructor.isNotBlank()) {
-                                        Text(
-                                            text = "By ${video.instructor}",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFF64748B)
-                                        )
+                                    // Duration pill
+                                    if (video.duration.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Black.copy(alpha = 0.75f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(10.dp)
+                                        ) {
+                                            Text(
+                                                text = video.duration,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(8.dp))
+                                // Info details
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFEFF6FF)
+                                        ) {
+                                            Text(
+                                                text = video.subject.uppercase(),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF1D4ED8),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
 
-                                Text(
-                                    text = video.title,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AceTextDark,
-                                    lineHeight = 20.sp
-                                )
+                                        if (video.instructor.isNotBlank()) {
+                                            Text(
+                                                text = "By ${video.instructor}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFF64748B)
+                                            )
+                                        }
+                                    }
 
-                                Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
 
-                                Button(
-                                    onClick = { openVideo() },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = AceGreenDark
+                                    Text(
+                                        text = video.title,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AceTextDark,
+                                        lineHeight = 20.sp
                                     )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Watch Lecture Now", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    Button(
+                                        onClick = { openVideo() },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = AceGreenDark
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Watch Lecture Now", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
                                 }
                             }
                         }
@@ -1216,7 +1231,6 @@ fun SupportScreen(
             }
             Text(
                 text = "Help & Support",
-                fontFamily = MinecraftFontFamily,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = AceTextDark
@@ -1225,7 +1239,7 @@ fun SupportScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Hero Card matching support_p03.png ("We're Here to Help!")
+        // Hero Card ("We're Here to Help!")
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
@@ -1255,15 +1269,14 @@ fun SupportScreen(
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "We're Here to Help!",
-                        fontFamily = MinecraftFontFamily,
+                        text = "We're Here to Help",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = AceTextDark
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Get help with technical issues, account settings, or academic content.",
+                        text = "Reach out for technical help, account questions, or study content.",
                         fontSize = 12.sp,
                         color = Color(0xFF15803D),
                         lineHeight = 16.sp
@@ -1275,8 +1288,7 @@ fun SupportScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = "Need Help? Explore Our Support Options",
-            fontFamily = MinecraftFontFamily,
+            text = "Support Options",
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             color = AceTextDark
@@ -1284,7 +1296,7 @@ fun SupportScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 3 Support Category Cards from support_p03.png
+        // 3 Support Category Cards
         SupportCategoryOptionCard(
             title = "Technical Issue",
             subtitle = "Get help with app bugs, crashes, or performance.",
@@ -1325,145 +1337,147 @@ fun SupportScreen(
             }
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
+        if (!com.example.data.LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+            Spacer(modifier = Modifier.height(18.dp))
 
-        // Admin Carousel Banner & AdMob Ad Configuration
-        val adBanners by repository?.adBanners?.collectAsState() ?: remember { mutableStateOf(emptyList()) }
-        var showBannerManagerDialog by remember { mutableStateOf(false) }
+            // Admin Carousel Banner & AdMob Ad Configuration
+            val adBanners by repository?.adBanners?.collectAsState() ?: remember { mutableStateOf(emptyList()) }
+            var showBannerManagerDialog by remember { mutableStateOf(false) }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = Color(0xFFFAF5FF),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE9D5FF))
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFFFAF5FF),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE9D5FF))
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFF3E8FF)),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                Icons.Default.ViewCarousel,
-                                contentDescription = "Hero Banners",
-                                tint = Color(0xFF7E22CE),
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF3E8FF)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.ViewCarousel,
+                                    contentDescription = "Hero Banners",
+                                    tint = Color(0xFF7E22CE),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Admin Carousel & Ads Studio",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF581C87)
+                                )
+                                Text(
+                                    text = "Slot 1 & 3: Custom Pictures • Slot 2 & 4: AdMob Ads",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF9333EA)
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Admin Carousel & Ads Studio",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF581C87)
-                            )
-                            Text(
-                                text = "Slot 1 & 3: Custom Pictures • Slot 2 & 4: AdMob Ads",
-                                fontSize = 11.sp,
-                                color = Color(0xFF9333EA)
-                            )
-                        }
-                    }
 
-                    Button(
-                        onClick = { showBannerManagerDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E22CE)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Manage", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 4-Slot Status Badges
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFEDE9FE)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Button(
+                            onClick = { showBannerManagerDialog = true },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E22CE)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("1. Picture", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
-                            Text(adBanners.getOrNull(0)?.title?.take(12) ?: "Admin #1", fontSize = 9.sp, color = Color(0xFF7E22CE), maxLines = 1)
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Manage", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
 
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFFEF3C7)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("2. AdMob Ad", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
-                            Text("Banner Ad", fontSize = 9.sp, color = Color(0xFFB45309), maxLines = 1)
-                        }
-                    }
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFEDE9FE)
+                    // 4-Slot Status Badges
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFEDE9FE)
                         ) {
-                            Text("3. Picture", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
-                            Text(adBanners.getOrNull(1)?.title?.take(12) ?: "Admin #2", fontSize = 9.sp, color = Color(0xFF7E22CE), maxLines = 1)
+                            Column(
+                                modifier = Modifier.padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("1. Picture", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
+                                Text(adBanners.getOrNull(0)?.title?.take(12) ?: "Admin #1", fontSize = 9.sp, color = Color(0xFF7E22CE), maxLines = 1)
+                            }
                         }
-                    }
 
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFFEF3C7)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFFEF3C7)
                         ) {
-                            Text("4. AdMob Ad", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
-                            Text("Banner Ad", fontSize = 9.sp, color = Color(0xFFB45309), maxLines = 1)
+                            Column(
+                                modifier = Modifier.padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("2. AdMob Ad", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                                Text("Banner Ad", fontSize = 9.sp, color = Color(0xFFB45309), maxLines = 1)
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFEDE9FE)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("3. Picture", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
+                                Text(adBanners.getOrNull(1)?.title?.take(12) ?: "Admin #2", fontSize = 9.sp, color = Color(0xFF7E22CE), maxLines = 1)
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFFEF3C7)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("4. AdMob Ad", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                                Text("Banner Ad", fontSize = 9.sp, color = Color(0xFFB45309), maxLines = 1)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (showBannerManagerDialog && repository != null) {
-            AdminBannerManagerDialog(
-                repository = repository,
-                onDismiss = { showBannerManagerDialog = false }
-            )
+            if (showBannerManagerDialog && repository != null) {
+                AdminBannerManagerDialog(
+                    repository = repository,
+                    onDismiss = { showBannerManagerDialog = false }
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(18.dp))
@@ -1709,49 +1723,55 @@ fun FaqScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        faqSections.forEach { (question, answer) ->
+        faqSections.forEachIndexed { idx, (question, answer) ->
             var expanded by remember { mutableStateOf(false) }
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 5.dp)
-                    .clickable { expanded = !expanded },
-                shape = RoundedCornerShape(16.dp),
-                color = Color.White,
-                border = androidx.compose.foundation.BorderStroke(1.dp, if (expanded) AceGreen else Color(0xFFE2E8F0)),
-                shadowElevation = 1.dp
+            StaggeredEntrance(
+                index = idx,
+                style = EntranceStyle.GLIDE_GENTLE,
+                triggerKey = question
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = question,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (expanded) AceGreenDark else AceTextDark,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = if (expanded) AceGreen else Color(0xFF94A3B8)
-                        )
-                    }
-
-                    AnimatedVisibility(visible = expanded) {
-                        Column {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            HorizontalDivider(color = Color(0xFFF1F5F9))
-                            Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp)
+                        .clickable { expanded = !expanded },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (expanded) AceGreen else Color(0xFFE2E8F0)),
+                    shadowElevation = 1.dp
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = answer,
-                                fontSize = 13.sp,
-                                color = Color(0xFF475569),
-                                lineHeight = 19.sp
+                                text = question,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (expanded) AceGreenDark else AceTextDark,
+                                modifier = Modifier.weight(1f)
                             )
+                            Icon(
+                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                                tint = if (expanded) AceGreen else Color(0xFF94A3B8)
+                            )
+                        }
+
+                        AnimatedVisibility(visible = expanded) {
+                            Column {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                HorizontalDivider(color = Color(0xFFF1F5F9))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = answer,
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF475569),
+                                    lineHeight = 19.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -2300,7 +2320,7 @@ fun AdminBannerManagerDialog(
                         )
                     }
 
-                    items(adBanners) { banner ->
+                    items(adBanners, key = { "${it.id}_${it.title}" }) { banner ->
                         val slotIndex = adBanners.indexOf(banner)
                         val slotName = if (slotIndex == 0) "Slot 1 (Slide 1)" else if (slotIndex == 1) "Slot 3 (Slide 3)" else "Custom Extra"
 
@@ -3085,7 +3105,7 @@ fun NotificationSettingsDialog(
                     onClick = {
                         com.example.util.NotificationHelper.sendNotification(
                             context,
-                            "🔔 Notification Preferences Saved",
+                            "Notification Preferences Saved",
                             "Your chat, study, mock test, and streak alert settings are active."
                         )
                         onDismiss()
@@ -3240,7 +3260,7 @@ fun LegalDocumentDialog(
                     border = androidx.compose.foundation.BorderStroke(1.2.dp, AceGreenDark)
                 ) {
                     Text(
-                        text = if (isPrivacyPolicy) "🌐 View Privacy Policy Online" else "🌐 View Terms of Use Online",
+                        text = if (isPrivacyPolicy) "View Privacy Policy Online" else "View Terms of Use Online",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = AceGreenDark

@@ -8,8 +8,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.components.EntranceStyle
+import com.example.ui.components.ScreenEnterMotion
+import com.example.ui.components.StaggeredEntrance
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -179,22 +183,31 @@ fun WorldScreen(
                                     .padding(vertical = 36.dp, horizontal = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    text = "🎯",
-                                    fontSize = 48.sp
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFECFDF5)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.EmojiEvents,
+                                        contentDescription = "Leaderboard",
+                                        tint = Color(0xFF16A34A),
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(14.dp))
                                 Text(
-                                    text = "No test attempted yet",
-                                    fontFamily = MinecraftFontFamily,
-                                    fontSize = 20.sp,
+                                    text = "No tests completed today",
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF1E293B),
                                     textAlign = TextAlign.Center
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Be the first aspirant to complete a test and claim Rank #1 on the live leaderboard!",
+                                    text = "Complete a mock test to appear on today's leaderboard.",
                                     fontSize = 13.sp,
                                     color = Color(0xFF64748B),
                                     textAlign = TextAlign.Center,
@@ -206,13 +219,17 @@ fun WorldScreen(
                 } else {
                     // Podium Section (White background)
                     item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color.White)
-                                .padding(top = 8.dp, bottom = 0.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        ScreenEnterMotion(
+                            style = EntranceStyle.PODIUM_RISE,
+                            triggerKey = currentPeriod
                         ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color.White)
+                                    .padding(top = 8.dp, bottom = 0.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                             // 3 PODIUM TOWERS STANDING ON THE BASELINE
                             Row(
                                 modifier = Modifier
@@ -650,6 +667,7 @@ fun WorldScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -659,14 +677,20 @@ fun WorldScreen(
                 }
 
                 // ================= 3. RANKS 4 TO 100 LIST =================
-                items(listUsers, key = { it.rank }) { user ->
-                    LeaderboardRowItem(
-                        user = user,
-                        onClick = {
-                            val targetId = user.uid.ifBlank { user.name }
-                            if (onOpenProfile != null) onOpenProfile(targetId) else selectedUserProfile = user
-                        }
-                    )
+                itemsIndexed(listUsers, key = { _, user -> user.rank }) { idx, user ->
+                    StaggeredEntrance(
+                        index = idx,
+                        style = EntranceStyle.PODIUM_RISE,
+                        triggerKey = "${currentPeriod}_${user.rank}"
+                    ) {
+                        LeaderboardRowItem(
+                            user = user,
+                            onClick = {
+                                val targetId = user.uid.ifBlank { user.name }
+                                if (onOpenProfile != null) onOpenProfile(targetId) else selectedUserProfile = user
+                            }
+                        )
+                    }
                 }
             }
 
@@ -783,7 +807,7 @@ fun WorldScreen(
                 onNavigateToChat?.invoke(user.uid.ifBlank { user.name })
             },
             onSendRequest = {
-                repository.sendMessageRequest(user.uid.ifBlank { "user_${user.rank}" }, "Hey ${user.name}, let's study together! 🎯")
+                repository.sendMessageRequest(user.uid.ifBlank { "user_${user.rank}" }, "Hey ${user.name}, let's prepare together!")
                 selectedUserProfile = null
             }
         )

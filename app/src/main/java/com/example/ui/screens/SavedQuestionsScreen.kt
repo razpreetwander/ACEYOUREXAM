@@ -4,7 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -138,13 +138,19 @@ fun SavedQuestionsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 20.dp)
                 ) {
-                    items(filtered, key = { it.id }) { item ->
-                        SavedQuestionVaultCard(
-                            item = item,
-                            onRemove = {
-                                SavedQuestionsManager.toggleSave(context, item)
-                            }
-                        )
+                    itemsIndexed(filtered, key = { _, item -> item.id }) { idx, item ->
+                        com.example.ui.components.StaggeredEntrance(
+                            index = idx,
+                            style = com.example.ui.components.EntranceStyle.SLIDE_END,
+                            triggerKey = item.id
+                        ) {
+                            SavedQuestionVaultCard(
+                                item = item,
+                                onRemove = {
+                                    SavedQuestionsManager.toggleSave(context, item)
+                                }
+                            )
+                        }
                     }
                 }
             }

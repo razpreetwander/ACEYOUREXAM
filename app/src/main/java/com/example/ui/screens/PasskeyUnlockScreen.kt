@@ -214,23 +214,27 @@ fun PasskeyUnlockScreen(
                 listOf("DEL", "0", "OK")
             )
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+            com.example.ui.components.ScreenEnterMotion(
+                style = com.example.ui.components.EntranceStyle.SLIDE_END
             ) {
-                keypadRows.forEach { row ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        row.forEach { key ->
-                            Tactile3DKeypadButton(
-                                text = key,
-                                modifier = Modifier.weight(1f),
-                                isOk = (key == "OK"),
-                                isDel = (key == "DEL"),
-                                onClick = { handleDigitInput(key) }
-                            )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    keypadRows.forEach { row ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            row.forEach { key ->
+                                Tactile3DKeypadButton(
+                                    text = key,
+                                    modifier = Modifier.weight(1f),
+                                    isOk = (key == "OK"),
+                                    isDel = (key == "DEL"),
+                                    onClick = { handleDigitInput(key) }
+                                )
+                            }
                         }
                     }
                 }
@@ -272,8 +276,9 @@ fun PasskeyUnlockScreen(
             var resetErr by remember { mutableStateOf<String?>(null) }
             AlertDialog(
                 onDismissRequest = { showResetDialog = false },
+                containerColor = Color.White,
                 title = {
-                    Text("Reset 6-Digit Passkey 🔐", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = Color(0xFF0F4739))
+                    Text("Reset 6-Digit Passkey", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color(0xFF0F4739))
                 },
                 text = {
                     Column {

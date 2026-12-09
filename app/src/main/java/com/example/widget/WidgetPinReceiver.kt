@@ -11,7 +11,7 @@ class WidgetPinReceiver : BroadcastReceiver() {
             val providerName = intent.getStringExtra("provider_name") ?: "Widget"
             Toast.makeText(
                 context,
-                "🎉 $providerName added to Home Screen!",
+                "$providerName added to Home Screen",
                 Toast.LENGTH_SHORT
             ).show()
             WidgetHelper.updateAllWidgets(context)

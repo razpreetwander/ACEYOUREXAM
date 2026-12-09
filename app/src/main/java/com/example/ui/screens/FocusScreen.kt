@@ -111,8 +111,8 @@ fun FocusScreen(
                 repository.claimDailyStreak()
                 NotificationHelper.sendNotification(
                     context,
-                    "🎉 Study Session Complete!",
-                    "Your $selectedSubject session completed while in background! Streak preserved!"
+                    "Study Session Complete",
+                    "Your $selectedSubject focus session finished and your streak was updated."
                 )
             }
         }
@@ -281,9 +281,9 @@ fun FocusScreen(
             .background(Color.White)
             .navigationBarsPadding()
     ) {
-        // Living Undulating Water Wave Background (hilta hua pani)
-        val waterTransition = rememberInfiniteTransition(label = "water_wave")
-        val wavePhase by waterTransition.animateFloat(
+        // Living Undulating Water Wave Background — animate continuously ONLY while timer is running
+        val waterTransition = if (isRunning) rememberInfiniteTransition(label = "water_wave") else null
+        val wavePhase by (waterTransition?.animateFloat(
             initialValue = 0f,
             targetValue = (2f * Math.PI.toFloat()),
             animationSpec = infiniteRepeatable(
@@ -291,8 +291,8 @@ fun FocusScreen(
                 repeatMode = RepeatMode.Restart
             ),
             label = "wave_phase"
-        )
-        val waveBobbing by waterTransition.animateFloat(
+        ) ?: remember { mutableFloatStateOf(0.8f) })
+        val waveBobbing by (waterTransition?.animateFloat(
             initialValue = -6f,
             targetValue = 6f,
             animationSpec = infiniteRepeatable(
@@ -300,7 +300,7 @@ fun FocusScreen(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "wave_bob"
-        )
+        ) ?: remember { mutableFloatStateOf(0f) })
 
         Canvas(
             modifier = Modifier
@@ -377,13 +377,16 @@ fun FocusScreen(
             )
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        com.example.ui.components.ScreenEnterMotion(
+            style = com.example.ui.components.EntranceStyle.RISE_UP
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             // ================= 2. SUBHEADER: Interactive Subject Selector Pill =================
             Box(
                 modifier = Modifier
@@ -756,7 +759,7 @@ fun FocusScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = if (isAmbientActive) "🎵 Playing" else "Ambient",
+                        text = if (isAmbientActive) "Playing" else "Ambient",
                         fontSize = 13.sp,
                         color = Color(0xFF0F4739),
                         fontWeight = FontWeight.SemiBold
@@ -963,7 +966,13 @@ fun FocusScreen(
                                     val isTestSubj = subj.equals("Test", ignoreCase = true)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (isTestSubj) {
-                                            Text(text = "📝 ", fontSize = 12.sp)
+                                            Icon(
+                                                imageVector = Icons.Default.Quiz,
+                                                contentDescription = null,
+                                                tint = Color(0xFF0F4739),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
                                         }
                                         Text(
                                             text = if (isTestSubj) "Test" else subj,
@@ -987,6 +996,7 @@ fun FocusScreen(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+        }
         }
 
         // ================= AMBIENT SOUND & FIREBASE MUSIC DIALOG =================
@@ -1187,7 +1197,7 @@ fun FocusScreen(
                                 }
                             }
 
-                            items(ambientTracks) { track ->
+                            items(ambientTracks, key = { it.first }) { track ->
                                 val isSelected = isAmbientActive && selectedAmbient == track.first
                                 Surface(
                                     modifier = Modifier
@@ -1310,7 +1320,7 @@ fun FocusScreen(
                                 )
                             }
 
-                            items(availableSubjects) { subj ->
+                            items(availableSubjects, key = { it }) { subj ->
                                 val isSelected = selectedSubject == subj
                                 Surface(
                                     modifier = Modifier

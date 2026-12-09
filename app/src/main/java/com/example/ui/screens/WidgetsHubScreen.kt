@@ -83,7 +83,7 @@ fun WidgetsHubScreen(
             isWideAdded = WidgetHelper.isWidgetAdded(context, DinoWideStreakWidgetProvider::class.java)
             isSquareAdded = WidgetHelper.isWidgetAdded(context, DinoSquareStreakWidgetProvider::class.java)
             if (countAfter > countBefore) {
-                Toast.makeText(context, "🎉 Widget added to your Home Screen!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Widget added to your Home Screen.", Toast.LENGTH_SHORT).show()
             } else if (countAfter == 0) {
                 // If the launcher silently ignored requestPinAppWidget (common on Xiaomi/Vivo/Oppo/Realme),
                 // show the 1-tap permission & manual setup helper dialog so the user is never stuck.
@@ -142,22 +142,25 @@ fun WidgetsHubScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        com.example.ui.components.ScreenEnterMotion(
+            style = com.example.ui.components.EntranceStyle.ZOOM_POP
         ) {
-            Text(
-                text = "Tap 'Add to Home Screen' to place Dino on your phone screen.",
-                fontSize = 13.sp,
-                color = Color(0xFF64748B),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Tap 'Add to Home Screen' to place Dino on your phone screen.",
+                    fontSize = 13.sp,
+                    color = Color(0xFF64748B),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-            Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
             // ==========================================
             // WIDGET 1: Rex Astronaut Streak (Wide 4x2)
@@ -269,7 +272,7 @@ fun WidgetsHubScreen(
                                 color = Color(0x33FFFFFF)
                             ) {
                                 Text(
-                                    text = "🔥 $userGoal • Tap to study",
+                                    text = "$userGoal • Tap to study",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
@@ -290,7 +293,7 @@ fun WidgetsHubScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Tactile3DButton(
-                text = if (isWideAdded) "✅ Added • Add Another" else "⚡ Add to Home Screen",
+                text = if (isWideAdded) "Added • Add Another" else "Add to Home Screen",
                 onClick = {
                     handlePinWidget(DinoWideStreakWidgetProvider::class.java)
                 },
@@ -312,8 +315,7 @@ fun WidgetsHubScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "2. Desert Fossil Streak (Square)",
-                    fontFamily = MinecraftFontFamily,
+                    text = "2. Desert Streak Widget (Square)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = AceTextDark
@@ -387,7 +389,6 @@ fun WidgetsHubScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "$userStreak Days",
-                                    fontFamily = MinecraftFontFamily,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
@@ -395,9 +396,9 @@ fun WidgetsHubScreen(
                             }
 
                             Text(
-                                text = "Mama, help",
+                                text = "Keep it going",
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFE8F5E9),
                                 modifier = Modifier.padding(start = 2.dp, top = 2.dp)
                             )
@@ -419,7 +420,7 @@ fun WidgetsHubScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Tactile3DButton(
-                text = if (isSquareAdded) "✅ Added • Add Another" else "⚡ Add to Home Screen",
+                text = if (isSquareAdded) "Added • Add Another" else "Add to Home Screen",
                 onClick = {
                     handlePinWidget(DinoSquareStreakWidgetProvider::class.java)
                 },
@@ -468,7 +469,8 @@ fun WidgetsHubScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(24.dp))
+            }
         }
     }
 

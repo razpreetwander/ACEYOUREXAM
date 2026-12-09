@@ -159,7 +159,7 @@ fun DuolingoStreakModalDialog(
 
                             IconButton(
                                 onClick = {
-                                    Toast.makeText(context, "Sharing your $streakCount-day streak! 🔥", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Sharing your $streakCount-day streak", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.size(36.dp)
                             ) {
@@ -172,7 +172,7 @@ fun DuolingoStreakModalDialog(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
                         // Streak Count + Stylized Flame Row
                         Row(
@@ -185,14 +185,14 @@ fun DuolingoStreakModalDialog(
                             Column {
                                 Text(
                                     text = "$streakCount",
-                                    fontSize = 58.sp,
+                                    fontSize = 54.sp,
                                     fontWeight = FontWeight.Black,
                                     color = Color.White,
-                                    lineHeight = 58.sp
+                                    lineHeight = 54.sp
                                 )
                                 Text(
-                                    text = "day streak!",
-                                    fontSize = 22.sp,
+                                    text = if (streakCount == 1) "day streak" else "days streak",
+                                    fontSize = 21.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
@@ -208,10 +208,15 @@ fun DuolingoStreakModalDialog(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("🏆", fontSize = 12.sp)
+                                            Icon(
+                                                imageVector = Icons.Default.EmojiEvents,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "Previous Best: $highestStreak Days",
+                                                text = "Best: $highestStreak ${if (highestStreak == 1) "Day" else "Days"}",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color.White
@@ -224,7 +229,7 @@ fun DuolingoStreakModalDialog(
                             // Stylized Flame with White Outline (Tappable for Celebration Animation)
                             Box(
                                 modifier = Modifier
-                                    .size(110.dp)
+                                    .size(102.dp)
                                     .clickable { showFlipCelebration = true },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -232,11 +237,11 @@ fun DuolingoStreakModalDialog(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
 
                         // White Rounded Card inside Orange Header
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = Color.White,
                             shadowElevation = 4.dp,
                             modifier = Modifier.fillMaxWidth()
@@ -244,27 +249,26 @@ fun DuolingoStreakModalDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 // Calendar with Flame Horns Icon
-                                CalendarFlameIcon(modifier = Modifier.size(44.dp))
+                                CalendarFlameIcon(modifier = Modifier.size(40.dp))
 
-                                Spacer(modifier = Modifier.width(14.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "2 Weekly Rest Days Allowed",
-                                        fontSize = 13.sp,
+                                        text = "2 Weekly Rest Days",
+                                        fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF1E293B)
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "Up to 2 off days allowed per week without breaking streak. Streak only resets on 3 consecutive absent days!",
-                                        fontSize = 11.5.sp,
-                                        color = Color(0xFF64748B),
-                                        lineHeight = 15.sp
+                                        text = "Resets only after 3 consecutive absent days.",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF64748B)
                                     )
                                 }
                             }
@@ -289,7 +293,7 @@ fun DuolingoStreakModalDialog(
                                     Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = Color.White)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "CLAIM TODAY (+1 DAY STREAK)",
+                                        text = "Claim Today (+1 Day)",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
                                         color = Color.White
@@ -300,13 +304,13 @@ fun DuolingoStreakModalDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // ================= 2. STREAK STATS SUMMARY (CURRENT, RECORD, TOTAL) =================
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Current Streak
@@ -321,10 +325,15 @@ fun DuolingoStreakModalDialog(
                             modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("🔥", fontSize = 20.sp)
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Icon(
+                                imageVector = Icons.Default.LocalFireDepartment,
+                                contentDescription = "Current Streak",
+                                tint = Color(0xFFEA580C),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "$streakCount Days",
+                                text = "$streakCount ${if (streakCount == 1) "Day" else "Days"}",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color(0xFFD97706)
@@ -338,7 +347,7 @@ fun DuolingoStreakModalDialog(
                         }
                     }
 
-                    // Previous / All-Time Best Record (e.g. 100 days!)
+                    // Previous / All-Time Best Record
                     Surface(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(16.dp),
@@ -350,10 +359,15 @@ fun DuolingoStreakModalDialog(
                             modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("🏆", fontSize = 20.sp)
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Icon(
+                                imageVector = Icons.Default.EmojiEvents,
+                                contentDescription = "Best Record",
+                                tint = Color(0xFFDC2626),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "$highestStreak Days",
+                                text = "$highestStreak ${if (highestStreak == 1) "Day" else "Days"}",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color(0xFFDC2626)
@@ -379,10 +393,15 @@ fun DuolingoStreakModalDialog(
                             modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("📅", fontSize = 20.sp)
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Icon(
+                                imageVector = Icons.Default.CalendarMonth,
+                                contentDescription = "Total Active",
+                                tint = Color(0xFF16A34A),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "${streakDates.size} Days",
+                                text = "${streakDates.size} ${if (streakDates.size == 1) "Day" else "Days"}",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color(0xFF16A34A)
@@ -420,13 +439,24 @@ fun DuolingoStreakModalDialog(
                                 shape = RoundedCornerShape(10.dp),
                                 color = Color(0xFFFEF3C7)
                             ) {
-                                Text(
-                                    text = "Record: $highestStreak d 🏆",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFB45309),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.EmojiEvents,
+                                        contentDescription = null,
+                                        tint = Color(0xFFB45309),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Best: $highestStreak d",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB45309)
+                                    )
+                                }
                             }
                         }
                     }
@@ -444,7 +474,7 @@ fun DuolingoStreakModalDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp)
+                                .padding(14.dp)
                         ) {
                             // Month & Year Navigation Header with Year skip (« / ») and Month skip (‹ / ›)
                             Row(
@@ -544,13 +574,24 @@ fun DuolingoStreakModalDialog(
                                         displayedCalendar = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1) }
                                     }
                                 ) {
-                                    Text(
-                                        text = "📅 This Month",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF334155),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Today,
+                                            contentDescription = null,
+                                            tint = Color(0xFF334155),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "This Month",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF334155)
+                                        )
+                                    }
                                 }
 
                                 // Jump to Previous Year
@@ -566,13 +607,24 @@ fun DuolingoStreakModalDialog(
                                         displayedCalendar = past
                                     }
                                 ) {
-                                    Text(
-                                        text = "⏪ Year $prevYearVal",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF475569),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FastRewind,
+                                            contentDescription = null,
+                                            tint = Color(0xFF475569),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "$prevYearVal",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF475569)
+                                        )
+                                    }
                                 }
 
                                 // Jump to Past Peak Streak Period
@@ -596,13 +648,24 @@ fun DuolingoStreakModalDialog(
                                             } catch (_: Exception) {}
                                         }
                                     ) {
-                                        Text(
-                                            text = "🏆 Peak ($highestStreak d)",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFB45309),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.EmojiEvents,
+                                                contentDescription = null,
+                                                tint = Color(0xFFB45309),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Peak (${highestStreak}d)",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFB45309)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -822,9 +885,9 @@ fun DuolingoStreakModalDialog(
                                                 Text("Streak Status", fontSize = 11.sp, color = Color(0xFF64748B))
                                                 Text(
                                                     text = when {
-                                                        isStreakDay -> if (highestStreak > 1) "🔥 Active (+1) • Part of $highestStreak-d Record" else "🔥 Active (+1)"
-                                                        isRestDay -> "🛡️ Rest Grace"
-                                                        else -> "⏳ Inactive"
+                                                        isStreakDay -> if (highestStreak > 1) "Active (+1) • $highestStreak-d Record" else "Active (+1)"
+                                                        isRestDay -> "Rest Grace"
+                                                        else -> "Inactive"
                                                     },
                                                     fontSize = 14.sp,
                                                     fontWeight = FontWeight.Bold,
@@ -842,7 +905,7 @@ fun DuolingoStreakModalDialog(
 
                                     // Personal Study Note Editor for this day
                                     Text(
-                                        text = "Personal Study Note / Diary for $dStr:",
+                                        text = "Study Note for $dStr",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color(0xFF334155)
@@ -856,7 +919,7 @@ fun DuolingoStreakModalDialog(
                                             noteInputText = it
                                             noteSavedFeedback = false
                                         },
-                                        placeholder = { Text("What topics did you revise today? Any targets for tomorrow?", fontSize = 12.sp) },
+                                        placeholder = { Text("Add topics revised or goals...", fontSize = 12.sp) },
                                         modifier = Modifier.fillMaxWidth(),
                                         minLines = 3,
                                         maxLines = 5,
@@ -882,31 +945,31 @@ fun DuolingoStreakModalDialog(
                                                 val nowRest = repository.toggleRestDay(dStr)
                                                 Toast.makeText(
                                                     context,
-                                                    if (nowRest) "Marked as Grace Rest Day (Streak preserved) 🛡️" else "Rest day removed",
+                                                    if (nowRest) "Marked as Grace Rest Day" else "Rest day removed",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             }
                                         ) {
                                             Text(
-                                                text = if (isRestDay) "Remove Grace Rest Day" else "Mark as Rest Day (2/wk)",
+                                                text = if (isRestDay) "Remove Rest Day" else "Mark Rest Day (2/wk)",
                                                 fontSize = 12.sp,
                                                 color = Color(0xFF0284C7),
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                         }
 
-                                        // Save Note to Cloud Button
+                                        // Save Note Button
                                         Button(
                                             onClick = {
                                                 repository.saveDailyNote(dStr, noteInputText)
                                                 noteSavedFeedback = true
-                                                Toast.makeText(context, "Note saved to Cloud! ☁️", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Note saved", Toast.LENGTH_SHORT).show()
                                             },
                                             shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
                                         ) {
                                             Text(
-                                                text = if (noteSavedFeedback) "Saved ✓" else "Save Note",
+                                                text = if (noteSavedFeedback) "Saved" else "Save Note",
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 13.sp,
                                                 color = Color.White
@@ -1106,7 +1169,7 @@ fun StreakCelebrationModal(
                         .height(50.dp)
                 ) {
                     Text(
-                        text = if (animatedDay >= targetDay) "CLAIM STREAK & VIEW CALENDAR" else "KEEP BURNING 🔥",
+                        text = if (animatedDay >= targetDay) "View Calendar" else "Keep Going",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         color = Color.White

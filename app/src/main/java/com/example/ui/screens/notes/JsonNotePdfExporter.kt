@@ -151,7 +151,7 @@ object JsonNotePdfExporter {
                     drawWrapped("•  $b", bodyPaint, xOffset = MARGIN_H + 6f, maxWidth = CONTENT_WIDTH - 6)
                 }
                 for (kp in sec.keyPoints) {
-                    drawWrapped("★  $kp", boldBodyPaint, xOffset = MARGIN_H + 6f, maxWidth = CONTENT_WIDTH - 6)
+                    drawWrapped("•  $kp", boldBodyPaint, xOffset = MARGIN_H + 6f, maxWidth = CONTENT_WIDTH - 6)
                 }
                 for (row in sec.formulasOrTables) {
                     val rowText = "${row.label}:  ${row.value}"

@@ -157,17 +157,18 @@ fun UserProfileScreen(
         if (uri != null) {
             selectedWallpaper = uri.toString()
             showWallpaperPicker = false
-            Toast.makeText(context, "Custom Gallery Wallpaper applied! 🖼️", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Custom gallery wallpaper applied.", Toast.LENGTH_SHORT).show()
         }
     }
 
     if (showWallpaperPicker) {
         AlertDialog(
             onDismissRequest = { showWallpaperPicker = false },
-            title = { Text("Choose Profile Background Theme", fontWeight = FontWeight.Bold) },
+            containerColor = Color.White,
+            title = { Text("Choose Profile Background", fontWeight = FontWeight.Bold, color = AceTextDark) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Select a background theme or upload from gallery:", fontSize = 13.sp, color = Color(0xFF64748B))
+                    Text("Select a background theme or pick an image:", fontSize = 13.sp, color = Color(0xFF64748B))
                     Spacer(modifier = Modifier.height(4.dp))
 
                     // Gallery Option
@@ -187,7 +188,7 @@ fun UserProfileScreen(
                         ) {
                             Icon(Icons.Outlined.Image, contentDescription = null, tint = AceGreen)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text("🖼️ Select from Device Gallery", fontWeight = FontWeight.Bold, color = Color(0xFF0F4739))
+                            Text("Select from Device Gallery", fontWeight = FontWeight.Bold, color = Color(0xFF0F4739))
                         }
                     }
 
@@ -353,11 +354,16 @@ fun UserProfileScreen(
                 .padding(padding)
                 .background(Color.White)
         ) {
-            item {
-                Spacer(modifier = Modifier.height(14.dp))
+            item(key = "user_profile_hero_${user.id}") {
+                com.example.ui.components.ScreenEnterMotion(
+                    style = com.example.ui.components.EntranceStyle.ZOOM_POP,
+                    triggerKey = user.id
+                ) {
+                    Column {
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                // ================= 1. PROFILE HEADER ROW (Avatar Left + Handle & Stats Right) =================
-                Row(
+                        // ================= 1. PROFILE HEADER ROW (Avatar Left + Handle & Stats Right) =================
+                        Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 22.dp),
@@ -490,6 +496,8 @@ fun UserProfileScreen(
                         }
                     }
                 }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -548,7 +556,7 @@ fun UserProfileScreen(
                     } else {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Preparing for ${user.targetExam.ifBlank { "Competitive Exams" }} 📚",
+                            text = "Preparing for ${user.targetExam.ifBlank { "Competitive Exams" }}",
                             fontSize = 13.sp,
                             color = Color(0xFF64748B)
                         )
@@ -868,7 +876,7 @@ fun UserProfileScreen(
                     }
                     IconButton(onClick = {
                         likedActivity = !likedActivity
-                        Toast.makeText(context, "Liked ${user.name}'s activity! 👍", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Liked ${user.name}'s activity", Toast.LENGTH_SHORT).show()
                     }) {
                         Icon(
                             imageVector = Icons.Outlined.ThumbUp,
@@ -879,7 +887,7 @@ fun UserProfileScreen(
                     }
                     IconButton(onClick = {
                         starredActivity = !starredActivity
-                        Toast.makeText(context, "Starred ${user.name}'s activity! ⭐", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Starred ${user.name}'s activity", Toast.LENGTH_SHORT).show()
                     }) {
                         Icon(
                             imageVector = Icons.Outlined.StarOutline,
@@ -890,7 +898,7 @@ fun UserProfileScreen(
                     }
                     IconButton(onClick = {
                         lovedActivity = !lovedActivity
-                        Toast.makeText(context, "Sent ❤️ to ${user.name}!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Sent support to ${user.name}", Toast.LENGTH_SHORT).show()
                     }) {
                         Icon(
                             imageVector = Icons.Outlined.FavoriteBorder,

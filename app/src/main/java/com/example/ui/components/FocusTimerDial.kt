@@ -312,7 +312,12 @@ fun FocusTimerDial(
                         .background(Color.White),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("🎵", fontSize = 22.sp)
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = "Ambient Sound",
+                        tint = AceCyan,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text("Ambient", fontSize = 12.sp, color = AceCyan, fontWeight = FontWeight.SemiBold)
@@ -385,21 +390,22 @@ fun FocusTimerDial(
     if (showAmbientDialog) {
         AlertDialog(
             onDismissRequest = { showAmbientDialog = false },
+            containerColor = Color.White,
             title = {
                 Text(
                     "Study Ambient Sound",
-                    fontFamily = MinecraftFontFamily,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = AceTextDark
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
-                        "🌧️ Gentle Rain",
-                        "☕ Cozy Library Cafe",
-                        "🌲 Prehistoric Forest",
-                        "🎧 Lo-Fi Study Beats",
-                        "🌊 White Noise Waterfall"
+                        "Gentle Rain",
+                        "Library Cafe",
+                        "Quiet Forest",
+                        "Lo-Fi Beats",
+                        "Soft Waterfall"
                     ).forEach { sound ->
                         Surface(
                             modifier = Modifier

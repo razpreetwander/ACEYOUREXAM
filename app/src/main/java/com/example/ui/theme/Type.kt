@@ -2,117 +2,114 @@ package com.example.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import com.example.R
-
-// Pixel font family for optimal Minecraft style
-val MinecraftFontFamily = FontFamily(
-    Font(R.font.vt323, FontWeight.Normal)
-)
-
-// Title font family set to clean pixel bold
-val MinecraftTitleFontFamily = FontFamily(
-    Font(R.font.press_start_2p, FontWeight.Normal)
-)
+// Clean modern sans-serif typography across the entire app
+val MinecraftFontFamily = FontFamily.SansSerif
+val MinecraftTitleFontFamily = FontFamily.SansSerif
 
 val Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = MinecraftFontFamily,
-        fontWeight = FontWeight.Bold,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 28.sp,
-        letterSpacing = (-0.5).sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.4).sp,
         color = AceTextDark
     ),
     displayMedium = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
+        lineHeight = 30.sp,
         letterSpacing = (-0.25).sp,
         color = AceTextDark
     ),
     displaySmall = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
+        lineHeight = 26.sp,
         color = AceTextDark
     ),
     headlineLarge = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
+        lineHeight = 26.sp,
         color = AceTextDark
     ),
     headlineMedium = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
+        lineHeight = 24.sp,
         color = AceTextDark
     ),
     headlineSmall = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
+        lineHeight = 22.sp,
         color = AceTextDark
     ),
     titleLarge = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 17.sp,
+        lineHeight = 23.sp,
         color = AceTextDark
     ),
     titleMedium = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
+        lineHeight = 21.sp,
         color = AceTextDark
     ),
     titleSmall = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
+        lineHeight = 20.sp,
         color = AceTextDark
     ),
     bodyLarge = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
         color = AceTextDark
     ),
     bodyMedium = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp,
         color = AceTextDark
     ),
     bodySmall = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
         color = AceTextMuted
     ),
     labelLarge = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 13.sp,
         color = AceTextDark
     ),
     labelMedium = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         color = AceTextDark
     ),
     labelSmall = TextStyle(
-        fontFamily = MinecraftFontFamily,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        letterSpacing = 0.2.sp,
+        fontSize = 10.5.sp,
+        letterSpacing = 0.1.sp,
         color = AceTextMuted
     )
 )

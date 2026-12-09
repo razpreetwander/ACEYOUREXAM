@@ -212,7 +212,7 @@ fun FriendsScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Forum,
-                                contentDescription = "Coming Soon",
+                                contentDescription = "Study Chat",
                                 tint = Color(0xFF059669),
                                 modifier = Modifier.size(42.dp)
                             )
@@ -223,15 +223,15 @@ fun FriendsScreen(
 
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0xFFFEF3C7),
-                        border = BorderStroke(1.dp, Color(0xFFFDE68A))
+                        color = Color(0xFFECFDF5),
+                        border = BorderStroke(1.dp, Color(0xFFA7F3D0))
                     ) {
                         Text(
-                            text = "COMING SOON",
+                            text = "OFFLINE MODE",
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFFB45309),
-                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF047857),
+                            letterSpacing = 0.8.sp,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                         )
                     }
@@ -239,21 +239,21 @@ fun FriendsScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Text(
-                        text = "Student Chat & Study Community",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        text = "Student Study Chat",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
                         color = Color(0xFF0F172A),
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "We are upgrading the Student Chat & Peer Discussion system for an even faster and smoother study experience. This feature will be available soon!",
-                        fontSize = 14.sp,
+                        text = "Chat rooms pause automatically when offline chat sync is turned off.",
+                        fontSize = 13.5.sp,
                         color = Color(0xFF64748B),
                         textAlign = TextAlign.Center,
-                        lineHeight = 20.sp
+                        lineHeight = 19.sp
                     )
                 }
             }
@@ -432,7 +432,18 @@ fun FriendsScreen(
             .fillMaxSize()
             .background(Color(0xFFF8FAFC))
     ) {
-        if (activeUser != null) {
+        AnimatedContent(
+            targetState = activeUser,
+            transitionSpec = {
+                com.example.ui.components.AppRouteTransitions.folderDepthTransition(
+                    goingDeeper = targetState != null
+                )
+            },
+            contentKey = { it?.id },
+            label = "friends_chat_room_transition"
+        ) { targetActiveUser ->
+            if (targetActiveUser != null) {
+                val activeUser = targetActiveUser
             // Start live 1-on-1 Firestore message listener
             LaunchedEffect(activeUser.id) {
                 repository.startListeningToChatMessages(activeUser.id)
@@ -841,15 +852,15 @@ fun FriendsScreen(
                                                     notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                                 } else {
                                                     repository.setChatNotificationsEnabled(true)
-                                                    Toast.makeText(context, "Chat notifications turned ON 🔔", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Chat notifications turned ON", Toast.LENGTH_SHORT).show()
                                                 }
                                             } else {
                                                 repository.setChatNotificationsEnabled(true)
-                                                Toast.makeText(context, "Chat notifications turned ON 🔔", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Chat notifications turned ON", Toast.LENGTH_SHORT).show()
                                             }
                                         } else {
                                             repository.setChatNotificationsEnabled(false)
-                                            Toast.makeText(context, "Chat notifications turned OFF 🔕", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Chat notifications turned OFF", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     colors = SwitchDefaults.colors(
@@ -1054,14 +1065,14 @@ fun FriendsScreen(
                                     lineHeight = 18.sp
                                 )
                                 Text(
-                                    text = "🔒 Privacy First: Your contacts are accessed only locally on this device. They are NEVER uploaded to our servers, stored remotely, or shared with any third party.",
+                                    text = "Privacy First: Contacts are checked locally on your device and are never uploaded or shared.",
                                     fontSize = 11.5.sp,
                                     color = Color(0xFF0F4739),
                                     fontWeight = FontWeight.Medium,
                                     lineHeight = 16.sp
                                 )
                                 Text(
-                                    text = "💡 Completely Optional: You can decline and continue finding friends by searching their UID or username at any time.",
+                                    text = "Optional: You can skip this and still find peers by UID or username anytime.",
                                     fontSize = 11.5.sp,
                                     color = Color(0xFF64748B),
                                     lineHeight = 16.sp
@@ -1500,14 +1511,14 @@ fun FriendsScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(text = "🎯 Target Exam", fontSize = 12.5.sp, color = Color(0xFF64748B))
+                                            Text(text = "Target Exam", fontSize = 12.5.sp, color = Color(0xFF64748B))
                                             Text(text = user.targetExam, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AceTextDark)
                                         }
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(text = "📅 Joined Ace", fontSize = 12.5.sp, color = Color(0xFF64748B))
+                                            Text(text = "Joined Ace", fontSize = 12.5.sp, color = Color(0xFF64748B))
                                             val joinMonth = listOf("Jan 2026", "Feb 2026", "Dec 2025", "Nov 2025")[(Math.abs(user.id.hashCode()) % 4)]
                                             Text(text = joinMonth, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AceTextDark)
                                         }
@@ -1515,7 +1526,7 @@ fun FriendsScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(text = "🔥 Study Streak", fontSize = 12.5.sp, color = Color(0xFF64748B))
+                                            Text(text = "Study Streak", fontSize = 12.5.sp, color = Color(0xFF64748B))
                                             val streakDays = 5 + (Math.abs(user.id.hashCode()) % 25)
                                             Text(text = "$streakDays Days Active", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEA580C))
                                         }
@@ -1523,7 +1534,7 @@ fun FriendsScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(text = "⚡ Status", fontSize = 12.5.sp, color = Color(0xFF64748B))
+                                            Text(text = "Status", fontSize = 12.5.sp, color = Color(0xFF64748B))
                                             Text(text = user.lastSeen, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (user.isOnline) Color(0xFF16A34A) else Color(0xFF64748B))
                                         }
                                     }
@@ -1582,6 +1593,7 @@ fun FriendsScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -3196,7 +3208,7 @@ private fun DirectMessagingScreen(
                 }
             }
             onSendMessage(msgPayload, null, null)
-            Toast.makeText(context, "Voice note sent! 🎙️", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Voice note sent", Toast.LENGTH_SHORT).show()
         } else if (!send) {
             try { file?.delete() } catch (_: Exception) {}
         }
@@ -3269,7 +3281,7 @@ private fun DirectMessagingScreen(
                 "📷 [Photo Shared]\n$uri"
             }
             onSendMessage(payload, null, null)
-            Toast.makeText(context, "Photo shared! Tap photo anytime to open or save 📷", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Photo shared", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -3722,14 +3734,14 @@ private fun DirectMessagingScreen(
                     customQuickChips
                 } else {
                     listOf(
-                        "Daily Target done? 🎯",
-                        "Share mock score 📊",
-                        "Doubt in Maths? 📐",
-                        "Polity Quiz ready? 📚",
-                        "Let's focus 25m ⏱️"
+                        "Daily target done?",
+                        "Share mock score",
+                        "Doubt in Maths?",
+                        "Polity quiz ready?",
+                        "Let's focus 25m"
                     )
                 }
-                items(chips) { chip ->
+                items(chips, key = { it }) { chip ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = Color(0xFFF1F5F9),
@@ -4088,8 +4100,8 @@ private fun DirectMessagingScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Share Recent Test Score Card 📊",
-                            fontWeight = FontWeight.ExtraBold,
+                            text = "Share Recent Test Score Card",
+                            fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
                             color = Color(0xFF0F4739)
                         )
@@ -5379,7 +5391,10 @@ private fun SharedScoreCardSolutionsDialog(
                         )
                     }
 
-                    items(displayQuestions.size) { index ->
+                    items(
+                        count = displayQuestions.size,
+                        key = { index -> "${displayQuestions[index].id}_$index" }
+                    ) { index ->
                         val q = displayQuestions[index]
                         val recordedAns = userAnswersMap[q.id]
                             ?: userAnswersMap[q.baseId]
@@ -5493,14 +5508,14 @@ private fun SharedScoreCardSolutionsDialog(
                                         )
                                         if (isThisCorrect) {
                                             Text(
-                                                text = if (isThisUserSelected) "✓ Correct ($senderName)" else "✓ Correct Answer",
+                                                text = if (isThisUserSelected) "Correct ($senderName)" else "Correct Answer",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color(0xFF16A34A)
                                             )
                                         } else if (isThisUserSelected) {
                                             Text(
-                                                text = "✗ $senderName's Answer",
+                                                text = "$senderName's Answer",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color(0xFFDC2626)

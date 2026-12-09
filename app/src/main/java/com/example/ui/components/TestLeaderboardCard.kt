@@ -184,12 +184,6 @@ fun TestLeaderboardCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     topList.forEachIndexed { idx, entry ->
                         val rank = idx + 1
-                        val rankLabel = when (rank) {
-                            1 -> "🥇"
-                            2 -> "🥈"
-                            3 -> "🥉"
-                            else -> "#$rank"
-                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (entry.isCurrentUser) Color(0xFFECFDF5) else Color(0xFFF8FAFC),
@@ -210,22 +204,7 @@ fun TestLeaderboardCard(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (rank <= 3) Color(0xFFFEF3C7) else Color(0xFFE2E8F0)
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = rankLabel,
-                                            fontSize = if (rank <= 3) 14.sp else 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = AceTextDark
-                                        )
-                                    }
+                                    RankMedallionBadge(rank = rank)
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(

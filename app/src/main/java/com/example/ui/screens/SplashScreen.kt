@@ -74,30 +74,33 @@ fun SplashScreen(
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(24.dp)
+        com.example.ui.components.ScreenEnterMotion(
+            style = com.example.ui.components.EntranceStyle.ZOOM_POP
         ) {
-            // Authentic Opening PDF Page 1 Mascot
-            Image(
-                painter = painterResource(id = R.drawable.ic_opening_splash_dino),
-                contentDescription = "AceYourExam Splash Mascot",
-                modifier = Modifier.size(210.dp),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(24.dp)
+            ) {
+                // Authentic Opening PDF Page 1 Mascot
+                Image(
+                    painter = painterResource(id = R.drawable.ic_opening_splash_dino),
+                    contentDescription = "AceYourExam Splash Mascot",
+                    modifier = Modifier.size(210.dp),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                )
 
-            Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
-            Text(
-                text = "AceYourExam",
-                fontFamily = MinecraftFontFamily,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                color = AceTextDark
-            )
+                Text(
+                    text = "AceYourExam",
+                    fontFamily = MinecraftFontFamily,
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AceTextDark
+                )
 
-            Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
             Text(
                 text = "Educational Revaluation",
@@ -127,12 +130,13 @@ fun SplashScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Text(
-                text = if (targetProgress >= 0.95f) "Ready!" else "Syncing live folders & tests...",
-                fontFamily = MinecraftFontFamily,
-                fontSize = 12.sp,
-                color = Color(0xFF64748B)
-            )
+                Text(
+                    text = if (targetProgress >= 0.95f) "Ready!" else "Syncing live folders & tests...",
+                    fontFamily = MinecraftFontFamily,
+                    fontSize = 12.sp,
+                    color = Color(0xFF64748B)
+                )
+            }
         }
     }
 }

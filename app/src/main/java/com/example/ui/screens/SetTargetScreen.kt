@@ -4,6 +4,8 @@ import android.app.Activity
 import com.example.util.PlayBillingManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import com.example.ui.components.AppRouteTransitions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -245,11 +247,11 @@ fun SetTargetScreen(
                     ) {
                         Column {
                             Text(
-                                text = "YOUR LIVE DIAMOND WALLET",
+                                text = "WALLET BALANCE",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White.copy(alpha = 0.85f),
-                                letterSpacing = 1.sp
+                                letterSpacing = 0.8.sp
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -257,7 +259,6 @@ fun SetTargetScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "$userDiamonds",
-                                    fontFamily = MinecraftFontFamily,
                                     fontSize = 28.sp,
                                     fontWeight = FontWeight.Black,
                                     color = Color.White
@@ -277,19 +278,25 @@ fun SetTargetScreen(
                             color = Color.White.copy(alpha = 0.16f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
                         ) {
-                            Text(
-                                text = "💎 ${paymentConfig.baseDiamonds} = ₹${paymentConfig.baseRupees}",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CyanDiamondIcon(modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "${paymentConfig.baseDiamonds} = ₹${paymentConfig.baseRupees}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Celebratory Purchase Banner
+            // Purchase Success Banner
             if (lastPurchasedDiamondsBanner != null) {
                 Surface(
                     modifier = Modifier
@@ -313,7 +320,7 @@ fun SetTargetScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "🎉 Payment Successful! +$lastPurchasedDiamondsBanner 💎 Diamonds added to your wallet!",
+                            text = "Added +$lastPurchasedDiamondsBanner Diamonds to your wallet",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF166534)
@@ -322,8 +329,7 @@ fun SetTargetScreen(
                 }
             }
 
-            // ================= 2. TWO PROMINENT TABS =================
-            // Tab 1: 💎 Buy Diamonds (Instant) | Tab 2: ⏱️ Study Timer (Earn Free 💎)
+            // ================= 2. TWO CLEAN TABS =================
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -338,7 +344,7 @@ fun SetTargetScreen(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Tab 0: 💎 Buy Diamonds (Instant)
+                    // Tab 0: Buy Diamonds
                     val isBuySelected = activeTab == 0
                     Surface(
                         modifier = Modifier
@@ -358,8 +364,8 @@ fun SetTargetScreen(
                             CyanDiamondIcon(modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Buy Diamonds (Instant)",
-                                fontSize = 12.sp,
+                                text = "Buy Diamonds",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isBuySelected) blueDeep else Color(0xFF475569),
                                 maxLines = 1
@@ -367,7 +373,7 @@ fun SetTargetScreen(
                         }
                     }
 
-                    // Tab 1: ⏱️ Study Timer (Free 💎)
+                    // Tab 1: Study Timer
                     val isTimerSelected = activeTab == 1
                     Surface(
                         modifier = Modifier
@@ -390,10 +396,10 @@ fun SetTargetScreen(
                                 tint = if (isTimerSelected) orangeDeep else Color(0xFF475569),
                                 modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Study Timer (Free 💎)",
-                                fontSize = 12.sp,
+                                text = "Study Timer",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isTimerSelected) orangeDeep else Color(0xFF475569),
                                 maxLines = 1
@@ -403,8 +409,14 @@ fun SetTargetScreen(
                 }
             }
 
-            if (activeTab == 0) {
-                // ================= TAB 1: 💎 INSTANT BUY DIAMONDS (PURCHASE PLANS FROM ADMINX) =================
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    AppRouteTransitions.tabTransition(initialState, targetState)
+                },
+                label = "set_target_tab_transition"
+            ) { tab ->
+                if (tab == 0) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -416,13 +428,13 @@ fun SetTargetScreen(
                     ) {
                         Column {
                             Text(
-                                text = "💎 Instant Buy Diamonds",
+                                text = "Diamond Packs",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = AceTextDark
                             )
                             Text(
-                                text = "Unlock any Locked Folder or Mock Test instantly",
+                                text = "Unlock paid tests & series",
                                 fontSize = 12.sp,
                                 color = Color(0xFF64748B)
                             )
@@ -433,7 +445,7 @@ fun SetTargetScreen(
                             border = BorderStroke(1.dp, Color(0xFF7DD3FC))
                         ) {
                             Text(
-                                text = "Google Pay / UPI",
+                                text = "Google Play",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = blueDeep,
@@ -537,7 +549,7 @@ fun SetTargetScreen(
                                             }
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
-                                                text = "💎 ${pack.diamonds} Diamonds",
+                                                text = "${pack.diamonds} Diamonds",
                                                 fontSize = 17.sp,
                                                 fontWeight = FontWeight.Black,
                                                 color = AceTextDark
@@ -571,7 +583,7 @@ fun SetTargetScreen(
 
                     // Prominent 3D Buy Now Button via Google Play (In-App Billing)
                     Tactile3DButton(
-                        text = "Buy Now • Pay ₹${selectedPack.priceInr} (Google Play)",
+                        text = "Buy ${selectedPack.diamonds} Diamonds • ₹${selectedPack.priceInr}",
                         onClick = {
                             val act = context as? Activity
                             if (act != null) {
@@ -628,13 +640,13 @@ fun SetTargetScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "⏱️ Earn Free Diamonds with Study Timer",
+                                        text = "Earn Free Diamonds via Study Timer",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFF9A3412)
                                     )
                                     Text(
-                                        text = "Today's active study: $liveStudiedFormatted / $dailyStudyTargetMinutes min (+$diamondReward 💎)",
+                                        text = "Today: $liveStudiedFormatted / $dailyStudyTargetMinutes min (+$diamondReward Diamonds)",
                                         fontSize = 11.5.sp,
                                         color = Color(0xFFC2410C)
                                     )
@@ -884,9 +896,9 @@ fun SetTargetScreen(
                             val nextRoundTarget = (completedRounds + 1) * safeSel
                             Text(
                                 text = if (completedRounds > 0) {
-                                    "✅ $completedRounds Round(s) Done (+${completedRounds * diamondReward} 💎 earned!) • Active: $liveStudiedFormatted / $nextRoundTarget min (Next +$diamondReward 💎)"
+                                    "$completedRounds Round(s) Done (+${completedRounds * diamondReward} Diamonds) • $liveStudiedFormatted / $nextRoundTarget min"
                                 } else {
-                                    "⏱️ Today's active app time: $liveStudiedFormatted / $safeSel min (Continues after $safeSel min for 2x, 3x rewards!)"
+                                    "Active today: $liveStudiedFormatted / $safeSel min"
                                 },
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1054,6 +1066,7 @@ fun SetTargetScreen(
                         shadowColor = orangeShadow
                     )
                 }
+            }
             }
 
             Spacer(modifier = Modifier.height(20.dp))

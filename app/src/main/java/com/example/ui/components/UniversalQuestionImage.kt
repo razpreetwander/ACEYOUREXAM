@@ -308,7 +308,7 @@ fun UniversalQuestionImage(
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = "🎬 3D Clip / Video",
+                                text = "3D Clip / Video",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF38BDF8)
@@ -417,7 +417,7 @@ fun UniversalQuestionImage(
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = if (isGif) "✨ GIF • Zoom" else "Zoom",
+                                        text = if (isGif) "GIF • Zoom" else "Zoom",
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
@@ -573,8 +573,8 @@ fun PinchToZoomImageDialog(
                 ) {
                     Text(
                         text = when {
-                            isVideo -> "🎬 3D Clip Player"
-                            isGif -> "✨ Animated GIF • ${(scale * 100).toInt()}%"
+                            isVideo -> "3D Clip Player"
+                            isGif -> "Animated GIF • ${(scale * 100).toInt()}%"
                             else -> "Zoom: ${(scale * 100).toInt()}% • Pinch to zoom"
                         },
                         color = Color.White,

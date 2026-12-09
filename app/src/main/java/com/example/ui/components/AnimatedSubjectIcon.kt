@@ -27,37 +27,40 @@ import kotlin.math.*
 fun AnimatedSubjectIcon(
     iconType: String,
     modifier: Modifier = Modifier.size(38.dp),
-    sizeDp: Dp = 38.dp
+    sizeDp: Dp = 38.dp,
+    animateContinuously: Boolean = false
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "subject_icon")
-    
-    val rotAngle by infiniteTransition.animateFloat(
+    val infiniteTransition = if (animateContinuously) {
+        rememberInfiniteTransition(label = "subject_icon")
+    } else null
+
+    val rotAngle by (infiniteTransition?.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(5000, easing = LinearEasing), RepeatMode.Restart),
         label = "rotation"
-    )
-    
-    val pulse by infiniteTransition.animateFloat(
+    ) ?: remember { mutableFloatStateOf(0f) })
+
+    val pulse by (infiniteTransition?.animateFloat(
         initialValue = 0.94f,
         targetValue = 1.06f,
         animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse"
-    )
+    ) ?: remember { mutableFloatStateOf(1f) })
 
-    val bounceY by infiniteTransition.animateFloat(
+    val bounceY by (infiniteTransition?.animateFloat(
         initialValue = -2f,
         targetValue = 2f,
         animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "bounce"
-    )
+    ) ?: remember { mutableFloatStateOf(0f) })
 
-    val bubbleShift by infiniteTransition.animateFloat(
+    val bubbleShift by (infiniteTransition?.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
         label = "bubbles"
-    )
+    ) ?: remember { mutableFloatStateOf(0.35f) })
 
     val cleanType = iconType.trim().lowercase()
 

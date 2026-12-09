@@ -165,7 +165,7 @@ data class DirectChatUser(
     val name: String,
     val username: String,
     val targetExam: String,
-    val bio: String = "Active student preparing on AceYourExam 📚",
+    val bio: String = "Preparing on AceYourExam",
     val avatarColor: Long = 0xFF2563EB,
     val lastMessage: String,
     val lastMessageTime: String,
@@ -459,11 +459,11 @@ enum class ValidityPlan(
     val badgeLabel: String,
     val shortLabel: String
 ) {
-    ONE_MONTH("1_month", "1 Month", 1, "⚡ 1 Month", "1 Mo"),
-    THREE_MONTHS("3_months", "3 Months", 3, "🔥 3 Months", "3 Mo"),
-    SIX_MONTHS("6_months", "6 Months", 6, "⭐ 6 Months", "6 Mo"),
-    TWELVE_MONTHS("12_months", "12 Months (1 Year)", 12, "👑 12 Months", "12 Mo"),
-    LIFETIME("lifetime", "Lifetime Access", 0, "♾️ Lifetime", "Lifetime");
+    ONE_MONTH("1_month", "1 Month", 1, "1 Month", "1 Mo"),
+    THREE_MONTHS("3_months", "3 Months", 3, "3 Months", "3 Mo"),
+    SIX_MONTHS("6_months", "6 Months", 6, "6 Months", "6 Mo"),
+    TWELVE_MONTHS("12_months", "12 Months (1 Year)", 12, "12 Months", "12 Mo"),
+    LIFETIME("lifetime", "Lifetime Access", 0, "Lifetime", "Lifetime");
 
     fun calculateExpiryMillis(fromMillis: Long = System.currentTimeMillis()): Long {
         return if (durationMonths <= 0) 0L else fromMillis + durationMonths.toLong() * 30L * 24L * 60L * 60L * 1000L
@@ -519,9 +519,9 @@ fun formatDualPriceText(
     val showCash = mode != "DIAMOND_ONLY" && priceInr > 0
     val showDiamonds = mode != "CASH_ONLY" && diamondPrice > 0
     return when {
-        showCash && showDiamonds -> "₹$priceInr${separator}💎 $diamondPrice"
+        showCash && showDiamonds -> "₹$priceInr${separator}$diamondPrice Diamonds"
         showCash -> "₹$priceInr"
-        showDiamonds -> "💎 $diamondPrice"
+        showDiamonds -> "$diamondPrice Diamonds"
         else -> "Free"
     }
 }
@@ -535,10 +535,10 @@ fun formatDualLockBadge(
     val showCash = mode != "DIAMOND_ONLY" && priceInr > 0
     val showDiamonds = mode != "CASH_ONLY" && diamondPrice > 0
     return when {
-        showCash && showDiamonds -> "🔒 ₹$priceInr • 💎 $diamondPrice"
-        showCash -> "🔒 ₹$priceInr"
-        showDiamonds -> "🔒 💎 $diamondPrice"
-        else -> "🟢 FREE DEMO"
+        showCash && showDiamonds -> "₹$priceInr • $diamondPrice Dia"
+        showCash -> "₹$priceInr"
+        showDiamonds -> "$diamondPrice Diamonds"
+        else -> "FREE DEMO"
     }
 }
 
@@ -552,9 +552,9 @@ fun formatFolderLockOrDemoBadge(
     val pricePart = formatDualPriceText(priceInr, diamondPrice, paymentMode = paymentMode)
     return if (hasFreeDemo) {
         if (compact) {
-            "🟢 Free Demo • 🔒 $pricePart"
+            "Free Demo • $pricePart"
         } else {
-            "🟢 Free Demo Available • 🔒 Full Batch $pricePart"
+            "Free Demo • Full Batch $pricePart"
         }
     } else {
         formatDualLockBadge(priceInr, diamondPrice, paymentMode = paymentMode)
@@ -584,12 +584,12 @@ data class AppVersionControlState(
     val latestVersionName: String = "0.0.1",
     val forceUpdate: Boolean = false,
     val blockedVersions: List<String> = emptyList(),
-    val updateTitle: String = "New Update Available! 🚀",
-    val updateMessage: String = "AceYourExam ka naya version launch ho chuka hai! Naye features, security updates aur latest test series ke liye abhi app update karein.",
+    val updateTitle: String = "New Update Available",
+    val updateMessage: String = "A newer version of AceYourExam is available with updated tests, performance improvements, and stability fixes.",
     val whatsNew: List<String> = listOf(
-        "✨ New Exam Tests & Real-Time Folder Sync",
-        "💎 Improved Study Timer & Diamond Rewards",
-        "🔒 Enhanced Paid Test Security & Faster Performance"
+        "Updated exam tests and study material sync",
+        "Improved study timer and streak analytics",
+        "Faster performance and UI refinements"
     ),
     val updateUrl: String = "https://play.google.com/store/apps/details?id=com.xsuperme.aceyourexaam",
     val apkDirectUrl: String = ""

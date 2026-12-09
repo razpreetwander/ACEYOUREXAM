@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
+import com.example.ui.components.AppRouteTransitions
+import com.example.ui.components.EntranceStyle
+import com.example.ui.components.ScreenEnterMotion
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -125,7 +129,7 @@ fun LessonScreen(
                     rootPendingActionAfterUnlock = null
                     android.widget.Toast.makeText(
                         homeContext,
-                        "🎉 ${node.title} Full Batch is now Unlocked!",
+                        "${node.title} Full Batch unlocked!",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                     nextAction?.invoke()
@@ -148,7 +152,7 @@ fun LessonScreen(
                 rootPendingActionAfterUnlock = null
                 android.widget.Toast.makeText(
                     homeContext,
-                    "🎉 Payment Successful! ${node.title} Full Batch is now Unlocked!",
+                    "Payment successful! ${node.title} Full Batch unlocked.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
                 nextAction?.invoke()
@@ -174,7 +178,7 @@ fun LessonScreen(
                 showHomeDiamondStore = false
                 android.widget.Toast.makeText(
                     homeContext,
-                    "🎉 Payment Successful! +${pack.diamonds} 💎 Diamonds added to your wallet!",
+                    "Payment successful! +${pack.diamonds} Diamonds added.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }
@@ -320,9 +324,16 @@ fun LessonScreen(
         Spacer(modifier = Modifier.height(14.dp))
 
         // ================= 3. ACTIVE SECTION CONTENT =================
-        when (selectedGoalCategory) {
-            // ------------------ CATEGORY 1: GOVERNMENT & COMPETITIVE EXAMS ------------------
-            MainExamSection.COMPETITIVE -> {
+        AnimatedContent(
+            targetState = selectedGoalCategory,
+            transitionSpec = {
+                AppRouteTransitions.tabTransition(initialState.ordinal, targetState.ordinal)
+            },
+            label = "home_goal_category_transition"
+        ) { activeCategory ->
+            when (activeCategory) {
+                // ------------------ CATEGORY 1: GOVERNMENT & COMPETITIVE EXAMS ------------------
+                MainExamSection.COMPETITIVE -> {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -659,9 +670,9 @@ fun LessonScreen(
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF10B981))
                         ) {
                             Text(
-                                text = "✨ ACTIVE • JSON NOTES & QUIZZES",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                text = "NOTES & QUIZZES",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
                                 color = Color(0xFF065F46),
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )
@@ -680,7 +691,7 @@ fun LessonScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
-                            text = "Master Language, Typing Speed, AI Prompting, Digital Marketing, Music Production & Lyrics Writing with exportable PDF handbooks!",
+                            text = "Language, Typing Speed, AI Prompting, Digital Marketing, Music & Lyrics with PDF guides.",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF64748B),
@@ -748,9 +759,9 @@ fun LessonScreen(
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA855F7))
                         ) {
                             Text(
-                                text = "🎓 ACTIVE • TOP 500 EXAM PASS SETS",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                text = "TOP 500 EXAM SETS",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
                                 color = Color(0xFF7E22CE),
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )
@@ -818,14 +829,17 @@ fun LessonScreen(
                 }
             }
         }
+        }
 
         Spacer(modifier = Modifier.height(18.dp))
 
         // ================= 4. VIBRANT ORANGE DAILY STUDY TARGET CARD =================
-        DailyStudyTargetCard(
-            repository = repository,
-            onFeatureClick = onFeatureClick
-        )
+        ScreenEnterMotion(style = EntranceStyle.RISE_UP) {
+            DailyStudyTargetCard(
+                repository = repository,
+                onFeatureClick = onFeatureClick
+            )
+        }
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -844,23 +858,35 @@ fun LessonScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            FeatureActionCard(
-                title = "Paid Tests\n& Courses",
-                iconVector = Icons.Filled.MenuBook,
-                badgeText = "SERIES",
-                bgColor = Color(0xFFDC2626),
-                onClick = { onFeatureClick("courses") },
+            com.example.ui.components.StaggeredEntrance(
+                index = 0,
+                style = EntranceStyle.ZOOM_POP,
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                FeatureActionCard(
+                    title = "Paid Tests\n& Courses",
+                    iconVector = Icons.Filled.MenuBook,
+                    badgeText = "SERIES",
+                    bgColor = Color(0xFFDC2626),
+                    onClick = { onFeatureClick("courses") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
-            FeatureActionCard(
-                title = "Notice\nBoard",
-                iconVector = Icons.Filled.Campaign,
-                badgeText = "NEW",
-                bgColor = Color(0xFF0F4739),
-                onClick = { onFeatureClick("notice_board") },
+            com.example.ui.components.StaggeredEntrance(
+                index = 1,
+                style = EntranceStyle.ZOOM_POP,
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                FeatureActionCard(
+                    title = "Notice\nBoard",
+                    iconVector = Icons.Filled.Campaign,
+                    badgeText = "NEW",
+                    bgColor = Color(0xFF0F4739),
+                    onClick = { onFeatureClick("notice_board") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -870,35 +896,52 @@ fun LessonScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            FeatureActionCard(
-                title = "Attempted\nTests",
-                iconVector = Icons.Filled.Quiz,
-                badgeText = "STATS",
-                bgColor = Color(0xFF2563EB),
-                onClick = { onFeatureClick("attempted_tests") },
+            com.example.ui.components.StaggeredEntrance(
+                index = 2,
+                style = EntranceStyle.ZOOM_POP,
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                FeatureActionCard(
+                    title = "Attempted\nTests",
+                    iconVector = Icons.Filled.Quiz,
+                    badgeText = "STATS",
+                    bgColor = Color(0xFF2563EB),
+                    onClick = { onFeatureClick("attempted_tests") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
-            FeatureActionCard(
-                title = "Video\nSessions",
-                iconVector = Icons.Filled.PlayCircle,
-                badgeText = "LIVE",
-                bgColor = Color(0xFF0D9488),
-                onClick = { onFeatureClick("videos") },
+            com.example.ui.components.StaggeredEntrance(
+                index = 3,
+                style = EntranceStyle.ZOOM_POP,
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                FeatureActionCard(
+                    title = "Video\nSessions",
+                    iconVector = Icons.Filled.PlayCircle,
+                    badgeText = "LIVE",
+                    bgColor = Color(0xFF0D9488),
+                    onClick = { onFeatureClick("videos") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        FeatureActionCard(
-            title = "Saved Questions Vault",
-            iconVector = Icons.Filled.Bookmark,
-            badgeText = "VAULT",
-            bgColor = Color(0xFF7C3AED),
-            onClick = { onFeatureClick("saved_questions") },
-            modifier = Modifier.fillMaxWidth()
-        )
+        com.example.ui.components.StaggeredEntrance(
+            index = 4,
+            style = EntranceStyle.ZOOM_POP
+        ) {
+            FeatureActionCard(
+                title = "Saved Questions Vault",
+                iconVector = Icons.Filled.Bookmark,
+                badgeText = "VAULT",
+                bgColor = Color(0xFF7C3AED),
+                onClick = { onFeatureClick("saved_questions") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         Spacer(modifier = Modifier.height(30.dp))
 
@@ -1249,13 +1292,12 @@ fun ComingSoonCard(title: String) {
                 imageVector = Icons.Default.WorkspacePremium,
                 contentDescription = null,
                 tint = Color(0xFF0F4739),
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(44.dp)
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "$title Hub",
-                fontFamily = MinecraftFontFamily,
-                fontSize = 20.sp,
+                text = title,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 color = AceTextDark
             )
@@ -1265,16 +1307,16 @@ fun ComingSoonCard(title: String) {
                 color = Color(0xFFE8F5E9)
             ) {
                 Text(
-                    text = "COMING SOON",
-                    fontSize = 12.sp,
+                    text = "PRACTICE HUB",
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF0F4739),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "We are building an incredible $title learning experience for you. Stay tuned!",
+                text = "Select a track or test pack from the main list to begin.",
                 fontSize = 13.sp,
                 color = Color(0xFF64748B),
                 textAlign = TextAlign.Center
@@ -1451,14 +1493,14 @@ fun SkillTrackCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFFFEF3C7)
+                    color = item.bgColor
                 ) {
                     Text(
-                        text = "COMING SOON 🚀",
+                        text = "GUIDE & QUIZ",
                         fontSize = 9.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color(0xFFD97706),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        fontWeight = FontWeight.Bold,
+                        color = item.accentColor,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -1500,14 +1542,14 @@ fun UniversityDegreeCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFFFEF3C7)
+                    color = program.bgColor
                 ) {
                     Text(
-                        text = "COMING SOON 🚀",
+                        text = "TOP SETS",
                         fontSize = 9.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color(0xFFD97706),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        fontWeight = FontWeight.Bold,
+                        color = program.accentColor,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -1827,21 +1869,15 @@ private fun DailyStudyTargetCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (completedCyclesCount > 0) {
-                        "✅ Round $completedCyclesCount Done (+$totalEarnedToday 💎) • Round ${completedCyclesCount + 1}: $remainingMinsInCycle min left for +$targetDiamonds "
+                        "Round $completedCyclesCount Done (+$totalEarnedToday) • Next: $remainingMinsInCycle min left for +$targetDiamonds "
                     } else {
-                        "🔥 $progressPercent% completed • $remainingMinsInCycle mins left for +$targetDiamonds "
+                        "$progressPercent% completed • $remainingMinsInCycle min left for +$targetDiamonds "
                     },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White.copy(alpha = 0.95f)
                 )
                 CyanDiamondIcon(modifier = Modifier.size(13.dp))
-                Text(
-                    text = "!",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.95f)
-                )
             }
         }
     }

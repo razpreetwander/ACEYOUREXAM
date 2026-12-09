@@ -236,7 +236,7 @@ class AppRepository(private val context: Context) {
 
     // User Bio
     private val _userBio = MutableStateFlow(
-        prefs.getString("user_bio", "Studying hard for my dream goal 🚀") ?: "Studying hard for my dream goal 🚀"
+        prefs.getString("user_bio", "Focused on my exam goal") ?: "Focused on my exam goal"
     )
     val userBio: StateFlow<String> = _userBio.asStateFlow()
 
@@ -535,14 +535,14 @@ class AppRepository(private val context: Context) {
                 withContext(Dispatchers.Main) {
                     addStreakProtector(1)
                     prefs.edit().putBoolean("redeemed_ref_$cleanCode", true).apply()
-                    onResult(true, "Referral successful! 1 FREE Streak Protector added 🛡️")
+                    onResult(true, "Referral successful! 1 free Streak Protector added.")
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     if (cleanCode.startsWith("AYX-") || cleanCode.length >= 4) {
                         addStreakProtector(1)
                         prefs.edit().putBoolean("redeemed_ref_$cleanCode", true).apply()
-                        onResult(true, "Referral code applied! 1 FREE Streak Protector added 🛡️")
+                        onResult(true, "Referral code applied! 1 free Streak Protector added.")
                     } else {
                         onResult(false, "Invalid referral code! Verification failed.")
                     }
@@ -1169,6 +1169,7 @@ class AppRepository(private val context: Context) {
             spentToZero = (newInt == 0)
         )
         syncUserDataToFirestore()
+        pushPurchaseBackupToSupabaseAsync()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
         return true
     }
@@ -1186,6 +1187,7 @@ class AppRepository(private val context: Context) {
             spentToZero = false
         )
         syncUserDataToFirestore()
+        pushPurchaseBackupToSupabaseAsync()
         com.example.widget.WidgetHelper.updateAllWidgets(context)
         return true
     }
@@ -2998,6 +3000,11 @@ class AppRepository(private val context: Context) {
                 val numericUid = uid.toLongOrNull() ?: 1L
                 reloadScopedStreakForUid(uid)
                 reloadScopedDiamondsForAccount(uid = uid, email = email)
+                restorePurchaseBackupFromSupabase(
+                    authUid = user.uid,
+                    sequentialUid = uid,
+                    email = email
+                )
 
                 if (LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS) {
                     isRestoringUserSession = false
@@ -7752,8 +7759,8 @@ class AppRepository(private val context: Context) {
                                         ?: "Your friend"
                                     NotificationHelper.sendNotification(
                                         context = context,
-                                        title = "🎉 Request Accepted!",
-                                        message = "$accepterName accepted your friend request! You can now chat."
+                                        title = "Request Accepted",
+                                        message = "$accepterName accepted your study partner request."
                                     )
                                 }
                             }
@@ -7777,8 +7784,8 @@ class AppRepository(private val context: Context) {
                                     }
                                     NotificationHelper.sendNotification(
                                         context = context,
-                                        title = "👋 New Friend Request",
-                                        message = "$senderDisplay sent you a friend request!"
+                                        title = "New Study Partner Request",
+                                        message = "$senderDisplay sent you a connection request."
                                     )
                                 }
                             }
@@ -7810,7 +7817,7 @@ class AppRepository(private val context: Context) {
                         val docPhone = doc.getSafeString("phone", "phoneNumber") ?: ""
 
                         val targetExam = doc.getSafeString("targetExam", "goal") ?: "Competitive Exams"
-                        val bio = doc.getSafeString("bio")?.takeIf { it.isNotBlank() } ?: "Studying hard for my dream goal 🚀"
+                        val bio = doc.getSafeString("bio")?.takeIf { it.isNotBlank() } ?: "Focused on my exam goal"
 
                         // Safe Online check: never throws regardless of Firestore field types
                         val rawIsOnline = try {
@@ -8413,13 +8420,14 @@ class AppRepository(private val context: Context) {
             try {
                 com.example.util.NotificationHelper.sendNotification(
                     context,
-                    "🎉 Study Target Round #$completedCycles Completed! (+$deltaDiamonds 💎)",
-                    "Shabaash! Aapne aaj ${completedCycles * target} min padhai poori kar li aur +$deltaDiamonds Diamonds jeete! Timer aage agle round ke liye chal raha hai."
+                    "Study Target Round #$completedCycles Complete (+$deltaDiamonds Diamonds)",
+                    "Great work! You completed ${completedCycles * target} min of study today and earned +$deltaDiamonds Diamonds."
                 )
             } catch (_: Throwable) {}
 
             com.example.widget.WidgetHelper.updateAllWidgets(context)
             syncUserDataToFirestore()
+            pushPurchaseBackupToSupabaseAsync()
         }
     }
 
@@ -9433,6 +9441,7 @@ class AppRepository(private val context: Context) {
         }
 
         syncUserDataToFirestore()
+        pushPurchaseBackupToSupabaseAsync()
         writeBatchUnlockToFirestore(
             folderIds = listOfNotNull(clean.takeIf { it.isNotBlank() }),
             folderPaths = listOfNotNull(cleanPath.takeIf { it.isNotBlank() }, clean.takeIf { it.contains("/") }),
@@ -9475,6 +9484,7 @@ class AppRepository(private val context: Context) {
             diamondPriceSpent = diamondPrice,
             expiryMillis = expiryMillis
         )
+        pushPurchaseBackupToSupabaseAsync()
         return true
     }
 
@@ -9506,6 +9516,7 @@ class AppRepository(private val context: Context) {
         }
 
         syncUserDataToFirestore()
+        pushPurchaseBackupToSupabaseAsync()
         writeBatchUnlockToFirestore(
             folderIds = folderIds,
             folderPaths = folderPaths,
@@ -9564,6 +9575,7 @@ class AppRepository(private val context: Context) {
             diamondPriceSpent = diamondPrice,
             expiryMillis = expiryMillis
         )
+        pushPurchaseBackupToSupabaseAsync()
 
         try {
             val uid = getEffectiveUserId()
@@ -9599,6 +9611,7 @@ class AppRepository(private val context: Context) {
             spentToZero = false
         )
         com.example.widget.WidgetHelper.updateAllWidgets(context)
+        pushPurchaseBackupToSupabaseAsync()
 
         try {
             val diamondUpdate = hashMapOf<String, Any>(
@@ -9614,6 +9627,91 @@ class AppRepository(private val context: Context) {
                 db.collection("users").document(uid).set(diamondUpdate, SetOptions.merge())
             }
         } catch (_: Exception) {}
+    }
+
+    private fun resolvePurchaseBackupUid(explicitAuthUid: String? = null): String {
+        val authUid = explicitAuthUid?.trim()?.takeIf { it.isNotBlank() }
+            ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.trim()?.takeIf { it.isNotBlank() }
+        return authUid ?: getEffectiveUserId()
+    }
+
+    private fun pushPurchaseBackupToSupabaseAsync(explicitAuthUid: String? = null) {
+        val uidKey = resolvePurchaseBackupUid(explicitAuthUid)
+        if (uidKey.isBlank()) return
+        val diamondsVal = _userDiamonds.value.toLong().coerceAtLeast(0L)
+        val unlockAllVal = _unlockAllTests.value
+        val folders = _unlockedFolderIds.value
+        val tests = _purchasedTestIds.value
+        repoScope.launch(Dispatchers.IO) {
+            try {
+                com.example.data.supabase.SupabasePurchaseBackupRepository.upsertBackup(
+                    uid = uidKey,
+                    diamonds = diamondsVal,
+                    unlockAll = unlockAllVal,
+                    unlockedFolderIds = folders,
+                    purchasedTestIds = tests
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private suspend fun restorePurchaseBackupFromSupabase(
+        authUid: String? = null,
+        sequentialUid: String? = null,
+        email: String = resolveCurrentEmailKey()
+    ) {
+        try {
+            val primaryKey = resolvePurchaseBackupUid(authUid)
+            val fallbackKey = sequentialUid?.trim()?.takeIf { it.isNotBlank() } ?: getEffectiveUserId()
+            val backup = com.example.data.supabase.SupabasePurchaseBackupRepository.fetchBackup(primaryKey)
+                ?: if (fallbackKey != primaryKey) {
+                    com.example.data.supabase.SupabasePurchaseBackupRepository.fetchBackup(fallbackKey)
+                } else null
+
+            if (backup == null) {
+                if (_userDiamonds.value > 0 || _unlockedFolderIds.value.isNotEmpty() || _purchasedTestIds.value.isNotEmpty() || _unlockAllTests.value) {
+                    pushPurchaseBackupToSupabaseAsync(authUid)
+                }
+                return
+            }
+
+            if (backup.unlockAll && !_unlockAllTests.value) {
+                _unlockAllTests.value = true
+                prefs.edit().putBoolean("unlock_all_tests", true).apply()
+            }
+            if (backup.unlockedFolderIds.isNotEmpty()) {
+                val mergedFolders = _unlockedFolderIds.value + backup.unlockedFolderIds
+                if (mergedFolders != _unlockedFolderIds.value) {
+                    _unlockedFolderIds.value = mergedFolders
+                    prefs.edit().putStringSet("unlocked_folder_ids_set", mergedFolders).apply()
+                }
+            }
+            if (backup.purchasedTestIds.isNotEmpty()) {
+                val mergedTests = _purchasedTestIds.value + backup.purchasedTestIds
+                if (mergedTests != _purchasedTestIds.value) {
+                    _purchasedTestIds.value = mergedTests
+                    prefs.edit().putStringSet("purchased_test_ids_set", mergedTests).apply()
+                }
+            }
+
+            val localTs = readScopedDiamondsUpdatedAt(uid = fallbackKey, email = email)
+            val spentToZero = wasScopedDiamondsSpentToZero(uid = fallbackKey, email = email)
+            val shouldRestoreDiamonds = backup.diamonds > 0L && (
+                (_userDiamonds.value == 0 && !spentToZero) ||
+                    (backup.updatedAtMs > localTs && backup.diamonds.toInt() != _userDiamonds.value)
+                )
+            if (shouldRestoreDiamonds) {
+                val effectiveTs = backup.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                saveScopedDiamondsState(
+                    exact = backup.diamonds.toDouble(),
+                    updatedAtMs = effectiveTs,
+                    uid = fallbackKey,
+                    email = email,
+                    spentToZero = false
+                )
+                com.example.widget.WidgetHelper.updateAllWidgets(context)
+            }
+        } catch (_: Throwable) {}
     }
 
     val testEngine = MockTestEngine(context, prefs)
@@ -9851,6 +9949,11 @@ class AppRepository(private val context: Context) {
                     reloadScopedStreakForUid(resolvedUid)
                     recordDailyLogin()
                     ensureHistoricalStreakDatesForHighest()
+                    restorePurchaseBackupFromSupabase(
+                        authUid = authUid,
+                        sequentialUid = resolvedUid,
+                        email = email
+                    )
                 } catch (e: Throwable) {
                     android.util.Log.w("AppRepository", "recordDailyLogin error: ${e.message}")
                 }
@@ -10394,8 +10497,8 @@ class AppRepository(private val context: Context) {
                 prefs.edit().putLong("last_30m_inactivity_notif_time", now).apply()
                 NotificationHelper.sendNotification(
                     context = context,
-                    title = "⚡ Study Target Reminder!",
-                    message = "You took a break 30 mins ago. You have studied $studiedMin mins today with $remainingMin mins remaining! Start a 15-min focus session!",
+                    title = "Study Target Reminder",
+                    message = "You paused 30 mins ago ($studiedMin min done, $remainingMin min left). Start a quick focus session.",
                     channelId = NotificationHelper.CHANNEL_REMINDERS
                 )
                 return
@@ -10407,8 +10510,8 @@ class AppRepository(private val context: Context) {
             prefs.edit().putString("morning_6am_notif_date", todayDateStr).apply()
             NotificationHelper.sendNotification(
                 context = context,
-                title = "🔥 Good Morning! Let's crush today's study target!",
-                message = "Today's study target is $targetMin minutes. Consistency is the key to success—start now!",
+                title = "Good Morning! Ready for today's study goal?",
+                message = "Today's study target is $targetMin minutes. Stay consistent and start now.",
                 channelId = NotificationHelper.CHANNEL_REMINDERS
             )
             return
@@ -10418,13 +10521,13 @@ class AppRepository(private val context: Context) {
         if (currentHour == 22 && nightSentDate != todayDateStr) {
             prefs.edit().putString("night_10pm_notif_date", todayDateStr).apply()
             val nightMsg = if (studiedMin >= targetMin) {
-                "🏆 Great job! You completed today's target ($studiedMin/$targetMin min)! Rest well and aim even higher tomorrow."
+                "Great job! You completed today's target ($studiedMin/$targetMin min)."
             } else {
-                "🌙 You studied $studiedMin min today. Every minute brings you closer to your goal. Let's give our best tomorrow!"
+                "You studied $studiedMin min today. Keep building your daily habit."
             }
             NotificationHelper.sendNotification(
                 context = context,
-                title = "🌙 Daily Study Review",
+                title = "Daily Study Review",
                 message = nightMsg,
                 channelId = NotificationHelper.CHANNEL_REMINDERS
             )
@@ -10436,13 +10539,13 @@ class AppRepository(private val context: Context) {
             if (remainingMin > 0) {
                 prefs.edit().putLong("last_study_notif_sent_time", now).apply()
                 val periodicMsg = listOf(
-                    "⏱️ You have studied $studiedMin min today, $remainingMin min remaining! Start a focus session now.",
-                    "🎯 Daily target: $targetMin min ($studiedMin min completed). Let's attempt a quick mock test!",
-                    "📚 Every hour counts! $remainingMin min of study left to reach today's goal."
+                    "You have studied $studiedMin min today with $remainingMin min remaining.",
+                    "Daily target: $targetMin min ($studiedMin min done). Try a mock test or study session.",
+                    "Only $remainingMin min left to finish today's study goal."
                 ).random()
                 NotificationHelper.sendNotification(
                     context = context,
-                    title = "🎯 Study Progress: $studiedMin/$targetMin Min",
+                    title = "Study Progress: $studiedMin/$targetMin Min",
                     message = periodicMsg,
                     channelId = NotificationHelper.CHANNEL_REMINDERS
                 )
@@ -10704,8 +10807,8 @@ class AppRepository(private val context: Context) {
 
         NotificationHelper.sendNotification(
             context,
-            "🎉 Test Progress Saved! (+$earnedPoints Pts)",
-            "You scored ${enrichedRecord.scoreFormatted}/${enrichedRecord.maxMarksFormatted} Marks (${enrichedRecord.percentageFormatted}%) in ${enrichedRecord.testTitle}!"
+            "Test Progress Saved (+$earnedPoints Pts)",
+            "You scored ${enrichedRecord.scoreFormatted}/${enrichedRecord.maxMarksFormatted} Marks (${enrichedRecord.percentageFormatted}%) in ${enrichedRecord.testTitle}."
         )
     }
 
@@ -11572,11 +11675,11 @@ class AppRepository(private val context: Context) {
     val chatSoundVibrationEnabled: StateFlow<Boolean> = _chatSoundVibrationEnabled.asStateFlow()
 
     private val defaultQuickChips = listOf(
-        "Daily Target done? 🎯",
-        "Share mock score 📊",
-        "Doubt in Maths? 📐",
-        "Polity Quiz ready? 📚",
-        "Let's focus 25m ⏱️"
+        "Daily target done?",
+        "Share mock score",
+        "Doubt in Maths?",
+        "Polity quiz ready?",
+        "Let's focus 25m"
     )
 
     private fun loadSavedQuickChips(): List<String> {

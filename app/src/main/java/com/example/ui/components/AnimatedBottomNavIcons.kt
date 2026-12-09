@@ -27,16 +27,16 @@ fun AnimatedHomeNavIcon(
     isSelected: Boolean,
     modifier: Modifier = Modifier.size(28.dp)
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "nav_home_anim")
-    val bounce by infiniteTransition.animateFloat(
-        initialValue = if (isSelected) 0.92f else 1f,
-        targetValue = if (isSelected) 1.08f else 1f,
+    val infiniteTransition = if (isSelected) rememberInfiniteTransition(label = "nav_home_anim") else null
+    val bounce by (infiniteTransition?.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
             animation = tween(800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "home_bounce"
-    )
+    ) ?: remember { mutableFloatStateOf(1f) })
 
     Canvas(modifier = modifier.scale(if (isSelected) bounce else 1f)) {
         val w = size.width
@@ -81,16 +81,16 @@ fun AnimatedLessonNavIcon(
     isSelected: Boolean,
     modifier: Modifier = Modifier.size(28.dp)
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "nav_lesson_anim")
-    val pageSway by infiniteTransition.animateFloat(
-        initialValue = if (isSelected) -4f else 0f,
-        targetValue = if (isSelected) 5f else 0f,
+    val infiniteTransition = if (isSelected) rememberInfiniteTransition(label = "nav_lesson_anim") else null
+    val pageSway by (infiniteTransition?.animateFloat(
+        initialValue = -4f,
+        targetValue = 5f,
         animationSpec = infiniteRepeatable(
             animation = tween(1200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "page_sway"
-    )
+    ) ?: remember { mutableFloatStateOf(0f) })
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -170,8 +170,8 @@ fun AnimatedFocusNavIcon(
     isSelected: Boolean,
     modifier: Modifier = Modifier.size(28.dp)
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "nav_focus_anim")
-    val sandY by infiniteTransition.animateFloat(
+    val infiniteTransition = if (isSelected) rememberInfiniteTransition(label = "nav_focus_anim") else null
+    val sandY by (infiniteTransition?.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -179,7 +179,7 @@ fun AnimatedFocusNavIcon(
             repeatMode = RepeatMode.Restart
         ),
         label = "sand_drip"
-    )
+    ) ?: remember { mutableFloatStateOf(0.45f) })
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -258,8 +258,8 @@ fun AnimatedWorldNavIcon(
     isSelected: Boolean,
     modifier: Modifier = Modifier.size(28.dp)
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "nav_world_anim")
-    val shineOffset by infiniteTransition.animateFloat(
+    val infiniteTransition = if (isSelected) rememberInfiniteTransition(label = "nav_world_anim") else null
+    val shineOffset by (infiniteTransition?.animateFloat(
         initialValue = -0.3f,
         targetValue = 1.3f,
         animationSpec = infiniteRepeatable(
@@ -267,7 +267,7 @@ fun AnimatedWorldNavIcon(
             repeatMode = RepeatMode.Restart
         ),
         label = "trophy_shine"
-    )
+    ) ?: remember { mutableFloatStateOf(-0.3f) })
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -347,8 +347,8 @@ fun AnimatedChatNavIcon(
     isSelected: Boolean,
     modifier: Modifier = Modifier.size(28.dp)
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "nav_chat_anim")
-    val dotOffset by infiniteTransition.animateFloat(
+    val infiniteTransition = if (isSelected) rememberInfiniteTransition(label = "nav_chat_anim") else null
+    val dotOffset by (infiniteTransition?.animateFloat(
         initialValue = -2f,
         targetValue = 2f,
         animationSpec = infiniteRepeatable(
@@ -356,7 +356,7 @@ fun AnimatedChatNavIcon(
             repeatMode = RepeatMode.Reverse
         ),
         label = "dot_pop"
-    )
+    ) ?: remember { mutableFloatStateOf(0f) })
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -402,8 +402,8 @@ fun AnimatedYouNavIcon(
     isSelected: Boolean,
     modifier: Modifier = Modifier.size(28.dp)
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "nav_you_anim")
-    val tasselWave by infiniteTransition.animateFloat(
+    val infiniteTransition = if (isSelected) rememberInfiniteTransition(label = "nav_you_anim") else null
+    val tasselWave by (infiniteTransition?.animateFloat(
         initialValue = -3f,
         targetValue = 3f,
         animationSpec = infiniteRepeatable(
@@ -411,7 +411,7 @@ fun AnimatedYouNavIcon(
             repeatMode = RepeatMode.Reverse
         ),
         label = "tassel_wave"
-    )
+    ) ?: remember { mutableFloatStateOf(0f) })
 
     Canvas(modifier = modifier) {
         val w = size.width
