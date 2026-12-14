@@ -18,8 +18,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.using
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -171,7 +169,11 @@ object AppRouteTransitions {
             -dir * (it / 6)
         } + fadeOut(tween(150))
 
-        return (enter togetherWith exit).using(SizeTransform(clip = false))
+        return ContentTransform(
+            targetContentEnter = enter,
+            initialContentExit = exit,
+            sizeTransform = SizeTransform(clip = false)
+        )
     }
 
     fun folderDepthTransition(goingDeeper: Boolean): ContentTransform {
@@ -192,7 +194,11 @@ object AppRouteTransitions {
             slideOutHorizontally(tween(210, easing = FastOutSlowInEasing)) { (it / 3) } +
                 fadeOut(tween(170))
         }
-        return (enter togetherWith exit).using(SizeTransform(clip = false))
+        return ContentTransform(
+            targetContentEnter = enter,
+            initialContentExit = exit,
+            sizeTransform = SizeTransform(clip = false)
+        )
     }
 
     fun folderLayerEnter(): EnterTransition =
@@ -235,7 +241,11 @@ object AppRouteTransitions {
                     fadeIn(tween(200))
         }
         val exit: ExitTransition = fadeOut(tween(170)) + scaleOut(tween(170), targetScale = 0.98f)
-        return (enter togetherWith exit).using(SizeTransform(clip = false))
+        return ContentTransform(
+            targetContentEnter = enter,
+            initialContentExit = exit,
+            sizeTransform = SizeTransform(clip = false)
+        )
     }
 
     fun onboardingStepTransition(goingForward: Boolean): ContentTransform {
@@ -244,7 +254,11 @@ object AppRouteTransitions {
             fadeIn(tween(220))
         val exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -dir * (it / 4) } +
             fadeOut(tween(170))
-        return (enter togetherWith exit).using(SizeTransform(clip = false))
+        return ContentTransform(
+            targetContentEnter = enter,
+            initialContentExit = exit,
+            sizeTransform = SizeTransform(clip = false)
+        )
     }
 
     fun mockTestPhaseTransition(): ContentTransform {
@@ -252,6 +266,10 @@ object AppRouteTransitions {
             slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 18 } +
             fadeIn(tween(220))
         val exit = fadeOut(tween(170)) + scaleOut(tween(170), targetScale = 0.98f)
-        return (enter togetherWith exit).using(SizeTransform(clip = false))
+        return ContentTransform(
+            targetContentEnter = enter,
+            initialContentExit = exit,
+            sizeTransform = SizeTransform(clip = false)
+        )
     }
 }
