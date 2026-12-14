@@ -1981,7 +1981,7 @@ private fun SubExamsListView(
         }
     } else {
         val totalTestsInSubfolders = remember(subExams) { subExams.sumOf { it.testCount.coerceAtLeast(0) } }
-        val demoFoldersCount = remember(subExams) { subExams.count { !it.isLocked || it.freeDemoCount > 0 } }
+        val demoFoldersCount = remember(subExams) { subExams.count { !it.isLocked || it.hasAnyDemoTests } }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),

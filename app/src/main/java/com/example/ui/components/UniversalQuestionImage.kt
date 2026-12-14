@@ -171,7 +171,10 @@ fun UniversalQuestionImage(
 
     // Check if it's a Base64 data URI or raw Base64
     val isBase64 = cleanUrl.startsWith("data:image", ignoreCase = true) ||
-            (!cleanUrl.startsWith("http://", ignoreCase = true) && !cleanUrl.startsWith("https://", ignoreCase = true) && cleanUrl.length > 200)
+            (!cleanUrl.startsWith("http://", ignoreCase = true) &&
+                !cleanUrl.startsWith("https://", ignoreCase = true) &&
+                !cleanUrl.startsWith("file://", ignoreCase = true) &&
+                cleanUrl.length > 200)
 
     var decodedBitmap by remember(cleanUrl) {
         mutableStateOf<Bitmap?>(if (isBase64) QuestionImageCache.get(cleanUrl) else null)

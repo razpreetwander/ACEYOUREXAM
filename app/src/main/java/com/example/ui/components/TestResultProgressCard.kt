@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.MockTestQuestion
 import com.example.data.TestAttemptRecord
-import com.example.data.TestEvaluation
+import com.example.data.MockTestEngine.TestEvaluation
 import com.example.ui.theme.*
 import java.util.Locale
 

@@ -3056,7 +3056,7 @@ private fun TestResultReviewScreen(
             }
 
             // Questions List with Solutions & Explanations
-            items(filteredQuestions, key = { q -> "${q.id}_${q.baseId}_${q.questionText.hashCode()}" }) { q ->
+            items(filteredQuestions, key = { q -> "${q.id}_${q.baseId}_${q.questionNumber}_${q.textByLang.hashCode()}" }) { q ->
                 val qIndex = activeReviewQuestions.indexOf(q).takeIf { it >= 0 } ?: 0
                 val userChoice = state.answers[q.id]
                     ?: state.answers[q.baseId]
