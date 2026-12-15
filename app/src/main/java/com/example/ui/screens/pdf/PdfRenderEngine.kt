@@ -48,6 +48,10 @@ class PdfRenderEngine(
         }
     }
 
+    suspend fun getLocalPdfFile(): File? = withContext(Dispatchers.IO) {
+        runCatching { getOrDownloadPdfFile() }.getOrNull()
+    }
+
     private suspend fun getOrDownloadPdfFile(): File = withContext(Dispatchers.IO) {
         val cacheDir = File(context.cacheDir, "pdf_cache").apply { if (!exists()) mkdirs() }
         val hash = hashUrl(pdfUrl)

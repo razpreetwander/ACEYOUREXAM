@@ -204,7 +204,7 @@ fun SchoolBookChaptersScreen(
         PdfViewerDialog(
             pdfUrl = pdf.url,
             title = pdf.title,
-            isDownloadable = true,
+            isDownloadable = false,
             onDismiss = { activePdf = null }
         )
     }

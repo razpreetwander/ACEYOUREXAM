@@ -150,42 +150,30 @@ internal fun ChapterNotesMediumDialog(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
         title = {
-            Column {
-                Text(
-                    text = "${chapter.unitLabel} • Notes (PDF)",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AceGreenDark
-                )
-                Text(
-                    text = chapter.title,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = AceTextDark
-                )
-            }
+            Text(
+                text = chapter.title.ifBlank { chapter.unitLabel },
+                fontSize = 17.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = AceTextDark
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PdfMediumOptionCard(
-                    title = "English Medium Notes",
-                    subtitle = "${chapter.enPages} Pages • In-App PDF",
-                    badgeText = if (book.mediumMode == "SHARED") "Standard Edition" else "English PDF",
+                    title = "ENGLISH",
                     onClick = {
                         onOpenPdf(
                             chapter.enPdfAsset,
-                            chapter.enTitle.ifBlank { "${chapter.unitLabel}: ${chapter.title}" }
+                            chapter.title.ifBlank { chapter.enTitle.ifBlank { chapter.unitLabel } }
                         )
                     }
                 )
                 PdfMediumOptionCard(
-                    title = "Hindi Medium Notes",
-                    subtitle = "${chapter.hiPages} Pages • In-App PDF",
-                    badgeText = if (book.mediumMode == "SHARED") "Standard Edition" else "Hindi PDF",
+                    title = "HINDI",
                     onClick = {
                         onOpenPdf(
                             chapter.hiPdfAsset,
-                            chapter.hiTitle.ifBlank { "${chapter.unitLabel}: ${chapter.title} (Hindi)" }
+                            chapter.title.ifBlank { chapter.hiTitle.ifBlank { chapter.unitLabel } }
                         )
                     }
                 )
@@ -282,8 +270,6 @@ internal fun ChapterTestsDialog(
 @Composable
 private fun PdfMediumOptionCard(
     title: String,
-    subtitle: String,
-    badgeText: String,
     onClick: () -> Unit
 ) {
     Surface(
@@ -295,49 +281,37 @@ private fun PdfMediumOptionCard(
         border = BorderStroke(1.dp, Color(0xFFFECACA))
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = Color(0xFFDC2626),
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.PictureAsPdf,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = AceTextDark
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 11.5.sp,
-                    color = Color(0xFF64748B)
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color.White
-            ) {
-                Text(
-                    text = badgeText,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFB91C1C),
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                )
-            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = title,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = AceTextDark,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                contentDescription = null,
+                tint = Color(0xFFB91C1C),
+                modifier = Modifier.size(14.dp)
+            )
         }
     }
 }
