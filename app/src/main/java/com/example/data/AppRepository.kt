@@ -1197,7 +1197,7 @@ class AppRepository(private val context: Context) {
     val adBanners: StateFlow<List<AdBanner>> = _adBanners.asStateFlow()
 
     private fun loadInitialAdBanners(): List<AdBanner> {
-        val heroCatalogVersion = 2
+        val heroCatalogVersion = 3
         val savedVersion = prefs.getInt("hero_banners_catalog_version", 0)
         val savedJson = prefs.getString("custom_ad_banners_json", null)
         val parsedSaved = mutableListOf<AdBanner>()
@@ -1230,7 +1230,10 @@ class AppRepository(private val context: Context) {
         val curatedDefaults = LocalStaticContentProvider.defaultBanners()
         val legacyIds = setOf(
             "b1", "b2", "b3",
-            "banner_offline_v1", "banner_notes_pdf", "banner_daily_leaderboard"
+            "banner_offline_v1", "banner_notes_pdf", "banner_daily_leaderboard",
+            "banner_hero_1_exam_study", "banner_hero_2_vr_diamonds", "banner_hero_3_test_first",
+            "banner_hero_4_champ_unlock", "banner_hero_5_ladki_poses", "banner_hero_6_speed_practice",
+            "banner_hero_7_chai_break", "banner_hero_8_choose_dino"
         ) + curatedDefaults.map { it.id }
         val customAdminBanners = parsedSaved.filter { it.id !in legacyIds }
         val upgraded = curatedDefaults + customAdminBanners

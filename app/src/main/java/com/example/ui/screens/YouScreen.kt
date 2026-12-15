@@ -223,7 +223,7 @@ fun YouScreen(
                 showPosePickerDialog = true
                 onConsumeInitialDinoAction()
             }
-            "see_poses" -> {
+            "unlock_ladki", "see_poses" -> {
                 posePreviewCharId = 3
                 showPosePickerDialog = true
                 onConsumeInitialDinoAction()

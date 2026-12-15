@@ -529,7 +529,7 @@ fun MainAppScreen(
                                                         }
                                                     }
                                                 }
-                                                "hero_unlock_champ", "hero_see_poses", "hero_choose_character" -> {
+                                                "hero_unlock_champ", "hero_unlock_ladki", "hero_see_poses", "hero_choose_character" -> {
                                                     pendingYouDinoAction = feature.removePrefix("hero_")
                                                     pendingYouDinoActionSeq += 1
                                                     routeBackStack.clear()

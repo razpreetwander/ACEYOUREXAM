@@ -10,7 +10,7 @@ object LocalStaticContentProvider {
 
     fun defaultBanners(): List<AdBanner> = listOf(
         AdBanner(
-            id = "banner_hero_1_exam_study",
+            id = "banner_hero_z1_exam_study",
             title = "Exam Season • SSC, Banking & Police",
             subtitle = "Exams paas hain — Get Tests",
             imageUrl = "${HERO_BANNER_ASSET_PREFIX}1_exam_study.webp",
@@ -21,7 +21,18 @@ object LocalStaticContentProvider {
             showTextOverlay = false
         ),
         AdBanner(
-            id = "banner_hero_2_vr_diamonds",
+            id = "banner_hero_c1_test_first",
+            title = "Game Baad Mein, Test Pehle!",
+            subtitle = "Roz ek test, roz thoda behtar.",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}chat_1_test_first.webp",
+            actionUrl = "hero_start_test",
+            badgeText = "DAILY TEST",
+            bgGradientStart = 0xFF22C55E,
+            bgGradientEnd = 0xFF15803D,
+            showTextOverlay = false
+        ),
+        AdBanner(
+            id = "banner_hero_z2_vr_diamonds",
             title = "Diamond Zone • Buy Diamonds",
             subtitle = "VR jaisa maza, diamonds lao!",
             imageUrl = "${HERO_BANNER_ASSET_PREFIX}2_vr_diamonds.webp",
@@ -32,21 +43,10 @@ object LocalStaticContentProvider {
             showTextOverlay = false
         ),
         AdBanner(
-            id = "banner_hero_3_test_first",
-            title = "Game Baad Mein, Test Pehle!",
-            subtitle = "Roz ek test, roz thoda behtar.",
-            imageUrl = "${HERO_BANNER_ASSET_PREFIX}3_test_first.webp",
-            actionUrl = "hero_start_test",
-            badgeText = "DAILY TEST",
-            bgGradientStart = 0xFF22C55E,
-            bgGradientEnd = 0xFF15803D,
-            showTextOverlay = false
-        ),
-        AdBanner(
-            id = "banner_hero_4_champ_unlock",
+            id = "banner_hero_c2_champ_unlock",
             title = "Dino Champ Unlock Karo • 400 Diamonds",
             subtitle = "400 diamonds mein Champ aur uske poses.",
-            imageUrl = "${HERO_BANNER_ASSET_PREFIX}4_champ_unlock.webp",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}chat_2_champ_unlock.webp",
             actionUrl = "hero_unlock_champ",
             badgeText = "DINO CHAMP",
             bgGradientStart = 0xFF3B82F6,
@@ -54,20 +54,31 @@ object LocalStaticContentProvider {
             showTextOverlay = false
         ),
         AdBanner(
-            id = "banner_hero_5_ladki_poses",
-            title = "Ulta-Pulta Naye Poses!",
-            subtitle = "Naye poses dekho aur apna favourite chuno.",
+            id = "banner_hero_z5_ladki_unlock",
+            title = "Ladki Dino Aa Gayi • 300 Diamonds",
+            subtitle = "300 Diamonds • 4 Poses • Unlock Now",
             imageUrl = "${HERO_BANNER_ASSET_PREFIX}5_ladki_unlock.webp",
-            actionUrl = "hero_see_poses",
-            badgeText = "NEW POSES",
+            actionUrl = "hero_unlock_ladki",
+            badgeText = "NEW CHARACTER",
             bgGradientStart = 0xFFEC4899,
             bgGradientEnd = 0xFFBE185D,
             showTextOverlay = false
         ),
         AdBanner(
-            id = "banner_hero_6_speed_practice",
-            title = "Super Speed Practice!",
-            subtitle = "Time ke saath test do, speed badhao.",
+            id = "banner_hero_c3_poses",
+            title = "Ulta-Pulta Naye Poses!",
+            subtitle = "Naye poses dekho aur apna favourite chuno.",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}chat_3_poses.webp",
+            actionUrl = "hero_see_poses",
+            badgeText = "SEE POSES",
+            bgGradientStart = 0xFFEC4899,
+            bgGradientEnd = 0xFFDB2777,
+            showTextOverlay = false
+        ),
+        AdBanner(
+            id = "banner_hero_z6_speed",
+            title = "Ghadi Chalu, Speed Badhao!",
+            subtitle = "Timed tests & Accuracy — Practice Now",
             imageUrl = "${HERO_BANNER_ASSET_PREFIX}6_speed.webp",
             actionUrl = "all_subjects",
             badgeText = "SPEED PRACTICE",
@@ -76,10 +87,10 @@ object LocalStaticContentProvider {
             showTextOverlay = false
         ),
         AdBanner(
-            id = "banner_hero_7_chai_break",
+            id = "banner_hero_c5_chai_break",
             title = "Chai-Break Ho Gaya? Ab Test!",
             subtitle = "Chhota sa break, phir wapas padhai.",
-            imageUrl = "${HERO_BANNER_ASSET_PREFIX}7_break.webp",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}chat_5_chai_break.webp",
             actionUrl = "hero_resume_test",
             badgeText = "RESUME TEST",
             bgGradientStart = 0xFF8B5CF6,
@@ -87,14 +98,69 @@ object LocalStaticContentProvider {
             showTextOverlay = false
         ),
         AdBanner(
-            id = "banner_hero_8_choose_dino",
-            title = "Apna Dino Chuno!",
-            subtitle = "Tests do, diamonds kamao, unlock karo.",
+            id = "banner_hero_z8_choose_dino",
+            title = "Dino Squad • Apna Dino Chuno!",
+            subtitle = "100 / 200 / 300 / 400 Diamonds",
             imageUrl = "${HERO_BANNER_ASSET_PREFIX}8_choose.webp",
+            actionUrl = "hero_choose_character",
+            badgeText = "DINO SQUAD",
+            bgGradientStart = 0xFFF59E0B,
+            bgGradientEnd = 0xFFD97706,
+            showTextOverlay = false
+        ),
+        AdBanner(
+            id = "banner_hero_c4_speed_practice",
+            title = "Super Speed Practice!",
+            subtitle = "Time ke saath test do, speed badhao.",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}chat_4_speed_practice.webp",
+            actionUrl = "all_subjects",
+            badgeText = "PRACTICE NOW",
+            bgGradientStart = 0xFF14B8A6,
+            bgGradientEnd = 0xFF0D9488,
+            showTextOverlay = false
+        ),
+        AdBanner(
+            id = "banner_hero_z4_champ_unlock",
+            title = "New Character • Dino Champ 400 Diamonds",
+            subtitle = "400 Diamonds • 4 Poses — Unlock Champ",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}4_champ_unlock.webp",
+            actionUrl = "hero_unlock_champ",
+            badgeText = "UNLOCK CHAMP",
+            bgGradientStart = 0xFF3B82F6,
+            bgGradientEnd = 0xFF1D4ED8,
+            showTextOverlay = false
+        ),
+        AdBanner(
+            id = "banner_hero_c6_choose_dino",
+            title = "Apna Dino Chuno • Choose Character",
+            subtitle = "Tests do, diamonds kamao, unlock karo.",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}chat_6_choose_dino.webp",
             actionUrl = "hero_choose_character",
             badgeText = "CHARACTERS",
             bgGradientStart = 0xFFF59E0B,
             bgGradientEnd = 0xFFD97706,
+            showTextOverlay = false
+        ),
+        AdBanner(
+            id = "banner_hero_z3_test_first",
+            title = "Daily Practice • Game Baad Mein, Test Pehle!",
+            subtitle = "Roz 1 test • Score dekho — Start Test",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}3_test_first.webp",
+            actionUrl = "hero_start_test",
+            badgeText = "DAILY PRACTICE",
+            bgGradientStart = 0xFF22C55E,
+            bgGradientEnd = 0xFF15803D,
+            showTextOverlay = false
+        ),
+        AdBanner(
+            id = "banner_hero_z7_break_resume",
+            title = "Break Khatam • Chai-Break Ho Gaya? Ab Test!",
+            subtitle = "Focus on • Phone side mein — Resume Test",
+            imageUrl = "${HERO_BANNER_ASSET_PREFIX}7_break.webp",
+            actionUrl = "hero_resume_test",
+            badgeText = "BREAK KHATAM",
+            bgGradientStart = 0xFF8B5CF6,
+            bgGradientEnd = 0xFF6D28D9,
             showTextOverlay = false
         )
     )

@@ -262,9 +262,9 @@ fun LessonScreen(
                             val isSelected = pagerState.currentPage == index
                             Box(
                                 modifier = Modifier
-                                    .padding(horizontal = 3.dp)
-                                    .height(5.dp)
-                                    .width(if (isSelected) 18.dp else 6.dp)
+                                    .padding(horizontal = 2.5.dp)
+                                    .height(4.5.dp)
+                                    .width(if (isSelected) 16.dp else 5.dp)
                                     .clip(RoundedCornerShape(3.dp))
                                     .background(if (isSelected) AceGreenDark else Color(0xFFCBD5E1))
                             )
