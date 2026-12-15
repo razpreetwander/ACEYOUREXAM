@@ -6,9 +6,14 @@ import com.example.util.LanguageUtils
 import com.google.firebase.Firebase
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.firestore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class MockTestConfig(
@@ -168,6 +173,9 @@ data class TestState(
 
 class MockTestEngine(private val context: Context, private val prefs: SharedPreferences) {
 
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeLoadSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
     private val _testConfig = MutableStateFlow<MockTestConfig?>(null)
     val testConfig: StateFlow<MockTestConfig?> = _testConfig.asStateFlow()
 
@@ -180,6 +188,44 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
 
     private val _pausedStateVersion = MutableStateFlow(0)
     val pausedStateVersion: StateFlow<Int> = _pausedStateVersion.asStateFlow()
+
+    fun getPausedTestIdsSnapshot(): Set<String> {
+        val paused = HashSet<String>()
+        val currentSt = _testState.value
+        if (currentSt.isPaused && !currentSt.isCompleted && currentSt.testId.isNotBlank()) {
+            val clean = currentSt.testId.trim().removePrefix("firestore_")
+            paused.add(currentSt.testId.trim())
+            paused.add(clean)
+            paused.add("firestore_$clean")
+        }
+        try {
+            prefs.all.forEach { (k, v) ->
+                if (k == "paused_test") {
+                    val str = v as? String
+                    if (!str.isNullOrBlank()) {
+                        try {
+                            val savedId = JSONObject(str).optString("testId", "").trim()
+                            if (savedId.isNotBlank()) {
+                                val clean = savedId.removePrefix("firestore_")
+                                paused.add(savedId)
+                                paused.add(clean)
+                                paused.add("firestore_$clean")
+                            }
+                        } catch (_: Exception) {}
+                    }
+                } else if (k.startsWith("paused_test_") && (v as? String)?.isNotBlank() == true) {
+                    val rawId = k.removePrefix("paused_test_").trim()
+                    if (rawId.isNotBlank()) {
+                        val clean = rawId.removePrefix("firestore_")
+                        paused.add(rawId)
+                        paused.add(clean)
+                        paused.add("firestore_$clean")
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return paused
+    }
 
     fun hasPausedSession(testId: String, alternateIds: List<String> = emptyList()): Boolean {
         val candidates = (listOf(testId) + alternateIds)
@@ -218,7 +264,7 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
 
     private val inMemoryLoadedConfigs = java.util.concurrent.ConcurrentHashMap<String, MockTestConfig>()
 
-    private fun cacheLoadedConfig(config: MockTestConfig, vararg extraKeys: String) {
+    private fun storeInMemoryConfig(config: MockTestConfig, vararg extraKeys: String) {
         if (config.questions.isEmpty()) return
         val keys = buildSet {
             if (config.testId.isNotBlank()) {
@@ -242,15 +288,23 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         for (k in keys) {
             inMemoryLoadedConfigs[k] = config
         }
-        try {
-            LocalEncryptedCacheManager.saveCachedMockTestConfig(config.testId, config)
-            extraKeys.forEach { altKey ->
-                val cleanAlt = altKey.trim()
-                if (cleanAlt.isNotBlank() && cleanAlt != config.testId) {
-                    LocalEncryptedCacheManager.saveCachedMockTestConfig(cleanAlt, config)
+    }
+
+    private fun cacheLoadedConfig(config: MockTestConfig, vararg extraKeys: String) {
+        if (config.questions.isEmpty()) return
+        storeInMemoryConfig(config, *extraKeys)
+        val extraCopy = extraKeys.toList()
+        engineScope.launch {
+            try {
+                LocalEncryptedCacheManager.saveCachedMockTestConfig(config.testId, config)
+                extraCopy.forEach { altKey ->
+                    val cleanAlt = altKey.trim()
+                    if (cleanAlt.isNotBlank() && cleanAlt != config.testId) {
+                        LocalEncryptedCacheManager.saveCachedMockTestConfig(cleanAlt, config)
+                    }
                 }
-            }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
     }
 
     fun loadTestAndResumeOrStart(testId: String, initialLanguage: String? = null, repository: AppRepository? = null) {
@@ -324,159 +378,184 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
             ?: inMemoryLoadedConfigs[cleanRawKey]
             ?: inMemoryLoadedConfigs[cleanRawKey.lowercase()]
         if (ramCachedConfig != null && ramCachedConfig.questions.isNotEmpty()) {
+            activeLoadSeq.incrementAndGet()
             resumeOrStart(ramCachedConfig, initialLanguage)
             applyPostLoadMode(ramCachedConfig.testId)
             return
         }
 
-        // 0b. Instant Local Encrypted Disk Cache Check: if cached on disk, start instantly with 0ms delay & 100% offline!
-        val diskCachedConfig = LocalEncryptedCacheManager.getCachedMockTestConfig(cleanKey)
-            ?: LocalEncryptedCacheManager.getCachedMockTestConfig(cleanRawKey)
-        if (diskCachedConfig != null && diskCachedConfig.questions.isNotEmpty()) {
-            val verifiedLangs = resolveSupportedLanguages(diskCachedConfig.questions, null)
-            val verifiedConfig = if (verifiedLangs.isNotEmpty()) {
-                diskCachedConfig.copy(languages = verifiedLangs)
-            } else {
-                diskCachedConfig
-            }
-            cacheLoadedConfig(verifiedConfig, cleanKey, cleanRawKey)
-            resumeOrStart(verifiedConfig, initialLanguage)
-            applyPostLoadMode(verifiedConfig.testId)
-            return
-        }
-
-        val cachedQs = LocalEncryptedCacheManager.getCachedMockQuestions(cleanKey)
-            ?: LocalEncryptedCacheManager.getCachedMockQuestions(cleanRawKey)
-        if (cachedQs != null && cachedQs.isNotEmpty()) {
-            val cachedMeta = FolderStructureSyncService.cachedApprovedTestItems.value.firstOrNull {
-                it.id.equals(cleanKey, ignoreCase = true) ||
-                    it.id.equals(cleanRawKey, ignoreCase = true) ||
-                    it.alternateIds.any { alt -> alt.equals(cleanKey, ignoreCase = true) }
-            }
-            val detectedLangs = resolveSupportedLanguages(cachedQs, null)
-            val posMarks = cachedMeta?.positiveMarks?.takeIf { it > 0.0 } ?: 2.0
-            val negMarks = cachedMeta?.negativeMarks ?: 0.5
-            val durationSecs = cachedMeta?.durationSeconds?.takeIf { it > 0 }
-                ?: ((cachedMeta?.timeLimitMinutes?.takeIf { it > 0 } ?: 60) * 60)
-            val cachedConfig = MockTestConfig(
-                testId = cleanKey,
-                title = cachedMeta?.title?.ifBlank { null } ?: cleanRawKey.ifBlank { cleanKey },
-                durationSeconds = durationSecs,
-                languages = detectedLangs,
-                marksPerCorrect = posMarks,
-                totalMarks = cachedMeta?.totalMarks?.takeIf { it > 0.0 } ?: (cachedQs.size * posMarks),
-                negativeMarks = negMarks,
-                hasNegativeMarking = cachedMeta?.hasNegativeMarking ?: (negMarks > 0.0),
-                questions = cachedQs,
-                totalQuestionsCount = cachedMeta?.totalQuestions?.takeIf { it > 0 } ?: cachedQs.size,
-                subject = cachedMeta?.subject?.ifBlank { "General" } ?: "General",
-                topic = cachedMeta?.topic.orEmpty(),
-                folderPath = cachedMeta?.folderPath.orEmpty(),
-                folderFirestorePath = cachedMeta?.folderFirestorePath.orEmpty()
-            )
-            cacheLoadedConfig(cachedConfig, cleanKey, cleanRawKey)
-            resumeOrStart(cachedConfig, initialLanguage)
-            applyPostLoadMode(cleanKey)
-            return
-        }
-
-        // 0c. Instant Encrypted APK Vault Check (lazy per-test decryption, zero Firestore reads)
-        val vaultPayload = LocalVaultTestLoader.loadTestPayload(context, cleanKey)
-            ?: LocalVaultTestLoader.loadTestPayload(context, cleanRawKey)
-        if (vaultPayload != null && vaultPayload.questionMaps.isNotEmpty()) {
-            val cachedMeta = FolderStructureSyncService.cachedApprovedTestItems.value.firstOrNull {
-                it.id.equals(cleanKey, ignoreCase = true) ||
-                    it.id.equals(cleanRawKey, ignoreCase = true) ||
-                    it.id.equals(vaultPayload.testId, ignoreCase = true)
-            }
-            val parsedQs = vaultPayload.questionMaps.mapIndexed { idx, qMap ->
-                parseSingleQuestionMap(qMap, idx)
-            }.let { list ->
-                if (list.any { it.questionNumber > 0 }) {
-                    list.sortedWith(compareBy { if (it.questionNumber > 0) it.questionNumber else Int.MAX_VALUE })
-                } else list
-            }
-            val verifiedLangs = resolveSupportedLanguages(parsedQs, null).ifEmpty {
-                vaultPayload.declaredLanguages.ifEmpty { listOf(LanguageUtils.ENGLISH) }
-            }
-            val vaultConfig = MockTestConfig(
-                testId = vaultPayload.testId.ifBlank { cleanKey },
-                title = vaultPayload.title.ifBlank { cachedMeta?.title ?: cleanRawKey.ifBlank { cleanKey } },
-                durationSeconds = cachedMeta?.durationSeconds?.takeIf { it > 0 } ?: vaultPayload.durationSeconds,
-                languages = verifiedLangs,
-                questions = parsedQs,
-                marksPerCorrect = vaultPayload.marksPerCorrect,
-                negativeMarks = vaultPayload.negativeMarks,
-                hasNegativeMarking = vaultPayload.negativeMarks > 0.0,
-                totalMarks = vaultPayload.totalMarks.takeIf { it > 0.0 } ?: (parsedQs.size * vaultPayload.marksPerCorrect),
-                totalQuestionsCount = parsedQs.size,
-                testType = vaultPayload.testType,
-                subject = vaultPayload.subject,
-                topic = vaultPayload.topic,
-                folderPath = vaultPayload.folderPath,
-                folderFirestorePath = cachedMeta?.folderFirestorePath.orEmpty(),
-                showCalculator = vaultPayload.showCalculator
-            )
-            cacheLoadedConfig(vaultConfig, vaultConfig.testId, cleanKey, cleanRawKey)
-            resumeOrStart(vaultConfig, initialLanguage)
-            applyPostLoadMode(vaultConfig.testId)
-            return
-        }
-
-        if (LocalModeConfig.OFFLINE_CATALOG_ONLY) {
-            val fallbackQs = generateSampleQuestions(cleanRawKey.ifBlank { cleanKey }, "General")
-            val offlineConfig = MockTestConfig(
-                testId = cleanKey,
-                title = cleanRawKey.ifBlank { cleanKey },
-                durationSeconds = 60 * 60,
-                languages = listOf(LanguageUtils.ENGLISH),
-                questions = fallbackQs
-            )
-            resumeOrStart(offlineConfig, initialLanguage)
-            applyPostLoadMode(cleanKey)
-            return
-        }
-
+        // Clear stale active test immediately so UI renders loading frame cleanly instead of stalling Main thread
         _testConfig.value = null
+        val reqSeq = activeLoadSeq.incrementAndGet()
 
-        val db = try {
-            val dbId = context.applicationContext.getString(com.example.R.string.firestore_database_id)
-            if (dbId.isNotBlank() && dbId != "(default)") {
-                com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
-            } else {
-                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        engineScope.launch {
+            // 0b. Local Encrypted Disk Cache Check (AES decrypt off Main thread, zero redundant rewrite)
+            val diskCachedConfig = LocalEncryptedCacheManager.getCachedMockTestConfig(cleanKey)
+                ?: LocalEncryptedCacheManager.getCachedMockTestConfig(cleanRawKey)
+            if (diskCachedConfig != null && diskCachedConfig.questions.isNotEmpty()) {
+                val verifiedLangs = resolveSupportedLanguages(diskCachedConfig.questions, null)
+                val verifiedConfig = if (verifiedLangs.isNotEmpty() && verifiedLangs != diskCachedConfig.languages) {
+                    diskCachedConfig.copy(languages = verifiedLangs)
+                } else {
+                    diskCachedConfig
+                }
+                storeInMemoryConfig(verifiedConfig, cleanKey, cleanRawKey)
+                withContext(Dispatchers.Main) {
+                    if (activeLoadSeq.get() == reqSeq) {
+                        resumeOrStart(verifiedConfig, initialLanguage)
+                        applyPostLoadMode(verifiedConfig.testId)
+                    }
+                }
+                return@launch
             }
-        } catch (_: Exception) {
-            com.google.firebase.firestore.FirebaseFirestore.getInstance()
-        }
 
-        fun processDoc(doc: DocumentSnapshot) {
-            handleFetchedTestDoc(doc, initialLanguage, cleanKey, cleanRawKey) { resolvedId ->
-                applyPostLoadMode(resolvedId)
+            val cachedQs = LocalEncryptedCacheManager.getCachedMockQuestions(cleanKey)
+                ?: LocalEncryptedCacheManager.getCachedMockQuestions(cleanRawKey)
+            if (cachedQs != null && cachedQs.isNotEmpty()) {
+                val cachedMeta = FolderStructureSyncService.cachedApprovedTestItems.value.firstOrNull {
+                    it.id.equals(cleanKey, ignoreCase = true) ||
+                        it.id.equals(cleanRawKey, ignoreCase = true) ||
+                        it.alternateIds.any { alt -> alt.equals(cleanKey, ignoreCase = true) }
+                }
+                val detectedLangs = resolveSupportedLanguages(cachedQs, null)
+                val posMarks = cachedMeta?.positiveMarks?.takeIf { it > 0.0 } ?: 2.0
+                val negMarks = cachedMeta?.negativeMarks ?: 0.5
+                val durationSecs = cachedMeta?.durationSeconds?.takeIf { it > 0 }
+                    ?: ((cachedMeta?.timeLimitMinutes?.takeIf { it > 0 } ?: 60) * 60)
+                val cachedConfig = MockTestConfig(
+                    testId = cleanKey,
+                    title = cachedMeta?.title?.ifBlank { null } ?: cleanRawKey.ifBlank { cleanKey },
+                    durationSeconds = durationSecs,
+                    languages = detectedLangs,
+                    marksPerCorrect = posMarks,
+                    totalMarks = cachedMeta?.totalMarks?.takeIf { it > 0.0 } ?: (cachedQs.size * posMarks),
+                    negativeMarks = negMarks,
+                    hasNegativeMarking = cachedMeta?.hasNegativeMarking ?: (negMarks > 0.0),
+                    questions = cachedQs,
+                    totalQuestionsCount = cachedMeta?.totalQuestions?.takeIf { it > 0 } ?: cachedQs.size,
+                    subject = cachedMeta?.subject?.ifBlank { "General" } ?: "General",
+                    topic = cachedMeta?.topic.orEmpty(),
+                    folderPath = cachedMeta?.folderPath.orEmpty(),
+                    folderFirestorePath = cachedMeta?.folderFirestorePath.orEmpty()
+                )
+                cacheLoadedConfig(cachedConfig, cleanKey, cleanRawKey)
+                withContext(Dispatchers.Main) {
+                    if (activeLoadSeq.get() == reqSeq) {
+                        resumeOrStart(cachedConfig, initialLanguage)
+                        applyPostLoadMode(cleanKey)
+                    }
+                }
+                return@launch
             }
-        }
 
-        // 0d. Check in-memory test documents loaded from 'tests' collection
-        val inMemDoc = FolderStructureSyncService.inMemoryTestDocs.firstOrNull { d ->
-            (d.id.equals(cleanKey, ignoreCase = true) ||
-             d.id.equals(cleanRawKey, ignoreCase = true) ||
-             d.getString("id").equals(cleanKey, ignoreCase = true) ||
-             d.getString("testId").equals(cleanKey, ignoreCase = true) ||
-             d.getString("documentId").equals(cleanKey, ignoreCase = true) ||
-             d.getString("title").equals(cleanRawKey, ignoreCase = true)) &&
-            FolderStructureSyncService.isDocApproved(d)
-        }
-        if (inMemDoc != null) {
-            processDoc(inMemDoc)
-            return
-        }
+            // 0c. Encrypted APK Vault Check (lazy per-test AES-GCM decrypt + GZIP + JSON on IO thread)
+            val vaultPayload = LocalVaultTestLoader.loadTestPayload(context, cleanKey)
+                ?: LocalVaultTestLoader.loadTestPayload(context, cleanRawKey)
+            if (vaultPayload != null && vaultPayload.questionMaps.isNotEmpty()) {
+                val cachedMeta = FolderStructureSyncService.cachedApprovedTestItems.value.firstOrNull {
+                    it.id.equals(cleanKey, ignoreCase = true) ||
+                        it.id.equals(cleanRawKey, ignoreCase = true) ||
+                        it.id.equals(vaultPayload.testId, ignoreCase = true)
+                }
+                val parsedQs = vaultPayload.questionMaps.mapIndexed { idx, qMap ->
+                    parseSingleQuestionMap(qMap, idx)
+                }.let { list ->
+                    if (list.any { it.questionNumber > 0 }) {
+                        list.sortedWith(compareBy { if (it.questionNumber > 0) it.questionNumber else Int.MAX_VALUE })
+                    } else list
+                }
+                val verifiedLangs = resolveSupportedLanguages(parsedQs, null).ifEmpty {
+                    vaultPayload.declaredLanguages.ifEmpty { listOf(LanguageUtils.ENGLISH) }
+                }
+                val vaultConfig = MockTestConfig(
+                    testId = vaultPayload.testId.ifBlank { cleanKey },
+                    title = vaultPayload.title.ifBlank { cachedMeta?.title ?: cleanRawKey.ifBlank { cleanKey } },
+                    durationSeconds = cachedMeta?.durationSeconds?.takeIf { it > 0 } ?: vaultPayload.durationSeconds,
+                    languages = verifiedLangs,
+                    questions = parsedQs,
+                    marksPerCorrect = vaultPayload.marksPerCorrect,
+                    negativeMarks = vaultPayload.negativeMarks,
+                    hasNegativeMarking = vaultPayload.negativeMarks > 0.0,
+                    totalMarks = vaultPayload.totalMarks.takeIf { it > 0.0 } ?: (parsedQs.size * vaultPayload.marksPerCorrect),
+                    totalQuestionsCount = parsedQs.size,
+                    testType = vaultPayload.testType,
+                    subject = vaultPayload.subject,
+                    topic = vaultPayload.topic,
+                    folderPath = vaultPayload.folderPath,
+                    folderFirestorePath = cachedMeta?.folderFirestorePath.orEmpty(),
+                    showCalculator = vaultPayload.showCalculator
+                )
+                cacheLoadedConfig(vaultConfig, vaultConfig.testId, cleanKey, cleanRawKey)
+                withContext(Dispatchers.Main) {
+                    if (activeLoadSeq.get() == reqSeq) {
+                        resumeOrStart(vaultConfig, initialLanguage)
+                        applyPostLoadMode(vaultConfig.testId)
+                    }
+                }
+                return@launch
+            }
 
-        // 1. Primary: Fetch strictly from publicly approved 'tests' collection by document ID (Source.CACHE first, fallback to Source.SERVER)
-        FolderStructureSyncService.fetchTestDocCacheFirst(db, cleanKey) { doc ->
-            if (doc != null) {
-                processDoc(doc)
-            } else {
-                queryApprovedTestById(db, cleanKey, cleanRawKey, ::processDoc)
+            if (LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+                val fallbackQs = generateSampleQuestions(cleanRawKey.ifBlank { cleanKey }, "General")
+                val offlineConfig = MockTestConfig(
+                    testId = cleanKey,
+                    title = cleanRawKey.ifBlank { cleanKey },
+                    durationSeconds = 60 * 60,
+                    languages = listOf(LanguageUtils.ENGLISH),
+                    questions = fallbackQs
+                )
+                withContext(Dispatchers.Main) {
+                    if (activeLoadSeq.get() == reqSeq) {
+                        resumeOrStart(offlineConfig, initialLanguage)
+                        applyPostLoadMode(cleanKey)
+                    }
+                }
+                return@launch
+            }
+
+            val inMemDoc = FolderStructureSyncService.inMemoryTestDocs.firstOrNull { d ->
+                (d.id.equals(cleanKey, ignoreCase = true) ||
+                    d.id.equals(cleanRawKey, ignoreCase = true) ||
+                    d.getString("id").equals(cleanKey, ignoreCase = true) ||
+                    d.getString("testId").equals(cleanKey, ignoreCase = true) ||
+                    d.getString("documentId").equals(cleanKey, ignoreCase = true) ||
+                    d.getString("title").equals(cleanRawKey, ignoreCase = true)) &&
+                    FolderStructureSyncService.isDocApproved(d)
+            }
+
+            withContext(Dispatchers.Main) {
+                if (activeLoadSeq.get() != reqSeq) return@withContext
+                val db = try {
+                    val dbId = context.applicationContext.getString(com.example.R.string.firestore_database_id)
+                    if (dbId.isNotBlank() && dbId != "(default)") {
+                        com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+                    } else {
+                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    }
+                } catch (_: Exception) {
+                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                }
+
+                fun processDoc(doc: DocumentSnapshot) {
+                    if (activeLoadSeq.get() == reqSeq) {
+                        handleFetchedTestDoc(doc, initialLanguage, cleanKey, cleanRawKey) { resolvedId ->
+                            applyPostLoadMode(resolvedId)
+                        }
+                    }
+                }
+
+                if (inMemDoc != null) {
+                    processDoc(inMemDoc)
+                    return@withContext
+                }
+
+                FolderStructureSyncService.fetchTestDocCacheFirst(db, cleanKey) { doc ->
+                    if (doc != null) {
+                        processDoc(doc)
+                    } else {
+                        queryApprovedTestById(db, cleanKey, cleanRawKey, ::processDoc)
+                    }
+                }
             }
         }
     }
@@ -1497,16 +1576,18 @@ class MockTestEngine(private val context: Context, private val prefs: SharedPref
         return null
     }
 
+    private val suffixLangRegex = Regex(
+        "(_en|_hi|_pa|_mr|_bn|_gu|_ta|_te|_kn|_ml|_or|_od|_ur|_as|_sa|_english|_hindi|_punjabi|_marathi|_bengali|_gujarati|_tamil|_telugu|_kannada|_malayalam|_odia|_urdu|_assamese|_sanskrit)$",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun parseSingleQuestionMap(
         qObj: Map<*, *>,
         index: Int,
         specificLang: String? = null
     ): MockTestQuestion {
         val rawId = (qObj["id"] ?: qObj["questionId"] ?: qObj["questionNumber"] ?: "q${index + 1}").toString()
-        val baseId = rawId.replace(
-            Regex("(_en|_hi|_pa|_mr|_bn|_gu|_ta|_te|_kn|_ml|_or|_od|_ur|_as|_sa|_english|_hindi|_punjabi|_marathi|_bengali|_gujarati|_tamil|_telugu|_kannada|_malayalam|_odia|_urdu|_assamese|_sanskrit)$", RegexOption.IGNORE_CASE),
-            ""
-        )
+        val baseId = rawId.replace(suffixLangRegex, "")
         // Prioritize `section` / `sectionName` first so section tabs in active test screen reflect the exact question section
         val rawSubj = (
             qObj["section"]

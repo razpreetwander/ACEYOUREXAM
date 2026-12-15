@@ -74,10 +74,8 @@ fun SetTargetScreen(
     val paymentConfig by repository.paymentConfig.collectAsState()
     val dailyStudyTargetMinutes by repository.dailyStudyTargetMinutes.collectAsState()
     val todayStudyMinutes by repository.todayStudyMinutes.collectAsState()
-    val todayStudySeconds by repository.todayStudySeconds.collectAsState()
     val studyRewardDiamondsPerHour by repository.studyRewardDiamondsPerHour.collectAsState()
     val customTargetRewardMap by repository.customTargetRewardMap.collectAsState()
-    val liveStudiedFormatted = "${todayStudySeconds / 60}m %02ds".format(todayStudySeconds % 60)
 
     // 0 = 💎 Buy Diamonds (Instant), 1 = ⏱️ Study Timer (Earn Free Diamonds)
     var activeTab by remember { mutableIntStateOf(initialTab) }
@@ -645,10 +643,10 @@ fun SetTargetScreen(
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFF9A3412)
                                     )
-                                    Text(
-                                        text = "Today: $liveStudiedFormatted / $dailyStudyTargetMinutes min (+$diamondReward Diamonds)",
-                                        fontSize = 11.5.sp,
-                                        color = Color(0xFFC2410C)
+                                    LiveStudyTargetProgressText(
+                                        repository = repository,
+                                        dailyStudyTargetMinutes = dailyStudyTargetMinutes,
+                                        diamondReward = diamondReward
                                     )
                                 }
                             }
@@ -895,19 +893,11 @@ fun SetTargetScreen(
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
-                            val safeSel = selectedMins.coerceAtLeast(1)
-                            val completedRounds = todayStudyMinutes / safeSel
-                            val nextRoundTarget = (completedRounds + 1) * safeSel
-                            Text(
-                                text = if (completedRounds > 0) {
-                                    "$completedRounds Round(s) Done (+${completedRounds * diamondReward} Diamonds) • $liveStudiedFormatted / $nextRoundTarget min"
-                                } else {
-                                    "Active today: $liveStudiedFormatted / $safeSel min"
-                                },
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFEF08A),
-                                textAlign = TextAlign.Center
+                            LiveStudyRoundsText(
+                                repository = repository,
+                                selectedMins = selectedMins,
+                                todayStudyMinutes = todayStudyMinutes,
+                                diamondReward = diamondReward
                             )
                         }
                     }
@@ -1077,4 +1067,44 @@ fun SetTargetScreen(
             Spacer(modifier = Modifier.height(20.dp))
         }
     }
+}
+
+@Composable
+private fun LiveStudyTargetProgressText(
+    repository: AppRepository,
+    dailyStudyTargetMinutes: Int,
+    diamondReward: Int
+) {
+    val todayStudySeconds by repository.todayStudySeconds.collectAsState()
+    val liveStudiedFormatted = "${todayStudySeconds / 60}m %02ds".format(todayStudySeconds % 60)
+    Text(
+        text = "Today: $liveStudiedFormatted / $dailyStudyTargetMinutes min (+$diamondReward Diamonds)",
+        fontSize = 11.5.sp,
+        color = Color(0xFFC2410C)
+    )
+}
+
+@Composable
+private fun LiveStudyRoundsText(
+    repository: AppRepository,
+    selectedMins: Int,
+    todayStudyMinutes: Int,
+    diamondReward: Int
+) {
+    val todayStudySeconds by repository.todayStudySeconds.collectAsState()
+    val liveStudiedFormatted = "${todayStudySeconds / 60}m %02ds".format(todayStudySeconds % 60)
+    val safeSel = selectedMins.coerceAtLeast(1)
+    val completedRounds = todayStudyMinutes / safeSel
+    val nextRoundTarget = (completedRounds + 1) * safeSel
+    Text(
+        text = if (completedRounds > 0) {
+            "$completedRounds Round(s) Done (+${completedRounds * diamondReward} Diamonds) • $liveStudiedFormatted / $nextRoundTarget min"
+        } else {
+            "Active today: $liveStudiedFormatted / $safeSel min"
+        },
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color(0xFFFEF08A),
+        textAlign = TextAlign.Center
+    )
 }

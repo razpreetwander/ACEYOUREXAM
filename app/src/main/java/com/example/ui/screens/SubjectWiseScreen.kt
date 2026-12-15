@@ -279,13 +279,27 @@ fun SubjectWiseHierarchyScreen(
         childFolders.map { it.title }
     }
 
-    var liveTests by remember(activeFullPath) { mutableStateOf<List<TestItem>>(emptyList()) }
-    var isLoadingTests by remember(activeFullPath) { mutableStateOf(false) }
+    var liveTests by remember(activeFullPath, activeFirestorePath, activeChildFolderNames, rootSubjectName) {
+        val initial = if (activeFullPath.isNotBlank()) {
+            FolderStructureSyncService.getApprovedTestsForFullPathImmediate(
+                fullPath = activeFullPath,
+                examName = rootSubjectName,
+                subExamName = currentFolder?.title ?: rootSubjectName,
+                firestorePath = activeFirestorePath,
+                folderId = activeFolderId,
+                sectionType = "SUBJECT_WISE",
+                childFolderNames = activeChildFolderNames
+            )
+        } else emptyList()
+        mutableStateOf(initial)
+    }
+    var isLoadingTests by remember(activeFullPath) {
+        mutableStateOf(liveTests.isEmpty() && FolderStructureSyncService.cachedApprovedTestItems.value.isEmpty())
+    }
     val savedAttempts by repository?.testAttempts?.collectAsState() ?: remember { mutableStateOf(emptyList()) }
 
     DisposableEffect(activeFullPath, activeFirestorePath, activeChildFolderNames) {
         if (activeFullPath.isNotBlank()) {
-            isLoadingTests = true
             val reg = FolderStructureSyncService.listenApprovedTestsForFullPath(
                 db = db,
                 fullPath = activeFullPath,
@@ -296,7 +310,7 @@ fun SubjectWiseHierarchyScreen(
                 sectionType = "SUBJECT_WISE",
                 childFolderNames = activeChildFolderNames,
                 onResult = { tests ->
-                    liveTests = FolderStructureSyncService.deduplicateTests(tests, activeFullPath)
+                    liveTests = tests
                     isLoadingTests = false
                 }
             )
@@ -897,25 +911,53 @@ private fun SubjectTestsListView(
             )
         }
 
-        itemsIndexed(testItems, key = { _, test -> test.id }) { idx, test ->
-            val attempt = savedAttempts.firstOrNull { att ->
-                att.testId.isNotBlank() &&
-                    att.totalQuestions > 0 &&
-                    (att.testId == test.id || att.testId in test.alternateIds)
+        val attemptsByTestId = remember(savedAttempts) {
+            val map = HashMap<String, TestAttemptRecord>(savedAttempts.size * 2)
+            for (att in savedAttempts) {
+                if (att.testId.isNotBlank() && att.totalQuestions > 0) {
+                    map.putIfAbsent(att.testId, att)
+                }
             }
-            val isTestPaused = remember(test.id, test.alternateIds, pausedVersion) {
-                repository?.testEngine?.hasPausedSession(test.id, test.alternateIds) == true
+            map
+        }
+        val pausedIdsSet = remember(pausedVersion, repository) {
+            repository?.testEngine?.getPausedTestIdsSnapshot().orEmpty()
+        }
+
+        itemsIndexed(
+            items = testItems,
+            key = { _, test -> test.id },
+            contentType = { _, _ -> "subject_test" }
+        ) { idx, test ->
+            val attempt = remember(test.id, test.alternateIds, attemptsByTestId) {
+                attemptsByTestId[test.id]
+                    ?: test.alternateIds.firstNotNullOfOrNull { alt -> attemptsByTestId[alt] }
             }
-            val item = if (attempt != null) {
-                test.copy(
-                    isAttempted = true,
-                    scoreBadge = "Score: ${attempt.scoreFormatted} / ${attempt.maxMarksFormatted} (${attempt.percentageFormatted}%)"
-                )
-            } else {
-                test.copy(
-                    isAttempted = false,
-                    scoreBadge = null
-                )
+            val isTestPaused = remember(test.id, test.alternateIds, pausedIdsSet) {
+                if (pausedIdsSet.isEmpty()) false
+                else {
+                    val cleanMain = test.id.trim().removePrefix("firestore_")
+                    test.id in pausedIdsSet ||
+                        cleanMain in pausedIdsSet ||
+                        "firestore_$cleanMain" in pausedIdsSet ||
+                        test.alternateIds.any { alt ->
+                            val cAlt = alt.trim().removePrefix("firestore_")
+                            alt in pausedIdsSet || cAlt in pausedIdsSet
+                        }
+                }
+            }
+            val item = remember(test, attempt) {
+                if (attempt != null) {
+                    test.copy(
+                        isAttempted = true,
+                        scoreBadge = "Score: ${attempt.scoreFormatted} / ${attempt.maxMarksFormatted} (${attempt.percentageFormatted}%)"
+                    )
+                } else {
+                    test.copy(
+                        isAttempted = false,
+                        scoreBadge = null
+                    )
+                }
             }
             StaggeredEntrance(
                 index = idx,
@@ -944,8 +986,10 @@ private fun SubjectTestsListView(
 }
 
 // ================= HELPER FUNCTIONS =================
+private val CLEAN_SUBJECT_SLUG_REGEX = Regex("[^a-z0-9]")
+
 private fun cleanSubjectSlug(input: String): String {
-    return input.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+    return input.trim().lowercase(Locale.ROOT).replace(CLEAN_SUBJECT_SLUG_REGEX, "")
 }
 
 private fun getSubjectGradient(title: String): Pair<Color, Color> {

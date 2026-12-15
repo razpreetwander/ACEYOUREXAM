@@ -193,7 +193,19 @@ fun UniversalQuestionImage(
                     }
                     val bytes = Base64.decode(base64Data, Base64.DEFAULT)
                     if (bytes != null && bytes.isNotEmpty()) {
-                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+                        var sampleSize = 1
+                        val maxDim = 1280
+                        while (boundsOpts.outWidth / sampleSize > maxDim || boundsOpts.outHeight / sampleSize > maxDim) {
+                            sampleSize *= 2
+                        }
+                        val decodeOpts = BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                        }
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                            ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                         if (bmp != null) {
                             QuestionImageCache.put(cleanUrl, bmp)
                             decodedBitmap = bmp

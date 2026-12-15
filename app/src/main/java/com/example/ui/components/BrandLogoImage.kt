@@ -27,7 +27,7 @@ fun BrandLogoImage(
     val request = remember(context, assetUri) {
         ImageRequest.Builder(context)
             .data(assetUri)
-            .decoderFactory(SvgDecoder.Factory())
+            .size(128, 128)
             .crossfade(false)
             .build()
     }

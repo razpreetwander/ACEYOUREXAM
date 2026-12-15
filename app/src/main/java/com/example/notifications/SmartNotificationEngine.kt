@@ -127,9 +127,6 @@ object SmartNotificationEngine {
             prefs.edit().putBoolean("notif_bat_full_sent", false).apply()
         }
 
-        val snap = DinoNotificationPersonalizer.captureSnapshot(context)
-        if (snap.isTakingTest) return
-
         val lastBatAlertMs = prefs.getLong("notif_last_bat_sent_ms", 0L)
         if (System.currentTimeMillis() - lastBatAlertMs < MIN_BATTERY_COOLDOWN_MS) return
 
@@ -143,6 +140,8 @@ object SmartNotificationEngine {
         }
 
         if (targetCategory == null) return
+        val snap = DinoNotificationPersonalizer.captureSnapshot(context)
+        if (snap.isTakingTest) return
         val pool = DinoNotificationCatalog.allTemplates.filter { it.category == targetCategory }
         val chosen = pickFreshTemplate(pool, prefs) ?: return
 

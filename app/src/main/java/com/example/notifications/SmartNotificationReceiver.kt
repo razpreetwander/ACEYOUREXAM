@@ -67,7 +67,11 @@ object BatteryEventObserver {
                 val status = batIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
                 val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                     status == BatteryManager.BATTERY_STATUS_FULL
-                SmartNotificationEngine.handleBatteryStateChanged(ctx, pct, charging)
+                Thread {
+                    try {
+                        SmartNotificationEngine.handleBatteryStateChanged(ctx, pct, charging)
+                    } catch (_: Throwable) {}
+                }.start()
             }
         }
     }

@@ -3,6 +3,7 @@ package com.example.util
 import java.util.Locale
 
 object LanguageUtils {
+    private val MULTILINE_SPLIT_REGEX = Regex("(\\r?\\n)+")
     const val ENGLISH = "English"
     const val HINDI = "Hindi"
     const val PUNJABI = "Punjabi"
@@ -192,7 +193,7 @@ object LanguageUtils {
         // When Indic script IS present in the same string, only treat it as containing an English
         // translation if there is a separate pure-Latin line or delimiter-separated clause with
         // a full English phrase (>= 3 English words or >= 15 Latin letters).
-        val lines = trimmed.split(Regex("(\r?\n)+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = trimmed.split(MULTILINE_SPLIT_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.size > 1 && lines.any { !hasIndicScript(it) && (countEnglishWords(it) >= 3 || countLatinLetters(it) >= 15) }) {
             return true
         }
@@ -314,7 +315,7 @@ object LanguageUtils {
         }
 
         // Case 1: Multiple lines (split by newlines)
-        val lines = trimmed.split(Regex("(\r?\n)+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = trimmed.split(MULTILINE_SPLIT_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.size > 1) {
             val matchingLines = lines.filter { line -> lineMatchesTargetScript(line, target) }
             if (matchingLines.isNotEmpty()) {

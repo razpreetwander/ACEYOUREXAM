@@ -40,8 +40,8 @@ fun SplashScreen(
 
     LaunchedEffect(Unit) {
         val startMs = System.currentTimeMillis()
-        val minSplashMs = 350L
-        val maxWaitMs = 900L
+        val minSplashMs = 120L
+        val maxWaitMs = 550L
 
         // Smoothly fill the green progress line while metadata & cache sync in background
         while (true) {
@@ -54,12 +54,11 @@ fun SplashScreen(
                 break
             }
             val timeRatio = (elapsed.toFloat() / maxWaitMs.toFloat()).coerceIn(0f, 1f)
-            targetProgress = (0.15f + (timeRatio * 0.75f)).coerceAtMost(0.92f)
-            delay(30L)
+            targetProgress = (0.25f + (timeRatio * 0.70f)).coerceAtMost(0.95f)
+            delay(25L)
         }
 
         targetProgress = 1f
-        delay(80L)
         if (!hasFinished) {
             hasFinished = true
             onSplashFinished()

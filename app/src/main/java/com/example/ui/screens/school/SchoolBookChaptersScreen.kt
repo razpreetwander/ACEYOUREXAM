@@ -65,6 +65,13 @@ fun SchoolBookChaptersScreen(
     onAttemptTest: (String) -> Unit
 ) {
     val cachedTests by FolderStructureSyncService.cachedApprovedTestItems.collectAsState()
+    val chapterTestsMap = remember(classNumber, book.bookId, cachedTests) {
+        SchoolBooksCatalogRepository.getTestsByChapterForBook(
+            classNumber = classNumber,
+            book = book,
+            allCachedTests = cachedTests
+        )
+    }
 
     var actionChoiceChapter by remember { mutableStateOf<SchoolChapterItem?>(null) }
     var notesPickerChapter by remember { mutableStateOf<SchoolChapterItem?>(null) }
@@ -73,12 +80,7 @@ fun SchoolBookChaptersScreen(
     var activePdf by remember { mutableStateOf<ActivePdfPreview?>(null) }
 
     fun openChapterTests(chapter: SchoolChapterItem) {
-        testsDialogItems = SchoolBooksCatalogRepository.getTestsForChapter(
-            classNumber = classNumber,
-            book = book,
-            chapter = chapter,
-            allCachedTests = cachedTests
-        )
+        testsDialogItems = chapterTestsMap[chapter.chapterId].orEmpty()
         testsDialogChapter = chapter
     }
 
@@ -132,16 +134,10 @@ fun SchoolBookChaptersScreen(
         ) {
             items(
                 items = book.chapters,
-                key = { it.chapterId }
+                key = { it.chapterId },
+                contentType = { "school_chapter" }
             ) { chapter ->
-                val matchedCount = remember(chapter.chapterId, cachedTests) {
-                    SchoolBooksCatalogRepository.getTestsForChapter(
-                        classNumber = classNumber,
-                        book = book,
-                        chapter = chapter,
-                        allCachedTests = cachedTests
-                    ).size
-                }
+                val matchedCount = chapterTestsMap[chapter.chapterId]?.size ?: 0
                 ChapterActionCard(
                     chapter = chapter,
                     testCount = matchedCount,
@@ -151,7 +147,7 @@ fun SchoolBookChaptersScreen(
                 )
             }
 
-            item(key = "chapters_bottom_spacer") {
+            item(key = "chapters_bottom_spacer", contentType = "spacer") {
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }

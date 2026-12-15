@@ -673,20 +673,18 @@ fun WorldScreen(
                 }
 
                 // ================= 3. RANKS 4 TO 100 LIST =================
-                itemsIndexed(listUsers, key = { _, user -> user.rank }) { idx, user ->
-                    StaggeredEntrance(
-                        index = idx,
-                        style = EntranceStyle.PODIUM_RISE,
-                        triggerKey = "${currentPeriod}_${user.rank}"
-                    ) {
-                        LeaderboardRowItem(
-                            user = user,
-                            onClick = {
-                                val targetId = user.uid.ifBlank { user.name }
-                                if (onOpenProfile != null) onOpenProfile(targetId) else selectedUserProfile = user
-                            }
-                        )
-                    }
+                itemsIndexed(
+                    items = listUsers,
+                    key = { _, user -> user.rank },
+                    contentType = { _, _ -> "leaderboard_row" }
+                ) { _, user ->
+                    LeaderboardRowItem(
+                        user = user,
+                        onClick = {
+                            val targetId = user.uid.ifBlank { user.name }
+                            if (onOpenProfile != null) onOpenProfile(targetId) else selectedUserProfile = user
+                        }
+                    )
                 }
             }
 
@@ -699,16 +697,18 @@ fun WorldScreen(
             val currentUserBgThemeIdx by repository.userBgThemeIndex.collectAsState()
             val currentUserCropMode by repository.userAvatarCropMode.collectAsState()
             val myTestAttempts by repository.testAttempts.collectAsState()
-            val myLeaderboardEntry = allUsers.firstOrNull { it.isUser }
+            val myLeaderboardEntry = remember(allUsers) { allUsers.firstOrNull { it.isUser } }
             val myRealRankText = if (myLeaderboardEntry != null) "#${myLeaderboardEntry.rank}" else "--"
-            val myRealScoreText = when {
-                myLeaderboardEntry != null -> "${myLeaderboardEntry.pointsFormatted} Score | ${myLeaderboardEntry.accuracy}%"
-                myTestAttempts.isNotEmpty() -> {
-                    val totalScore = myTestAttempts.sumOf { it.score.coerceAtLeast(0.0) }
-                    val avgAcc = myTestAttempts.map { it.accuracyPercentage }.average().toInt().coerceIn(0, 100)
-                    "${if (totalScore % 1.0 == 0.0) totalScore.toInt().toString() else "%.1f".format(totalScore)} Score | $avgAcc%"
+            val myRealScoreText = remember(myLeaderboardEntry, myTestAttempts) {
+                when {
+                    myLeaderboardEntry != null -> "${myLeaderboardEntry.pointsFormatted} Score | ${myLeaderboardEntry.accuracy}%"
+                    myTestAttempts.isNotEmpty() -> {
+                        val totalScore = myTestAttempts.sumOf { it.score.coerceAtLeast(0.0) }
+                        val avgAcc = myTestAttempts.map { it.accuracyPercentage }.average().toInt().coerceIn(0, 100)
+                        "${if (totalScore % 1.0 == 0.0) totalScore.toInt().toString() else "%.1f".format(totalScore)} Score | $avgAcc%"
+                    }
+                    else -> "No Test Yet"
                 }
-                else -> "No Test Yet"
             }
 
             Surface(

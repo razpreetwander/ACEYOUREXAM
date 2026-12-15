@@ -267,11 +267,15 @@ private fun SchoolBookCoverCard(
                     .fillMaxWidth(0.76f)
                     .aspectRatio(0.73f)
             ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
+                val coverRequest = remember(context, book.coverAsset) {
+                    ImageRequest.Builder(context)
                         .data(book.coverAsset)
-                        .crossfade(true)
-                        .build(),
+                        .size(360, 480)
+                        .crossfade(false)
+                        .build()
+                }
+                AsyncImage(
+                    model = coverRequest,
                     contentDescription = book.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

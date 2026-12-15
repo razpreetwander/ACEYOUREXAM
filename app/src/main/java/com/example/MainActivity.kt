@@ -51,9 +51,21 @@ class MainActivity : ComponentActivity() {
     com.example.notifications.SmartNotificationScheduler.scheduleAll(applicationContext)
     com.example.notifications.BatteryEventObserver.register(applicationContext)
 
-    // Configure global Coil ImageLoader for smooth GIF animations and video frame poster decoding
+    // Configure global Coil ImageLoader for fast cached SVG/WebP/GIF rendering on all devices
     try {
       val imageLoader = coil.ImageLoader.Builder(applicationContext)
+        .memoryCache {
+          coil.memory.MemoryCache.Builder(applicationContext)
+            .maxSizePercent(0.18)
+            .build()
+        }
+        .diskCache {
+          coil.disk.DiskCache.Builder()
+            .directory(java.io.File(cacheDir, "image_cache"))
+            .maxSizeBytes(64L * 1024L * 1024L)
+            .build()
+        }
+        .respectCacheHeaders(false)
         .components {
           if (android.os.Build.VERSION.SDK_INT >= 28) {
             add(coil.decode.ImageDecoderDecoder.Factory())
@@ -63,7 +75,7 @@ class MainActivity : ComponentActivity() {
           add(coil.decode.VideoFrameDecoder.Factory())
           add(coil.decode.SvgDecoder.Factory())
         }
-        .crossfade(true)
+        .crossfade(false)
         .build()
       coil.Coil.setImageLoader(imageLoader)
     } catch (_: Throwable) {}

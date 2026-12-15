@@ -37,11 +37,14 @@ object FolderStructureSyncService {
     @Volatile
     var inMemoryTestDocs: List<DocumentSnapshot> = emptyList()
 
+    private val folderQueryCache = java.util.concurrent.ConcurrentHashMap<String, List<TestItem>>()
+
     private val _cachedApprovedTestItems = kotlinx.coroutines.flow.MutableStateFlow<List<TestItem>>(emptyList())
     val cachedApprovedTestItems: kotlinx.coroutines.flow.StateFlow<List<TestItem>> = _cachedApprovedTestItems
 
     fun updateCachedTests(tests: List<TestItem>) {
         if (_cachedApprovedTestItems.value != tests) {
+            folderQueryCache.clear()
             _cachedApprovedTestItems.value = tests
         }
     }
@@ -1378,14 +1381,27 @@ object FolderStructureSyncService {
         val normTargetPath = normalizeFullPath(fullPath)
         if (normTargetPath.isBlank()) return emptyList()
 
+        val cacheKey = buildString(128) {
+            append(normTargetPath).append('|')
+            append(firestorePath.trim()).append('|')
+            append(folderId.trim()).append('|')
+            append(sectionType.trim()).append('|')
+            append(childFolderNames.joinToString(",")).append('|')
+            append(liveDeletedRegistryIds.size).append('|')
+            append(liveDeletedCanonPaths.size)
+        }
+        val currentItems = _cachedApprovedTestItems.value
+        val currentDocs = inMemoryTestDocs
+        if (currentItems.isNotEmpty() || currentDocs.isEmpty()) {
+            folderQueryCache[cacheKey]?.let { return it }
+        }
+
         val candidateFirestorePaths = buildCandidateFirestorePaths(
             fullPath = normTargetPath,
             sectionType = sectionType,
             explicitFirestorePath = firestorePath
         )
 
-        val currentItems = _cachedApprovedTestItems.value
-        val currentDocs = inMemoryTestDocs
         val matchingTests = mutableListOf<TestItem>()
 
         if (currentItems.isNotEmpty()) {
@@ -1427,7 +1443,7 @@ object FolderStructureSyncService {
         }
 
         val deduplicated = deduplicateTests(matchingTests, normTargetPath)
-        return deduplicated.sortedWith { a, b ->
+        val sortedResult = deduplicated.sortedWith { a, b ->
             if (a.testNumber > 0 && b.testNumber > 0 && a.testNumber != b.testNumber) {
                 a.testNumber.compareTo(b.testNumber)
             } else if (a.createdAtMillis != b.createdAtMillis) {
@@ -1436,6 +1452,10 @@ object FolderStructureSyncService {
                 a.title.lowercase(Locale.ROOT).compareTo(b.title.lowercase(Locale.ROOT))
             }
         }
+        if (currentItems.isNotEmpty() || currentDocs.isEmpty()) {
+            folderQueryCache[cacheKey] = sortedResult
+        }
+        return sortedResult
     }
 
     /**
@@ -1460,20 +1480,6 @@ object FolderStructureSyncService {
             return
         }
         if (LocalModeConfig.OFFLINE_CATALOG_ONLY) {
-            serviceScope.launch(Dispatchers.Default) {
-                val localMatches = getApprovedTestsForFullPathImmediate(
-                    fullPath = normTargetPath,
-                    examName = examName,
-                    subExamName = subExamName,
-                    firestorePath = firestorePath,
-                    folderId = folderId,
-                    sectionType = sectionType,
-                    childFolderNames = childFolderNames
-                )
-                withContext(Dispatchers.Main) {
-                    onComplete(localMatches)
-                }
-            }
             return
         }
         serviceScope.launch(Dispatchers.IO) {
@@ -1620,7 +1626,7 @@ object FolderStructureSyncService {
             return ListenerRegistration { }
         }
 
-        // 1. Emit synchronously if already available in memory
+        // 1. Emit synchronously if already available in memory/cache (O(1) on repeat visit)
         val immediate = getApprovedTestsForFullPathImmediate(
             fullPath = normTargetPath,
             examName = examName,
@@ -1632,24 +1638,31 @@ object FolderStructureSyncService {
         )
         onResult(immediate)
 
-        // 2. Pillar 3: Targeted on-demand background folder query from Firestore Source.SERVER
-        refreshFolderTestsFromServer(
-            db = db,
-            fullPath = normTargetPath,
-            examName = examName,
-            subExamName = subExamName,
-            firestorePath = firestorePath,
-            folderId = folderId,
-            sectionType = sectionType,
-            childFolderNames = childFolderNames,
-            onComplete = { updatedFromServer ->
-                onResult(updatedFromServer)
-            }
-        )
+        // 2. Targeted on-demand background folder query ONLY when remote catalog is active
+        if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
+            refreshFolderTestsFromServer(
+                db = db,
+                fullPath = normTargetPath,
+                examName = examName,
+                subExamName = subExamName,
+                firestorePath = firestorePath,
+                folderId = folderId,
+                sectionType = sectionType,
+                childFolderNames = childFolderNames,
+                onComplete = { updatedFromServer ->
+                    onResult(updatedFromServer)
+                }
+            )
+        }
 
-        // 3. Observe in-memory cache updates
+        // 3. Observe subsequent in-memory cache updates (skip initial redundant emission)
         val job = serviceScope.launch(Dispatchers.Default) {
+            var isFirstEmission = true
             _cachedApprovedTestItems.collect {
+                if (isFirstEmission) {
+                    isFirstEmission = false
+                    return@collect
+                }
                 val updated = getApprovedTestsForFullPathImmediate(
                     fullPath = normTargetPath,
                     examName = examName,
@@ -1659,7 +1672,7 @@ object FolderStructureSyncService {
                     sectionType = sectionType,
                     childFolderNames = childFolderNames
                 )
-                serviceScope.launch(Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     onResult(updated)
                 }
             }

@@ -302,6 +302,27 @@ fun FocusScreen(
             label = "wave_bob"
         ) ?: remember { mutableFloatStateOf(0f) })
 
+        val rearWavePath = remember { androidx.compose.ui.graphics.Path() }
+        val frontWavePath = remember { androidx.compose.ui.graphics.Path() }
+        val foamWavePath = remember { androidx.compose.ui.graphics.Path() }
+        val rearWaveBrush = remember {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFB2D8D8).copy(alpha = 0.40f),
+                    Color(0xFF90C2B6).copy(alpha = 0.55f)
+                )
+            )
+        }
+        val frontWaveBrush = remember {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFC8DCD3).copy(alpha = 0.70f),
+                    Color(0xFFA5C4B8).copy(alpha = 0.85f)
+                )
+            )
+        }
+        val foamStroke = remember { androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5f) }
+
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -312,68 +333,46 @@ fun FocusScreen(
             val h = size.height
 
             // 1. Deep Ocean Rear Wave (Flowing softly)
-            val rearWave = androidx.compose.ui.graphics.Path().apply {
-                val startY = h * 0.28f + (sin(wavePhase.toDouble()).toFloat() * 12f) + waveBobbing
-                moveTo(0f, startY)
-                val cp1X = w * 0.28f
-                val cp1Y = h * 0.12f + (cos((wavePhase + 1.2f).toDouble()).toFloat() * 16f)
-                val cp2X = w * 0.68f
-                val cp2Y = h * 0.38f + (sin((wavePhase + 2.4f).toDouble()).toFloat() * 16f)
-                val endY = h * 0.22f + (cos((wavePhase + 0.8f).toDouble()).toFloat() * 12f)
-                cubicTo(cp1X, cp1Y, cp2X, cp2Y, w, endY)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-            drawPath(
-                path = rearWave,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFB2D8D8).copy(alpha = 0.40f),
-                        Color(0xFF90C2B6).copy(alpha = 0.55f)
-                    )
-                )
+            rearWavePath.reset()
+            val rearStartY = h * 0.28f + (sin(wavePhase.toDouble()).toFloat() * 12f) + waveBobbing
+            rearWavePath.moveTo(0f, rearStartY)
+            rearWavePath.cubicTo(
+                w * 0.28f,
+                h * 0.12f + (cos((wavePhase + 1.2f).toDouble()).toFloat() * 16f),
+                w * 0.68f,
+                h * 0.38f + (sin((wavePhase + 2.4f).toDouble()).toFloat() * 16f),
+                w,
+                h * 0.22f + (cos((wavePhase + 0.8f).toDouble()).toFloat() * 12f)
             )
+            rearWavePath.lineTo(w, h)
+            rearWavePath.lineTo(0f, h)
+            rearWavePath.close()
+            drawPath(path = rearWavePath, brush = rearWaveBrush)
 
             // 2. Main Foreground Living Water Wave (Undulating & rippling)
-            val frontWave = androidx.compose.ui.graphics.Path().apply {
-                val startY = h * 0.20f + (cos(wavePhase.toDouble()).toFloat() * 14f)
-                moveTo(0f, startY)
-                val cp1X = w * 0.35f
-                val cp1Y = h * 0.05f + (sin(wavePhase.toDouble()).toFloat() * 18f) - waveBobbing
-                val cp2X = w * 0.65f
-                val cp2Y = h * 0.36f + (cos((wavePhase + 1.5f).toDouble()).toFloat() * 18f) + waveBobbing
-                val endY = h * 0.14f + (sin((wavePhase + 0.5f).toDouble()).toFloat() * 14f)
-                cubicTo(cp1X, cp1Y, cp2X, cp2Y, w, endY)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-            drawPath(
-                path = frontWave,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFC8DCD3).copy(alpha = 0.70f),
-                        Color(0xFFA5C4B8).copy(alpha = 0.85f)
-                    )
-                )
-            )
+            val frontStartY = h * 0.20f + (cos(wavePhase.toDouble()).toFloat() * 14f)
+            val frontCp1X = w * 0.35f
+            val frontCp1Y = h * 0.05f + (sin(wavePhase.toDouble()).toFloat() * 18f) - waveBobbing
+            val frontCp2X = w * 0.65f
+            val frontCp2Y = h * 0.36f + (cos((wavePhase + 1.5f).toDouble()).toFloat() * 18f) + waveBobbing
+            val frontEndY = h * 0.14f + (sin((wavePhase + 0.5f).toDouble()).toFloat() * 14f)
+
+            frontWavePath.reset()
+            frontWavePath.moveTo(0f, frontStartY)
+            frontWavePath.cubicTo(frontCp1X, frontCp1Y, frontCp2X, frontCp2Y, w, frontEndY)
+            frontWavePath.lineTo(w, h)
+            frontWavePath.lineTo(0f, h)
+            frontWavePath.close()
+            drawPath(path = frontWavePath, brush = frontWaveBrush)
 
             // 3. Shimmering Water Foam Highlight along the crest
-            val foamPath = androidx.compose.ui.graphics.Path().apply {
-                val startY = h * 0.20f + (cos(wavePhase.toDouble()).toFloat() * 14f)
-                moveTo(0f, startY)
-                val cp1X = w * 0.35f
-                val cp1Y = h * 0.05f + (sin(wavePhase.toDouble()).toFloat() * 18f) - waveBobbing
-                val cp2X = w * 0.65f
-                val cp2Y = h * 0.36f + (cos((wavePhase + 1.5f).toDouble()).toFloat() * 18f) + waveBobbing
-                val endY = h * 0.14f + (sin((wavePhase + 0.5f).toDouble()).toFloat() * 14f)
-                cubicTo(cp1X, cp1Y, cp2X, cp2Y, w, endY)
-            }
+            foamWavePath.reset()
+            foamWavePath.moveTo(0f, frontStartY)
+            foamWavePath.cubicTo(frontCp1X, frontCp1Y, frontCp2X, frontCp2Y, w, frontEndY)
             drawPath(
-                path = foamPath,
+                path = foamWavePath,
                 color = Color.White.copy(alpha = 0.5f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5f)
+                style = foamStroke
             )
         }
 

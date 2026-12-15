@@ -52,62 +52,39 @@ fun StaggeredEntrance(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val progress = remember(triggerKey) { Animatable(0f) }
+    val progress = remember(triggerKey) { Animatable(0.75f) }
 
     LaunchedEffect(triggerKey) {
-        progress.snapTo(0f)
-        val clampedDelay = (index.coerceIn(0, 6) * 24).toLong()
-        if (clampedDelay > 0L) delay(clampedDelay)
-        val spec = when (style) {
-            EntranceStyle.ZOOM_POP, EntranceStyle.PODIUM_RISE -> spring<Float>(
-                dampingRatio = 0.78f,
-                stiffness = Spring.StiffnessMediumLow
-            )
-            else -> tween<Float>(
-                durationMillis = 260,
-                easing = FastOutSlowInEasing
+        if (progress.value < 1f) {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing)
             )
         }
-        progress.animateTo(1f, animationSpec = spec)
     }
 
     Box(
         modifier = modifier.graphicsLayer {
             val p = progress.value
             val inv = (1f - p).coerceAtLeast(0f)
-            alpha = p.coerceIn(0f, 1f)
+            alpha = (0.75f + (0.25f * p)).coerceIn(0f, 1f)
             when (style) {
-                EntranceStyle.RISE_UP -> {
-                    translationY = 24f * density * inv
+                EntranceStyle.RISE_UP, EntranceStyle.GLIDE_GENTLE, EntranceStyle.PODIUM_RISE -> {
+                    translationY = 10f * density * inv
                 }
                 EntranceStyle.SLIDE_START -> {
-                    translationX = -26f * density * inv
-                    val s = 0.97f + (0.03f * p)
-                    scaleX = s
-                    scaleY = s
+                    translationX = -10f * density * inv
                 }
                 EntranceStyle.SLIDE_END -> {
-                    translationX = 30f * density * inv
+                    translationX = 10f * density * inv
                 }
                 EntranceStyle.ZOOM_POP -> {
-                    val s = 0.92f + (0.08f * p)
+                    val s = 0.97f + (0.03f * p)
                     scaleX = s
                     scaleY = s
                 }
                 EntranceStyle.DECK_DROP -> {
-                    translationY = -18f * density * inv
-                    val s = 0.97f + (0.03f * p)
-                    scaleX = s
-                    scaleY = s
-                }
-                EntranceStyle.GLIDE_GENTLE -> {
-                    translationY = 14f * density * inv
-                }
-                EntranceStyle.PODIUM_RISE -> {
-                    translationY = 32f * density * inv
-                    val s = 0.95f + (0.05f * p)
-                    scaleX = s
-                    scaleY = s
+                    translationY = -8f * density * inv
                 }
             }
         }
@@ -144,30 +121,25 @@ object AppRouteTransitions {
     fun tabTransition(fromIndex: Int, toIndex: Int): ContentTransform {
         val dir = if (toIndex >= fromIndex) 1 else -1
         val enter: EnterTransition = when (toIndex) {
-            0 -> // Home: crisp horizon return with gentle scale-up
-                slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { dir * (it / 4) } +
-                    scaleIn(tween(240, easing = LinearOutSlowInEasing), initialScale = 0.97f) +
-                    fadeIn(tween(200))
-            1 -> // Focus: serene Zen vertical float + depth reveal
-                slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 10 } +
-                    scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.96f) +
-                    fadeIn(tween(230))
-            2 -> // World Leaderboard: energetic stage rise + directional slide
-                slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { dir * (it / 5) } +
-                    slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 14 } +
-                    fadeIn(tween(210))
-            3 -> // Chat: snappy messenger slide
-                slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { dir * (it / 3) } +
-                    fadeIn(tween(170))
-            else -> // You Profile: tactile card expand + gentle lift
-                scaleIn(
-                    spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
-                    initialScale = 0.94f
-                ) + fadeIn(tween(220))
+            0 ->
+                slideInHorizontally(tween(130, easing = FastOutSlowInEasing)) { dir * (it / 5) } +
+                    fadeIn(tween(110))
+            1 ->
+                slideInVertically(tween(130, easing = FastOutSlowInEasing)) { it / 12 } +
+                    fadeIn(tween(110))
+            2 ->
+                slideInHorizontally(tween(130, easing = FastOutSlowInEasing)) { dir * (it / 5) } +
+                    fadeIn(tween(110))
+            3 ->
+                slideInHorizontally(tween(120, easing = FastOutSlowInEasing)) { dir * (it / 4) } +
+                    fadeIn(tween(100))
+            else ->
+                scaleIn(tween(130, easing = FastOutSlowInEasing), initialScale = 0.96f) +
+                    fadeIn(tween(110))
         }
-        val exit: ExitTransition = slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) {
+        val exit: ExitTransition = slideOutHorizontally(tween(100, easing = FastOutSlowInEasing)) {
             -dir * (it / 6)
-        } + fadeOut(tween(150))
+        } + fadeOut(tween(90))
 
         return ContentTransform(
             targetContentEnter = enter,
@@ -178,21 +150,18 @@ object AppRouteTransitions {
 
     fun folderDepthTransition(goingDeeper: Boolean): ContentTransform {
         val enter = if (goingDeeper) {
-            slideInHorizontally(tween(250, easing = FastOutSlowInEasing)) { (it / 3) } +
-                scaleIn(tween(250, easing = FastOutSlowInEasing), initialScale = 0.96f) +
-                fadeIn(tween(210))
+            slideInHorizontally(tween(130, easing = FastOutSlowInEasing)) { (it / 5) } +
+                fadeIn(tween(110))
         } else {
-            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -(it / 3) } +
-                scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.98f) +
-                fadeIn(tween(200))
+            slideInHorizontally(tween(120, easing = FastOutSlowInEasing)) { -(it / 5) } +
+                fadeIn(tween(100))
         }
         val exit = if (goingDeeper) {
-            slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -(it / 5) } +
-                scaleOut(tween(200), targetScale = 0.95f) +
-                fadeOut(tween(160))
+            slideOutHorizontally(tween(100, easing = FastOutSlowInEasing)) { -(it / 6) } +
+                fadeOut(tween(85))
         } else {
-            slideOutHorizontally(tween(210, easing = FastOutSlowInEasing)) { (it / 3) } +
-                fadeOut(tween(170))
+            slideOutHorizontally(tween(110, easing = FastOutSlowInEasing)) { (it / 5) } +
+                fadeOut(tween(90))
         }
         return ContentTransform(
             targetContentEnter = enter,
@@ -202,13 +171,12 @@ object AppRouteTransitions {
     }
 
     fun folderLayerEnter(): EnterTransition =
-        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 2 } +
-            scaleIn(tween(260, easing = FastOutSlowInEasing), initialScale = 0.97f) +
-            fadeIn(tween(210))
+        slideInHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 4 } +
+            fadeIn(tween(110))
 
     fun folderLayerExit(): ExitTransition =
-        slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 2 } +
-            fadeOut(tween(170))
+        slideOutHorizontally(tween(110, easing = FastOutSlowInEasing)) { it / 4 } +
+            fadeOut(tween(90))
 
     fun secondaryRouteTransition(routeKey: String): ContentTransform {
         val enter: EnterTransition = when (routeKey) {
@@ -225,22 +193,19 @@ object AppRouteTransitions {
                     scaleIn(tween(250), initialScale = 0.97f) +
                     fadeIn(tween(200))
             "NOTICE_BOARD", "VIDEO_SESSIONS" ->
-                slideInVertically(tween(260, easing = FastOutSlowInEasing)) { -it / 10 } +
-                    scaleIn(tween(260), initialScale = 0.96f) +
-                    fadeIn(tween(210))
+                slideInVertically(tween(130, easing = FastOutSlowInEasing)) { -it / 12 } +
+                    fadeIn(tween(110))
             "USER_PROFILE" ->
-                scaleIn(
-                    spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
-                    initialScale = 0.92f
-                ) + fadeIn(tween(210))
+                scaleIn(tween(130, easing = FastOutSlowInEasing), initialScale = 0.96f) +
+                    fadeIn(tween(110))
             "SUPPORT", "FOLLOW_US", "FAQS" ->
-                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 12 } +
-                    fadeIn(tween(220))
+                slideInVertically(tween(120, easing = FastOutSlowInEasing)) { it / 14 } +
+                    fadeIn(tween(110))
             else ->
-                slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 4 } +
-                    fadeIn(tween(200))
+                slideInHorizontally(tween(120, easing = FastOutSlowInEasing)) { it / 5 } +
+                    fadeIn(tween(100))
         }
-        val exit: ExitTransition = fadeOut(tween(170)) + scaleOut(tween(170), targetScale = 0.98f)
+        val exit: ExitTransition = fadeOut(tween(90))
         return ContentTransform(
             targetContentEnter = enter,
             initialContentExit = exit,
@@ -250,10 +215,10 @@ object AppRouteTransitions {
 
     fun onboardingStepTransition(goingForward: Boolean): ContentTransform {
         val dir = if (goingForward) 1 else -1
-        val enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { dir * (it / 2) } +
-            fadeIn(tween(220))
-        val exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -dir * (it / 4) } +
-            fadeOut(tween(170))
+        val enter = slideInHorizontally(tween(150, easing = FastOutSlowInEasing)) { dir * (it / 3) } +
+            fadeIn(tween(120))
+        val exit = slideOutHorizontally(tween(120, easing = FastOutSlowInEasing)) { -dir * (it / 5) } +
+            fadeOut(tween(90))
         return ContentTransform(
             targetContentEnter = enter,
             initialContentExit = exit,
@@ -262,10 +227,9 @@ object AppRouteTransitions {
     }
 
     fun mockTestPhaseTransition(): ContentTransform {
-        val enter = scaleIn(tween(260, easing = FastOutSlowInEasing), initialScale = 0.96f) +
-            slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 18 } +
-            fadeIn(tween(220))
-        val exit = fadeOut(tween(170)) + scaleOut(tween(170), targetScale = 0.98f)
+        val enter = scaleIn(tween(130, easing = FastOutSlowInEasing), initialScale = 0.97f) +
+            fadeIn(tween(110))
+        val exit = fadeOut(tween(90))
         return ContentTransform(
             targetContentEnter = enter,
             initialContentExit = exit,

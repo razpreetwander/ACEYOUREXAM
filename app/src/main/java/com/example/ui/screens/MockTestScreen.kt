@@ -3055,9 +3055,23 @@ private fun TestResultReviewScreen(
                 }
             }
 
+            // Pre-compute O(1) index map and saved questions once so scrolling solution cards stays 60fps
+            val questionIndexById = remember(activeReviewQuestions) {
+                activeReviewQuestions.withIndex().associate { (i, question) -> question.id to i }
+            }
+            val savedQuestionsList by com.example.data.SavedQuestionsManager.savedQuestions.collectAsState()
+            val savedQuestionIdsSet = remember(savedQuestionsList) {
+                savedQuestionsList.mapTo(HashSet(savedQuestionsList.size)) { it.id }
+            }
+            val reviewCtx = androidx.compose.ui.platform.LocalContext.current
+
             // Questions List with Solutions & Explanations
-            items(filteredQuestions, key = { q -> "${q.id}_${q.baseId}_${q.questionNumber}_${q.textByLang.hashCode()}" }) { q ->
-                val qIndex = activeReviewQuestions.indexOf(q).takeIf { it >= 0 } ?: 0
+            items(
+                items = filteredQuestions,
+                key = { q -> "${q.id}_${q.baseId}_${q.questionNumber}_${q.textByLang.hashCode()}" },
+                contentType = { "review_question" }
+            ) { q ->
+                val qIndex = questionIndexById[q.id] ?: 0
                 val userChoice = state.answers[q.id]
                     ?: state.answers[q.baseId]
                     ?: state.answers["q${qIndex + 1}"]
@@ -3065,9 +3079,9 @@ private fun TestResultReviewScreen(
                 val isCorrect = userChoice == q.correctOptionIndex
                 val isSkipped = userChoice == null
 
-                val qText = q.getTextForLanguage(solutionLanguage)
-                val qOpts = q.getOptionsForLanguage(solutionLanguage)
-                val qExp = q.getExplanationForLanguage(solutionLanguage)
+                val qText = remember(q.id, solutionLanguage) { q.getTextForLanguage(solutionLanguage) }
+                val qOpts = remember(q.id, solutionLanguage) { q.getOptionsForLanguage(solutionLanguage) }
+                val qExp = remember(q.id, solutionLanguage) { q.getExplanationForLanguage(solutionLanguage) }
                 val cleanQSubj = q.subject.takeIf { !it.equals("Pass", ignoreCase = true) } ?: "General"
 
                 Surface(
@@ -3079,10 +3093,8 @@ private fun TestResultReviewScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         // Question Header
-                        val reviewCtx = androidx.compose.ui.platform.LocalContext.current
-                        val savedList by com.example.data.SavedQuestionsManager.savedQuestions.collectAsState()
                         val saveKey = "${config.testId}_${q.id}"
-                        val isQuestionSaved = savedList.any { it.id == saveKey }
+                        val isQuestionSaved = saveKey in savedQuestionIdsSet
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

@@ -65,6 +65,10 @@ object SchoolBooksCatalogRepository {
         return num.takeIf { it in 6..12 }
     }
 
+    fun getCachedClassCatalog(classNumber: Int): SchoolClassCatalog? {
+        return cachedClasses?.get(classNumber)
+    }
+
     fun getClassCatalog(context: Context, classNumber: Int): SchoolClassCatalog? {
         val map = loadAllSync(context)
         return map[classNumber]
@@ -86,6 +90,51 @@ object SchoolBooksCatalogRepository {
                 emptyMap()
             }
         }
+    }
+
+    fun getTestsByChapterForBook(
+        classNumber: Int,
+        book: SchoolBookItem,
+        allCachedTests: List<TestItem> = FolderStructureSyncService.cachedApprovedTestItems.value
+    ): Map<String, List<TestItem>> {
+        if (allCachedTests.isEmpty() || book.chapters.isEmpty()) return emptyMap()
+        val cleanBookId = book.bookId.lowercase(Locale.ROOT)
+        val cleanBookSlug = book.slug.lowercase(Locale.ROOT)
+        val cleanBookEngTitle = book.englishTitle.lowercase(Locale.ROOT)
+        val classExamTag = "class $classNumber"
+
+        val chapterEntries = book.chapters.map { ch ->
+            ch to Triple(
+                ch.chapterId.lowercase(Locale.ROOT),
+                Regex("""(?:^|[_\s-])ch(?:apter)?\s*0?${ch.number}(?:$|[_\s-])""", RegexOption.IGNORE_CASE),
+                ch.number
+            )
+        }
+        val grouped = LinkedHashMap<String, MutableList<TestItem>>(book.chapters.size)
+
+        for (test in allCachedTests) {
+            if (test.isPdf || test.type.equals(LocalModeConfig.NOTE_TYPE, ignoreCase = true)) continue
+            val fid = test.folderId.trim().lowercase(Locale.ROOT)
+            val tid = test.id.trim().lowercase(Locale.ROOT)
+            val fPath = test.folderPath.trim().lowercase(Locale.ROOT)
+            val exam = test.examName.trim().lowercase(Locale.ROOT)
+            val matchesBook = (exam == classExamTag || fPath.contains(classExamTag)) &&
+                (fid.contains(cleanBookSlug) || fPath.contains(cleanBookSlug) || fPath.contains(cleanBookEngTitle) || fid == cleanBookId)
+
+            for ((chapter, meta) in chapterEntries) {
+                val (cleanChapterId, chTokenRegex, chNum) = meta
+                val belongs = when {
+                    fid == cleanChapterId || fid == "${cleanChapterId}_tests" -> true
+                    tid.startsWith("${cleanChapterId}_") -> true
+                    matchesBook && (chTokenRegex.containsMatchIn(test.title) || chTokenRegex.containsMatchIn(tid) || test.testNumber == chNum) -> true
+                    else -> false
+                }
+                if (belongs) {
+                    grouped.getOrPut(chapter.chapterId) { mutableListOf() }.add(test)
+                }
+            }
+        }
+        return grouped
     }
 
     fun getTestsForChapter(

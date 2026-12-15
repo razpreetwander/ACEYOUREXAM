@@ -588,11 +588,10 @@ fun ExamTestsListScreen(
                 sectionType = selectedSubExam?.sectionType ?: (rootExamNode?.sectionType ?: defaultSectionForTests),
                 childFolderNames = activeChildFolderNames,
                 onResult = { tests ->
-                    val deduplicated = FolderStructureSyncService.deduplicateTests(tests, activeFolderFullPath)
                     rawLiveFolderTests = if (isPaidCoursesOnlyMode) {
-                        deduplicated.filter { !it.isFreeDemoTest && it.hasAnyLockPrice }
+                        tests.filter { !it.isFreeDemoTest && it.hasAnyLockPrice }
                     } else {
-                        deduplicated
+                        tests
                     }
                     isLoadingFolderTests = false
                 }
@@ -1361,7 +1360,11 @@ fun RootFolderExplorerView(
                 }
             }
 
-            itemsIndexed(competitiveFolders, key = { _, folder -> "comp_${folder.id}" }) { idx, folder ->
+            itemsIndexed(
+                items = competitiveFolders,
+                key = { _, folder -> "comp_${folder.id}" },
+                contentType = { _, _ -> "folder_card" }
+            ) { idx, folder ->
                 StaggeredEntrance(
                     index = idx,
                     style = EntranceStyle.SLIDE_START,
@@ -1384,7 +1387,7 @@ fun RootFolderExplorerView(
 
         // SECTION 2: Subject Wise Study Matrix
         if (subjectOnlyMode || selectedRootTab == 0 || selectedRootTab == 2) {
-            item {
+            item(contentType = "section_header") {
                 Spacer(modifier = Modifier.height(if (subjectOnlyMode) 0.dp else 8.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1421,7 +1424,11 @@ fun RootFolderExplorerView(
                 }
             }
 
-            itemsIndexed(subjectFolders, key = { _, folder -> "subj_${folder.id}" }) { idx, folder ->
+            itemsIndexed(
+                items = subjectFolders,
+                key = { _, folder -> "subj_${folder.id}" },
+                contentType = { _, _ -> "folder_card" }
+            ) { idx, folder ->
                 StaggeredEntrance(
                     index = idx,
                     style = EntranceStyle.SLIDE_START,
@@ -2020,7 +2027,11 @@ private fun SubExamsListView(
                 )
             }
 
-            itemsIndexed(subExams, key = { _, subExam -> subExam.id }) { idx, subExam ->
+            itemsIndexed(
+                items = subExams,
+                key = { _, subExam -> subExam.id },
+                contentType = { _, _ -> "sub_folder_card" }
+            ) { idx, subExam ->
                 StaggeredEntrance(
                     index = idx,
                     style = EntranceStyle.SLIDE_START,
@@ -2509,13 +2520,27 @@ private fun TestsListView(
                     }
                 }
 
-                itemsIndexed(paginatedTests, key = { _, test -> test.id }) { idx, test ->
-                    val attempt = remember(test.id, test.alternateIds, savedAttempts) {
-                        savedAttempts.firstOrNull { att ->
-                            att.testId.isNotBlank() &&
-                                att.totalQuestions > 0 &&
-                                (att.testId == test.id || att.testId in test.alternateIds)
+                val attemptsByTestId = remember(savedAttempts) {
+                    val map = HashMap<String, TestAttemptRecord>(savedAttempts.size * 2)
+                    for (att in savedAttempts) {
+                        if (att.testId.isNotBlank() && att.totalQuestions > 0) {
+                            map.putIfAbsent(att.testId, att)
                         }
+                    }
+                    map
+                }
+                val pausedIdsSet = remember(pausedVersion, repository) {
+                    repository?.testEngine?.getPausedTestIdsSnapshot().orEmpty()
+                }
+
+                itemsIndexed(
+                    items = paginatedTests,
+                    key = { _, test -> test.id },
+                    contentType = { _, _ -> "test_card" }
+                ) { idx, test ->
+                    val attempt = remember(test.id, test.alternateIds, attemptsByTestId) {
+                        attemptsByTestId[test.id]
+                            ?: test.alternateIds.firstNotNullOfOrNull { alt -> attemptsByTestId[alt] }
                     }
 
                     val isStudentEntitled = remember(
@@ -2567,8 +2592,18 @@ private fun TestsListView(
                         }
                     }
 
-                    val isTestPaused = remember(test.id, test.alternateIds, pausedVersion) {
-                        repository?.testEngine?.hasPausedSession(test.id, test.alternateIds) == true
+                    val isTestPaused = remember(test.id, test.alternateIds, pausedIdsSet) {
+                        if (pausedIdsSet.isEmpty()) false
+                        else {
+                            val cleanMain = test.id.trim().removePrefix("firestore_")
+                            test.id in pausedIdsSet ||
+                                cleanMain in pausedIdsSet ||
+                                "firestore_$cleanMain" in pausedIdsSet ||
+                                test.alternateIds.any { alt ->
+                                    val cAlt = alt.trim().removePrefix("firestore_")
+                                    alt in pausedIdsSet || cAlt in pausedIdsSet
+                                }
+                        }
                     }
 
                     StaggeredEntrance(
@@ -3206,8 +3241,11 @@ fun TestCard(
     }
 }
 
+private val CLEAN_SLUG_NON_ALNUM = Regex("[^a-z0-9_]")
+private val CLEAN_SLUG_MULTI_UNDER = Regex("_+")
+
 private fun cleanSlug(raw: String): String {
-    return raw.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]"), "_").replace(Regex("_+"), "_").trim('_')
+    return raw.trim().lowercase(Locale.ROOT).replace(CLEAN_SLUG_NON_ALNUM, "_").replace(CLEAN_SLUG_MULTI_UNDER, "_").trim('_')
 }
 
 /**

@@ -9831,6 +9831,7 @@ class AppRepository(private val context: Context) {
                         }
                         loadedFromCache = hydrated.nodes.isNotEmpty()
                     }
+                    SchoolBooksCatalogRepository.loadAllSync(context)
                 } catch (e: Throwable) {
                     android.util.Log.w("AppRepository", "Error hydrating local APK vault on startup: ${e.message}")
                 }
@@ -10658,7 +10659,9 @@ class AppRepository(private val context: Context) {
         val updated = (listOf(enrichedRecord) + _testAttempts.value.filter { it.attemptId != enrichedRecord.attemptId })
             .sortedByDescending { it.timestamp }
         _testAttempts.value = updated
-        persistTestAttempts(updated)
+        repoScope.launch(Dispatchers.IO) {
+            persistTestAttempts(updated)
+        }
 
         // Free diamonds for taking tests disabled as requested; test score/streak/leaderboard still update.
         val exactEarnedDiamonds = 0.0
@@ -10770,7 +10773,10 @@ class AppRepository(private val context: Context) {
                     put("isSuspectedCheat", isSuspectedCheat)
                     put("userAnswers", answersJsonObj)
                 }
-                LocalEncryptedCacheManager.enqueuePendingOfflineAttempt(offlineQueueJson)
+                val snapshotQueueJson = offlineQueueJson
+                repoScope.launch(Dispatchers.IO) {
+                    LocalEncryptedCacheManager.enqueuePendingOfflineAttempt(snapshotQueueJson)
+                }
 
                 if (!LocalModeConfig.DISABLE_FIRESTORE_CATALOG_AND_AUTH_READS && isDeviceOnline()) {
                     pushAttemptMapToFirestore(enrichedRecord.attemptId, uid, attemptMap, isSuspectedCheat)

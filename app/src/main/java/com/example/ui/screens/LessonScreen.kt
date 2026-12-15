@@ -64,7 +64,6 @@ fun LessonScreen(
     val isAllUnlocked by repository.unlockAllTests.collectAsState()
     val revokedFolderIds by repository.revokedFolderIds.collectAsState()
     val accessExpiryTimestamps by repository.accessExpiryTimestamps.collectAsState()
-    val latestUserDocSnapshot by repository.latestUserDocSnapshot.collectAsState()
     val userDiamonds by repository.userDiamonds.collectAsState()
     val paymentConfig by repository.paymentConfig.collectAsState()
     val adBanners by repository.adBanners.collectAsState()

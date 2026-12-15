@@ -74,7 +74,6 @@ fun UserProfileScreen(
     val currentUserHandle by repository.userHandle.collectAsState()
     val currentTargetExam by repository.userGoal.collectAsState()
     val currentUserAvatarUrl by repository.userAvatarUrl.collectAsState()
-    val todayStudySeconds by repository.todayStudySeconds.collectAsState()
     val subjectSecondsMap by repository.subjectSecondsMap.collectAsState()
 
     val streakProtectorCount by repository.streakProtectorCount.collectAsState()
@@ -105,11 +104,7 @@ fun UserProfileScreen(
             (matchedLeaderboardUser?.isUser == true)
     }
 
-    val liveTodayFormatted = remember(todayStudySeconds) {
-        repository.formatDurationExactSeconds(todayStudySeconds)
-    }
-
-    val user = remember(userId, allUsers, matchedLeaderboardUser, currentUserName, currentUserHandle, currentTargetExam, currentUserAvatarUrl, liveTodayFormatted, isOwnProfile, userCharId, userPoseIndex, userProfileBgColor, userBgThemeIndex, userBio, joinedDate) {
+    val user = remember(userId, allUsers, matchedLeaderboardUser, currentUserName, currentUserHandle, currentTargetExam, currentUserAvatarUrl, isOwnProfile, userCharId, userPoseIndex, userProfileBgColor, userBgThemeIndex, userBio, joinedDate) {
         allUsers.find { it.id == userId || it.name.equals(userId, ignoreCase = true) || it.username.equals(userId, ignoreCase = true) }
             ?.let { matched ->
                 if (isOwnProfile && matched.photoUrl.isBlank() && !currentUserAvatarUrl.isNullOrBlank()) {
@@ -124,7 +119,7 @@ fun UserProfileScreen(
                     targetExam = lb.targetExam.ifBlank { "UPSC" },
                     bio = "Rank #${lb.rank} • Accuracy ${lb.accuracy}%",
                     lastMessage = "Tap to start chatting",
-                    lastMessageTime = if (isOwnProfile) liveTodayFormatted else lb.studyTime.ifBlank { "0m" },
+                    lastMessageTime = lb.studyTime.ifBlank { "0m" },
                     requestStatus = ChatRequestStatus.ACCEPTED,
                     joinYear = lb.joinedDate.takeLast(4).ifBlank { "2023" },
                     streak = lb.streakDays,
@@ -144,7 +139,7 @@ fun UserProfileScreen(
                 targetExam = currentTargetExam.ifBlank { "UPSC" },
                 bio = if (isOwnProfile) userBio else "",
                 lastMessage = "",
-                lastMessageTime = if (isOwnProfile) liveTodayFormatted else "0m",
+                lastMessageTime = "0m",
                 requestStatus = ChatRequestStatus.ACCEPTED,
                 joinYear = joinedDate.takeLast(4).ifBlank { "2023" },
                 streak = userStreak,
@@ -809,9 +804,7 @@ fun UserProfileScreen(
                 Spacer(modifier = Modifier.height(34.dp))
 
                 // ================= 5. "Today's activity" SECTION (REAL LIVE DATA) =================
-                val displayActivityTime = if (isOwnProfile) {
-                    liveTodayFormatted
-                } else {
+                val otherDisplayActivityTime = remember(isOwnProfile, matchedLeaderboardUser, user.lastMessageTime) {
                     matchedLeaderboardUser?.studyTime?.takeIf { it.isNotBlank() }
                         ?: user.lastMessageTime.takeIf { it.isNotBlank() && it != "2h 2min" }
                         ?: "0m"
@@ -863,8 +856,14 @@ fun UserProfileScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
+                    val renderedActivityTime = if (isOwnProfile) {
+                        val liveSecs by repository.todayStudySeconds.collectAsState()
+                        repository.formatDurationExactSeconds(liveSecs)
+                    } else {
+                        otherDisplayActivityTime
+                    }
                     Text(
-                        text = displayActivityTime,
+                        text = renderedActivityTime,
                         fontFamily = MinecraftFontFamily,
                         fontSize = 38.sp,
                         fontWeight = FontWeight.Bold,
