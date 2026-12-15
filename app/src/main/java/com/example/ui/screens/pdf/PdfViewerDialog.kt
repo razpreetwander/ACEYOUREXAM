@@ -310,8 +310,9 @@ fun PdfViewerDialog(
                                     fontSize = 14.sp,
                                     color = if (isNightMode) Color.White else Color(0xFF1E293B)
                                 )
+                                val isOfflineAssetPdf = pdfUrl.startsWith("file:///android_asset/") || pdfUrl.startsWith("asset://")
                                 Text(
-                                    text = "Retrieving pages from Cloud Storage...",
+                                    text = if (isOfflineAssetPdf) "Preparing offline PDF pages..." else "Retrieving pages from Cloud Storage...",
                                     fontSize = 12.sp,
                                     color = if (isNightMode) Color(0xFF94A3B8) else Color(0xFF64748B)
                                 )

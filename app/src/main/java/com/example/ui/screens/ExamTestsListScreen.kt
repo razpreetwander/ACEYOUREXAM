@@ -447,7 +447,7 @@ fun ExamTestsListScreen(
                 (
                     isDirectSegmentChild ||
                     (node.depth > currentSub.depth && FolderStructureSyncService.pathsMatch(nodeParent, normCurrentPath)) ||
-                    (!isFormatParent && nodeMeaningfulSlugs.size == currentMeaningfulSlugs.size + 1 && (
+                    (!isFormatParent && isDirectSegmentChild && (
                         (node.parentId.isNotBlank() && (
                             node.parentId.equals(currentSubId, ignoreCase = true) ||
                             (currentSubIdSlug.isNotBlank() && nodeParentIdSlug == currentSubIdSlug)

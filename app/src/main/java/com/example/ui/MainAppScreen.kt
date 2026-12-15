@@ -795,16 +795,29 @@ fun MainAppScreen(
                 exit = AppRouteTransitions.folderLayerExit()
             ) {
                 Box(modifier = Modifier.fillMaxSize().background(Color(0xFFFBFBF9))) {
-                    ExamTestsListScreen(
-                        examName = activeExamName,
-                        examIconType = activeExamIcon,
-                        onBack = { navigateBack() },
-                        onAttemptTest = { testTitle ->
-                            launchTestWithRewardAd(testTitle)
-                        },
-                        repository = repository,
-                        isSubjectMode = isSubjectModeActive
-                    )
+                    val schoolClassNum = if (!isSubjectModeActive) {
+                        com.example.data.SchoolBooksCatalogRepository.parseClassNumber(activeExamName)
+                    } else null
+                    if (schoolClassNum != null) {
+                        com.example.ui.screens.school.SchoolClassFlowScreen(
+                            classNumber = schoolClassNum,
+                            onBack = { navigateBack() },
+                            onAttemptTest = { testTitle ->
+                                launchTestWithRewardAd(testTitle)
+                            }
+                        )
+                    } else {
+                        ExamTestsListScreen(
+                            examName = activeExamName,
+                            examIconType = activeExamIcon,
+                            onBack = { navigateBack() },
+                            onAttemptTest = { testTitle ->
+                                launchTestWithRewardAd(testTitle)
+                            },
+                            repository = repository,
+                            isSubjectMode = isSubjectModeActive
+                        )
+                    }
                 }
             }
 
