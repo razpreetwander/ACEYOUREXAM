@@ -106,6 +106,9 @@ fun ExamCard(
             null
         }
     }
+    val localLogoAsset = remember(name) {
+        BrandLogoResolver.resolveLogoAssetUri(name)
+    }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -152,25 +155,44 @@ fun ExamCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val hasLocalLogo = validHttpIconUrl == null && localLogoAsset != null
                 // Exam Category Icon Container with 3D Ring
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(iconBgColor)
-                        .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                        .clip(RoundedCornerShape(percent = if (hasLocalLogo) 20 else 32))
+                        .then(
+                            if (hasLocalLogo) {
+                                Modifier
+                            } else {
+                                Modifier
+                                    .background(iconBgColor)
+                                    .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Always draw the custom vector icon so the box is never blank
-                    AceCategoryVectorIcon(
-                        iconType = resolvedIcon,
-                        folderName = name,
-                        modifier = Modifier.size(26.dp)
-                    )
                     if (validHttpIconUrl != null) {
+                        AceCategoryVectorIcon(
+                            iconType = resolvedIcon,
+                            folderName = name,
+                            modifier = Modifier.size(26.dp)
+                        )
                         AsyncImage(
                             model = validHttpIconUrl,
                             contentDescription = name,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    } else if (localLogoAsset != null) {
+                        BrandLogoImage(
+                            assetUri = localLogoAsset,
+                            contentDescription = name,
+                            cornerPercent = 20
+                        )
+                    } else {
+                        AceCategoryVectorIcon(
+                            iconType = resolvedIcon,
+                            folderName = name,
                             modifier = Modifier.size(26.dp)
                         )
                     }

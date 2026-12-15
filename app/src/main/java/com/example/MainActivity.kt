@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
             add(coil.decode.GifDecoder.Factory())
           }
           add(coil.decode.VideoFrameDecoder.Factory())
+          add(coil.decode.SvgDecoder.Factory())
         }
         .crossfade(true)
         .build()

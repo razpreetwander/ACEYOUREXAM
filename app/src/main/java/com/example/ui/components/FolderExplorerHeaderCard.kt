@@ -119,18 +119,35 @@ fun FolderExplorerHeaderCard(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            modifier = Modifier.size(54.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.White,
-                            shadowElevation = 2.dp
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                AceCategoryVectorIcon(
-                                    iconType = iconType,
-                                    folderName = title,
-                                    modifier = Modifier.size(32.dp)
+                        val headerLogoAsset = androidx.compose.runtime.remember(title) {
+                            BrandLogoResolver.resolveLogoAssetUri(title)
+                        }
+                        if (headerLogoAsset != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(percent = 20))
+                            ) {
+                                BrandLogoImage(
+                                    assetUri = headerLogoAsset,
+                                    contentDescription = title,
+                                    cornerPercent = 20
                                 )
+                            }
+                        } else {
+                            Surface(
+                                modifier = Modifier.size(54.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White,
+                                shadowElevation = 2.dp
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    AceCategoryVectorIcon(
+                                        iconType = iconType,
+                                        folderName = title,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
                             }
                         }
 

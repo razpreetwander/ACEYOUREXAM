@@ -1861,19 +1861,39 @@ fun FolderCardItem(
                         folder.sectionType.contains("SUBJECT") -> Color(0xFFEFF6FF) to Color(0xFF3B82F6).copy(alpha = 0.3f)
                         else -> Color(0xFFDCFCE7) to AceGreen.copy(alpha = 0.28f)
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(iconBg)
-                            .border(1.dp, iconBorder, RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AceCategoryVectorIcon(
-                            iconType = resolvedSubIcon,
-                            folderName = folder.name,
-                            modifier = Modifier.size(26.dp)
+                    val folderLogoAsset = androidx.compose.runtime.remember(folder.id, folder.name) {
+                        com.example.ui.components.BrandLogoResolver.resolveLogoAssetUri(
+                            title = folder.name,
+                            nodeId = folder.id
                         )
+                    }
+                    if (folderLogoAsset != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(percent = 20))
+                        ) {
+                            com.example.ui.components.BrandLogoImage(
+                                assetUri = folderLogoAsset,
+                                contentDescription = folder.name,
+                                cornerPercent = 20
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(iconBg)
+                                .border(1.dp, iconBorder, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AceCategoryVectorIcon(
+                                iconType = resolvedSubIcon,
+                                folderName = folder.name,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))

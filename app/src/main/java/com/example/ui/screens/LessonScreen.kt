@@ -1378,6 +1378,23 @@ fun SubjectStaticPic(
         "rocket", "neet_jee" -> Color(0xFFFFEDD5) to Color(0xFFFED7AA)
         else -> Color(0xFFF0FDF4) to Color(0xFFBBF7D0)
     }
+    val localLogoAsset = remember(subjectName) {
+        com.example.ui.components.BrandLogoResolver.resolveLogoAssetUri(subjectName)
+    }
+    if (localLogoAsset != null) {
+        Surface(
+            shape = RoundedCornerShape(percent = 20),
+            color = Color.Transparent,
+            modifier = modifier
+        ) {
+            com.example.ui.components.BrandLogoImage(
+                assetUri = localLogoAsset,
+                contentDescription = subjectName,
+                cornerPercent = 20
+            )
+        }
+        return
+    }
     Surface(
         shape = CircleShape,
         color = bgColor,

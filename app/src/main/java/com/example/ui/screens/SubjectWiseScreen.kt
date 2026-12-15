@@ -626,19 +626,39 @@ private fun SubjectCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(gradientColors.first),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = getSubjectIcon(folder.iconType, folder.title),
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                    val subjectLogoAsset = androidx.compose.runtime.remember(folder.id, folder.title) {
+                        com.example.ui.components.BrandLogoResolver.resolveLogoAssetUri(
+                            title = folder.title,
+                            nodeId = folder.id
                         )
+                    }
+                    if (subjectLogoAsset != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(percent = 20))
+                        ) {
+                            com.example.ui.components.BrandLogoImage(
+                                assetUri = subjectLogoAsset,
+                                contentDescription = folder.title,
+                                cornerPercent = 20
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(gradientColors.first),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = getSubjectIcon(folder.iconType, folder.title),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
 
                     Icon(

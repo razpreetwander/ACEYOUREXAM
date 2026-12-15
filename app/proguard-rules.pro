@@ -33,3 +33,8 @@
 -dontwarn org.bouncycastle.**
 -dontwarn sun.misc.Unsafe
 
+# Keep Coil SvgDecoder and AndroidSVG classes for release builds
+-keep class coil.decode.SvgDecoder** { *; }
+-keep class com.caverock.androidsvg.** { *; }
+-dontwarn com.caverock.androidsvg.**
+
