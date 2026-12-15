@@ -885,6 +885,19 @@ private fun SubjectTestsListView(
         return
     }
 
+    val attemptsByTestId = remember(savedAttempts) {
+        val map = HashMap<String, TestAttemptRecord>(savedAttempts.size * 2)
+        for (att in savedAttempts) {
+            if (att.testId.isNotBlank() && att.totalQuestions > 0) {
+                map.putIfAbsent(att.testId, att)
+            }
+        }
+        map
+    }
+    val pausedIdsSet = remember(pausedVersion, repository) {
+        repository?.testEngine?.getPausedTestIdsSnapshot().orEmpty()
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -909,19 +922,6 @@ private fun SubjectTestsListView(
                 demoCount = demoCount,
                 completedCount = completedCount
             )
-        }
-
-        val attemptsByTestId = remember(savedAttempts) {
-            val map = HashMap<String, TestAttemptRecord>(savedAttempts.size * 2)
-            for (att in savedAttempts) {
-                if (att.testId.isNotBlank() && att.totalQuestions > 0) {
-                    map.putIfAbsent(att.testId, att)
-                }
-            }
-            map
-        }
-        val pausedIdsSet = remember(pausedVersion, repository) {
-            repository?.testEngine?.getPausedTestIdsSnapshot().orEmpty()
         }
 
         itemsIndexed(

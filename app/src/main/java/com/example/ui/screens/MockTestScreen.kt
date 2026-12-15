@@ -2558,6 +2558,15 @@ private fun TestResultReviewScreen(
             }
         }
     ) { padding ->
+        val questionIndexById = remember(activeReviewQuestions) {
+            activeReviewQuestions.withIndex().associate { (i, question) -> question.id to i }
+        }
+        val savedQuestionsList by com.example.data.SavedQuestionsManager.savedQuestions.collectAsState()
+        val savedQuestionIdsSet = remember(savedQuestionsList) {
+            savedQuestionsList.mapTo(HashSet(savedQuestionsList.size)) { it.id }
+        }
+        val reviewCtx = androidx.compose.ui.platform.LocalContext.current
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -3054,16 +3063,6 @@ private fun TestResultReviewScreen(
                     }
                 }
             }
-
-            // Pre-compute O(1) index map and saved questions once so scrolling solution cards stays 60fps
-            val questionIndexById = remember(activeReviewQuestions) {
-                activeReviewQuestions.withIndex().associate { (i, question) -> question.id to i }
-            }
-            val savedQuestionsList by com.example.data.SavedQuestionsManager.savedQuestions.collectAsState()
-            val savedQuestionIdsSet = remember(savedQuestionsList) {
-                savedQuestionsList.mapTo(HashSet(savedQuestionsList.size)) { it.id }
-            }
-            val reviewCtx = androidx.compose.ui.platform.LocalContext.current
 
             // Questions List with Solutions & Explanations
             items(

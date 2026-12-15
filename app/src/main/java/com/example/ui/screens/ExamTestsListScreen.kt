@@ -2390,6 +2390,18 @@ private fun TestsListView(
             }
             val totalDemoTestsCount = remember(tests) { tests.count { it.isFreeDemoTest } }
             val folderCleanPath = subtitle.substringAfter("•").trim().ifBlank { subtitle }
+            val attemptsByTestId = remember(savedAttempts) {
+                val map = HashMap<String, TestAttemptRecord>(savedAttempts.size * 2)
+                for (att in savedAttempts) {
+                    if (att.testId.isNotBlank() && att.totalQuestions > 0) {
+                        map.putIfAbsent(att.testId, att)
+                    }
+                }
+                map
+            }
+            val pausedIdsSet = remember(pausedVersion, repository) {
+                repository?.testEngine?.getPausedTestIdsSnapshot().orEmpty()
+            }
 
             LazyColumn(
                 state = listState,
@@ -2518,19 +2530,6 @@ private fun TestsListView(
                             }
                         }
                     }
-                }
-
-                val attemptsByTestId = remember(savedAttempts) {
-                    val map = HashMap<String, TestAttemptRecord>(savedAttempts.size * 2)
-                    for (att in savedAttempts) {
-                        if (att.testId.isNotBlank() && att.totalQuestions > 0) {
-                            map.putIfAbsent(att.testId, att)
-                        }
-                    }
-                    map
-                }
-                val pausedIdsSet = remember(pausedVersion, repository) {
-                    repository?.testEngine?.getPausedTestIdsSnapshot().orEmpty()
                 }
 
                 itemsIndexed(
