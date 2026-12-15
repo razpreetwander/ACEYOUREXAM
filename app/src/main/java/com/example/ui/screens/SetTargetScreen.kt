@@ -424,17 +424,25 @@ fun SetTargetScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
                             Text(
                                 text = "Diamond Packs",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = AceTextDark
+                                color = AceTextDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Unlock paid tests & series",
                                 fontSize = 12.sp,
-                                color = Color(0xFF64748B)
+                                color = Color(0xFF64748B),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Surface(
@@ -447,6 +455,8 @@ fun SetTargetScreen(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = blueDeep,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -491,7 +501,9 @@ fun SetTargetScreen(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -518,7 +530,7 @@ fun SetTargetScreen(
 
                                         Spacer(modifier = Modifier.width(12.dp))
 
-                                        Column {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -527,7 +539,10 @@ fun SetTargetScreen(
                                                     text = pack.label,
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    color = if (isSelected) blueDeep else Color(0xFF64748B)
+                                                    color = if (isSelected) blueDeep else Color(0xFF64748B),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
                                                 if (isPopular) {
                                                     Surface(
@@ -540,6 +555,8 @@ fun SetTargetScreen(
                                                             fontSize = 9.sp,
                                                             fontWeight = FontWeight.ExtraBold,
                                                             color = Color(0xFFB45309),
+                                                            maxLines = 1,
+                                                            softWrap = false,
                                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                                                         )
                                                     }
@@ -550,7 +567,9 @@ fun SetTargetScreen(
                                                 text = "${pack.diamonds} Diamonds",
                                                 fontSize = 17.sp,
                                                 fontWeight = FontWeight.Black,
-                                                color = AceTextDark
+                                                color = AceTextDark,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                     }
@@ -569,6 +588,8 @@ fun SetTargetScreen(
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Black,
                                             color = if (isSelected) Color.White else AceTextDark,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                         )
                                     }

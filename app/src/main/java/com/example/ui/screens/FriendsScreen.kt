@@ -536,7 +536,10 @@ fun FriendsScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { onOpenProfile(myUserName) }
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                                .clickable { onOpenProfile(myUserName) }
                         ) {
                             UserAvatarBox(
                                 name = myUserName.ifBlank { "You" },
@@ -551,19 +554,23 @@ fun FriendsScreen(
                                     .border(1.5.dp, Color(0xFF0F4739), CircleShape)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Chat",
                                     fontFamily = MinecraftFontFamily,
                                     fontSize = 24.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF0F172A)
+                                    color = Color(0xFF0F172A),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Text(
                                     text = if (myUserHandle.startsWith("@")) myUserHandle else "@$myUserHandle",
                                     fontSize = 11.5.sp,
                                     color = Color(0xFF64748B),
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -2146,7 +2153,7 @@ private fun SearchResultsListContent(
                                     ) {
                                         Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Chat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Chat", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                     }
                                 }
                                 ChatRequestStatus.PENDING_INCOMING -> {
@@ -2157,7 +2164,7 @@ private fun SearchResultsListContent(
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
-                                            Text("Accept", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Text("Accept", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                         }
                                         OutlinedButton(
                                             onClick = { onDecline(user) },
@@ -2165,7 +2172,7 @@ private fun SearchResultsListContent(
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                             border = BorderStroke(1.dp, Color(0xFFEF4444))
                                         ) {
-                                            Text("Decline", fontSize = 11.sp, color = Color(0xFFEF4444))
+                                            Text("Decline", fontSize = 11.sp, color = Color(0xFFEF4444), maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
@@ -2180,6 +2187,8 @@ private fun SearchResultsListContent(
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color(0xFFEA580C),
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }
@@ -2193,11 +2202,11 @@ private fun SearchResultsListContent(
                                     ) {
                                         Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Request", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Request", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                     }
                                 }
                                 ChatRequestStatus.BLOCKED, null -> {
-                                    Text("Blocked", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                                    Text("Blocked", fontSize = 11.sp, color = Color(0xFF94A3B8), maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -2224,7 +2233,9 @@ private fun SearchResultsListContent(
                             text = if (showPhoneContactsInSearch) "Hide Phone Contacts (${matchingPhoneContacts.size})" else "Share / Invite from Phone Contacts (${matchingPhoneContacts.size})",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F4739)
+                            color = Color(0xFF0F4739),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -2482,13 +2493,18 @@ private fun ChatsListContent(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = AceTextDark,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = user.lastMessageTime,
                                     fontSize = 11.sp,
-                                    color = Color(0xFF94A3B8)
+                                    color = Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
 
@@ -2505,6 +2521,8 @@ private fun ChatsListContent(
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = AceGreenDark,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
@@ -2514,7 +2532,10 @@ private fun ChatsListContent(
                                 Text(
                                     text = "• ${user.targetExam}",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF64748B)
+                                    color = Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
 
@@ -2730,7 +2751,12 @@ private fun RequestsListContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
                                 UserAvatarBox(
                                     userCharId = user.userCharId,
                                     userPoseIndex = user.userPoseIndex,
@@ -2742,17 +2768,21 @@ private fun RequestsListContent(
                                     modifier = Modifier.size(38.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = user.name,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = AceTextDark
+                                        color = AceTextDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "UID: #${user.userDigit} • ${user.targetExam}",
                                         fontSize = 11.sp,
-                                        color = Color(0xFF64748B)
+                                        color = Color(0xFF64748B),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -3020,6 +3050,7 @@ private fun RequestsListContent(
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .padding(end = 8.dp)
                             .clickable { onViewProfile(user) },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -3036,13 +3067,16 @@ private fun RequestsListContent(
 
                         Spacer(modifier = Modifier.width(12.dp))
 
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = user.name,
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = AceTextDark
+                                    color = AceTextDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
@@ -3055,6 +3089,8 @@ private fun RequestsListContent(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = AceGreenDark,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
                                 }
@@ -3063,7 +3099,9 @@ private fun RequestsListContent(
                                 text = "${user.username} • ${user.targetExam}",
                                 fontSize = 11.5.sp,
                                 color = Color(0xFF64748B),
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (user.bio.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(2.dp))
@@ -3098,7 +3136,9 @@ private fun RequestsListContent(
                                 text = "Request",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -5457,7 +5497,12 @@ private fun SharedScoreCardSolutionsDialog(
                                         text = "Question ${index + 1}",
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
-                                        color = Color(0xFF0F4739)
+                                        color = Color(0xFF0F4739),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Surface(
                                         color = statusColor.copy(alpha = 0.12f),
@@ -5468,6 +5513,8 @@ private fun SharedScoreCardSolutionsDialog(
                                             color = statusColor,
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
@@ -5521,21 +5568,31 @@ private fun SharedScoreCardSolutionsDialog(
                                             text = optText,
                                             fontSize = 13.5.sp,
                                             color = Color(0xFF0F172A),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 6.dp)
                                         )
                                         if (isThisCorrect) {
                                             Text(
-                                                text = if (isThisUserSelected) "Correct ($senderName)" else "Correct Answer",
+                                                text = if (isThisUserSelected) "Correct ($senderName)" else "Correct",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF16A34A)
+                                                color = Color(0xFF16A34A),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 110.dp)
                                             )
                                         } else if (isThisUserSelected) {
                                             Text(
                                                 text = "$senderName's Answer",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFDC2626)
+                                                color = Color(0xFFDC2626),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 110.dp)
                                             )
                                         }
                                     }

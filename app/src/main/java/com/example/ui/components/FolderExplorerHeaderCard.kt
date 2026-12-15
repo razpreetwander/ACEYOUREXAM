@@ -179,17 +179,6 @@ fun FolderExplorerHeaderCard(
                                 overflow = TextOverflow.Ellipsis,
                                 lineHeight = 22.sp
                             )
-
-                            if (subtitle.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = subtitle,
-                                    fontSize = 11.5.sp,
-                                    color = Color.White.copy(alpha = 0.84f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                     }
 
@@ -209,14 +198,6 @@ fun FolderExplorerHeaderCard(
                             FolderStatBadge(
                                 icon = Icons.Default.Quiz,
                                 label = "$testCount Test${if (testCount == 1) "" else "s"}"
-                            )
-                        }
-                        if (demoCount > 0) {
-                            FolderStatBadge(
-                                icon = Icons.Default.Star,
-                                label = "$demoCount Free Demo",
-                                highlightBg = Color(0xFFFEF3C7),
-                                highlightFg = Color(0xFF92400E)
                             )
                         }
                         if (safeCompleted > 0) {

@@ -1930,21 +1930,12 @@ fun FolderCardItem(
 
                         Text(
                             text = folder.name,
-                            fontSize = 14.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = AceTextDark,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (folder.hindiName.isNotBlank() && folder.hindiName != folder.name) {
-                            Text(
-                                text = folder.hindiName,
-                                fontSize = 11.5.sp,
-                                color = Color(0xFF64748B),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
 
@@ -2017,7 +2008,7 @@ private fun SubExamsListView(
             item(key = "subexam_hero_${examName}_$folderPath") {
                 FolderExplorerHeaderCard(
                     title = examName,
-                    subtitle = folderPath.ifBlank { "Explore organized folders & test series" },
+                    subtitle = "",
                     iconType = resolveFolderIconType(examIconType, examName),
                     depthLabel = "EXPLORE FOLDERS",
                     accentColor = AceGreenDark,
@@ -2413,7 +2404,7 @@ private fun TestsListView(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         FolderExplorerHeaderCard(
                             title = title,
-                            subtitle = folderCleanPath,
+                            subtitle = "",
                             iconType = resolveFolderIconType("book", title),
                             depthLabel = if (paidOnlyMode) "PAID SERIES" else "TEST FOLDER",
                             accentColor = if (paidOnlyMode) Color(0xFFB45309) else AceGreenDark,
@@ -2454,6 +2445,8 @@ private fun TestsListView(
                                                 fontSize = 11.sp,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                                 color = if (isSelected) Color.White else Color(0xFF475569),
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
@@ -2523,6 +2516,8 @@ private fun TestsListView(
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
@@ -2847,8 +2842,24 @@ fun TestCard(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
+                val displayTestTitle = remember(test.title, test.folderName, test.examName) {
+                    val raw = test.title.trim()
+                    val dashIdx = raw.indexOf(" - ")
+                    if (dashIdx in 3..30 && raw.length - dashIdx > 8) {
+                        val prefix = raw.substring(0, dashIdx).trim()
+                        val examHints = listOf(test.examName, test.folderName).filter { it.isNotBlank() }
+                        val matchesExam = examHints.any { hint ->
+                            val tokens = hint.split(" ", "/", "-").filter { it.length >= 2 }
+                            tokens.isNotEmpty() && tokens.all { t -> prefix.contains(t, ignoreCase = true) }
+                        }
+                        if (matchesExam) raw.substring(dashIdx + 3).trim() else raw
+                    } else {
+                        raw
+                    }
+                }
+
                 Text(
-                    text = test.title,
+                    text = displayTestTitle,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = AceTextDark,
@@ -2857,7 +2868,7 @@ fun TestCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(7.dp))
 
                 val isPdfItem = test.isPdf || test.pdfUrl.isNotBlank()
                 if (isPdfItem) {
@@ -2874,21 +2885,25 @@ fun TestCard(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFB91C1C),
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                         Text(
-                            text = "Study Material • Tap to Open",
+                            text = "Tap to Open",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Color(0xFF64748B)
+                            color = Color(0xFF64748B),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 } else {
-                    // Time, Questions, Marks
+                    // Clean Time & Questions row only (no verbose Marks / +2 / -0.5 clutter pills)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -2897,12 +2912,14 @@ fun TestCard(
                                 tint = Color(0xFF64748B),
                                 modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = test.duration,
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF475569)
+                                color = Color(0xFF475569),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -2913,63 +2930,14 @@ fun TestCard(
                                 tint = Color(0xFF64748B),
                                 modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "${test.questions} Qs",
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF475569)
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Grade,
-                                contentDescription = null,
-                                tint = Color(0xFFB45309),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "${test.totalMarksFormatted} Marks",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFB45309)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Positive & Negative Marking Pill Row
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFECFDF5)
-                        ) {
-                            Text(
-                                text = "+${test.marksPerCorrectFormatted} Correct",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF047857),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-
-                        val negActive = test.hasNegativeMarking && test.negativeMarks > 0.0
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (negActive) Color(0xFFFEF2F2) else Color(0xFFF1F5F9)
-                        ) {
-                            Text(
-                                text = if (negActive) "-${test.negativeMarksFormatted} Wrong" else "No Negative Marking",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (negActive) Color(0xFFDC2626) else Color(0xFF475569),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                color = Color(0xFF475569),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -3013,7 +2981,9 @@ fun TestCard(
                                         text = test.dualLockBadgeText,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 11.5.sp,
-                                        color = Color.White
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -3057,7 +3027,9 @@ fun TestCard(
                                         text = "Resume",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
-                                        color = Color.White
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -3069,20 +3041,18 @@ fun TestCard(
                             color = Color(0xFFF1F5F9),
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
                             modifier = Modifier
-                                .width(112.dp)
+                                .widthIn(min = 108.dp)
                                 .height(30.dp)
                                 .clickable { onViewResult?.invoke() ?: onClick() }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 8.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
                                 Icon(Icons.Default.Visibility, contentDescription = null, tint = AceTextDark, modifier = Modifier.size(12.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Result", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = AceTextDark, maxLines = 1)
+                                Text("Result", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = AceTextDark, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -3092,20 +3062,18 @@ fun TestCard(
                         color = Color(0xFFF1F5F9),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
                         modifier = Modifier
-                            .width(112.dp)
+                            .widthIn(min = 108.dp)
                             .height(34.dp)
                             .clickable { onClick() }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 8.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp)
                         ) {
                             Icon(Icons.Default.Visibility, contentDescription = null, tint = AceTextDark, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Result", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = AceTextDark, maxLines = 1)
+                            Text("Result", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = AceTextDark, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -3113,7 +3081,7 @@ fun TestCard(
                         shape = RoundedCornerShape(10.dp),
                         color = AceGreen,
                         modifier = Modifier
-                            .width(112.dp)
+                            .widthIn(min = 108.dp)
                             .height(34.dp)
                             .clickable {
                                 if (onReattempt != null) onReattempt() else onClick()
@@ -3122,13 +3090,11 @@ fun TestCard(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 8.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp)
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Re-attempt", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.White, maxLines = 1)
+                            Text("Re-attempt", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = Color.White, maxLines = 1, softWrap = false)
                         }
                     }
                 } else if (test.isPdf || test.pdfUrl.isNotBlank()) {
@@ -3168,7 +3134,7 @@ fun TestCard(
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -3183,8 +3149,10 @@ fun TestCard(
                                     Text(
                                         text = "Open PDF",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = Color.White
+                                        fontSize = 12.5.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -3212,7 +3180,7 @@ fun TestCard(
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -3227,8 +3195,10 @@ fun TestCard(
                                     Text(
                                         text = "Start Test",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = Color.White
+                                        fontSize = 12.5.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -3501,13 +3471,20 @@ fun DualUnlockItemDialog(
                                     text = "Diamond Balance",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (hasEnoughDiamonds) Color(0xFF065F46) else Color(0xFF1E40AF)
+                                    color = if (hasEnoughDiamonds) Color(0xFF065F46) else Color(0xFF1E40AF),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "$studentDiamonds Diamonds",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (hasEnoughDiamonds) Color(0xFF047857) else Color(0xFF1D4ED8)
+                                    color = if (hasEnoughDiamonds) Color(0xFF047857) else Color(0xFF1D4ED8),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             if (!hasEnoughDiamonds) {
@@ -3751,18 +3728,26 @@ fun BuyDiamondsStoreDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
                                 Text(
                                     text = pack.label,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) Color(0xFF1D4ED8) else Color(0xFF64748B)
+                                    color = if (isSelected) Color(0xFF1D4ED8) else Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "${pack.diamonds} Diamonds",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = AceTextDark
+                                    color = AceTextDark,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
 
@@ -3775,6 +3760,8 @@ fun BuyDiamondsStoreDialog(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }

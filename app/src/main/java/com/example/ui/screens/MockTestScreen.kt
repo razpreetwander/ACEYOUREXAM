@@ -424,13 +424,19 @@ fun MockTestScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 10.dp)
+                                        ) {
                                             Text(
                                                 text = "Attempt #${att.attemptNumber} • ${att.dateFormatted}",
                                                 fontFamily = FontFamily.Default,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = AceTextDark
+                                                color = AceTextDark,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = "Correct: ${att.correctCount} | Wrong: ${att.incorrectCount} | Skipped: ${att.unattemptedCount}",
@@ -445,13 +451,17 @@ fun MockTestScreen(
                                                 fontFamily = FontFamily.Default,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 15.sp,
-                                                color = AceGreen
+                                                color = AceGreen,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                             Text(
                                                 text = "${att.percentageFormatted}% • ${att.accuracyPercentage}% Acc",
                                                 fontFamily = FontFamily.Default,
                                                 fontSize = 11.sp,
-                                                color = AceGreenDark
+                                                color = AceGreenDark,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                     }
@@ -1157,7 +1167,7 @@ private fun PreTestLanguageSelectionScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.width(14.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = config.title,
                                     fontFamily = FontFamily.Default,
@@ -1165,14 +1175,6 @@ private fun PreTestLanguageSelectionScreen(
                                     fontSize = 18.sp,
                                     color = AceTextDark,
                                     lineHeight = 24.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (config.folderPath.isNotBlank()) config.folderPath else "Ready to test your knowledge?",
-                                    fontFamily = FontFamily.Default,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AceGreenDark
                                 )
                             }
                         }
@@ -1184,32 +1186,36 @@ private fun PreTestLanguageSelectionScreen(
                         // Quick info cards
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             ExamMetricItem(
                                 icon = Icons.Default.Timer,
                                 title = "Time Limit",
-                                value = "${config.timeLimitMinutes} Mins"
+                                value = "${config.timeLimitMinutes} Mins",
+                                modifier = Modifier.weight(1f)
                             )
                             ExamMetricItem(
                                 icon = Icons.Default.HelpOutline,
                                 title = "Questions",
-                                value = "${config.questions.size} Qs"
+                                value = "${config.questions.size} Qs",
+                                modifier = Modifier.weight(1f)
                             )
                             ExamMetricItem(
                                 icon = Icons.Default.Grade,
                                 title = "Total Marks",
-                                value = "${config.totalMarksFormatted} M"
+                                value = "${config.totalMarksFormatted} M",
+                                modifier = Modifier.weight(1f)
                             )
                             val negLabel = if (config.hasNegativeMarking && config.negativeMarks > 0.0) {
                                 "-${config.negativeMarksFormatted}"
                             } else {
-                                "0 (No Neg)"
+                                "0"
                             }
                             ExamMetricItem(
                                 icon = Icons.Default.CheckCircle,
                                 title = "Marking",
-                                value = "+${config.marksPerCorrectFormatted} / $negLabel"
+                                value = "+${config.marksPerCorrectFormatted}/$negLabel",
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -1242,13 +1248,24 @@ private fun PreTestLanguageSelectionScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Correct Answer (Positive Marks):", fontSize = 13.sp, color = Color(0xFF475569))
+                            Text(
+                                "Correct Answer (Positive):",
+                                fontSize = 13.sp,
+                                color = Color(0xFF475569),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFECFDF5)) {
                                 Text(
                                     text = "+${config.marksPerCorrectFormatted} Marks",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF047857),
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -1260,16 +1277,27 @@ private fun PreTestLanguageSelectionScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Wrong Answer (Negative Marking):", fontSize = 13.sp, color = Color(0xFF475569))
+                            Text(
+                                "Wrong Answer (Negative):",
+                                fontSize = 13.sp,
+                                color = Color(0xFF475569),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = if (negEnabled) Color(0xFFFEF2F2) else Color(0xFFF1F5F9)
                             ) {
                                 Text(
-                                    text = if (negEnabled) "-${config.negativeMarksFormatted} Marks" else "No Negative Marking (0)",
+                                    text = if (negEnabled) "-${config.negativeMarksFormatted} Marks" else "No Negative (0)",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (negEnabled) Color(0xFFDC2626) else Color(0xFF334155),
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -1280,12 +1308,21 @@ private fun PreTestLanguageSelectionScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Total / Maximum Marks:", fontSize = 13.sp, color = Color(0xFF475569))
+                            Text(
+                                "Maximum Marks:",
+                                fontSize = 13.sp,
+                                color = Color(0xFF475569),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
                             Text(
                                 text = "${config.totalMarksFormatted} Marks",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = AceTextDark
+                                color = AceTextDark,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -1294,12 +1331,21 @@ private fun PreTestLanguageSelectionScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Total Questions:", fontSize = 13.sp, color = Color(0xFF475569))
+                            Text(
+                                "Total Questions:",
+                                fontSize = 13.sp,
+                                color = Color(0xFF475569),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
                             Text(
                                 text = "${config.questions.size} Questions",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = AceTextDark
+                                color = AceTextDark,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -1308,12 +1354,21 @@ private fun PreTestLanguageSelectionScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Time Limit:", fontSize = 13.sp, color = Color(0xFF475569))
+                            Text(
+                                "Time Limit:",
+                                fontSize = 13.sp,
+                                color = Color(0xFF475569),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
                             Text(
                                 text = "${config.timeLimitMinutes} Minutes",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = AceTextDark
+                                color = AceTextDark,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -1411,7 +1466,9 @@ private fun PreTestLanguageSelectionScreen(
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             fontSize = 13.sp,
                                             color = if (isSelected) Color(0xFF065F46) else Color(0xFF334155),
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -1455,7 +1512,9 @@ private fun PreTestLanguageSelectionScreen(
                                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                                     fontSize = 13.sp,
                                                     color = if (isSelected) Color(0xFF065F46) else Color(0xFF334155),
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
@@ -2038,7 +2097,12 @@ private fun ActiveMockTestQuestionScreen(
                             fontFamily = FontFamily.Default,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = AceGreenDark
+                            color = AceGreenDark,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
 
                         val status = currentQ?.let { state.questionStatuses[it.id] ?: state.questionStatuses[it.baseId] } ?: QuestionStatus.NOT_VISITED
@@ -2059,6 +2123,8 @@ private fun ActiveMockTestQuestionScreen(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = statusColor,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -2190,13 +2256,16 @@ private fun ActiveMockTestQuestionScreen(
                         // Previous Button
                         TextButton(
                             onClick = { engine.previousQuestion() },
-                            enabled = state.currentQuestionIndex > 0
+                            enabled = state.currentQuestionIndex > 0,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "Previous",
                                 fontFamily = FontFamily.Default,
                                 fontWeight = FontWeight.Bold,
-                                color = if (state.currentQuestionIndex > 0) AceTextDark else Color.LightGray
+                                color = if (state.currentQuestionIndex > 0) AceTextDark else Color.LightGray,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -2207,11 +2276,19 @@ private fun ActiveMockTestQuestionScreen(
                                 TextButton(
                                     onClick = {
                                         currentQ?.let { engine.clearResponse(it.id) }
-                                    }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
-                                    Text("Clear", fontFamily = FontFamily.Default, fontSize = 12.sp, color = AceTextMuted)
+                                    Text(
+                                        "Clear",
+                                        fontFamily = FontFamily.Default,
+                                        fontSize = 12.sp,
+                                        color = AceTextMuted,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
                             }
 
                             // Mark for review
@@ -2219,17 +2296,19 @@ private fun ActiveMockTestQuestionScreen(
                                 onClick = { engine.markAndNext() },
                                 shape = RoundedCornerShape(8.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = "Mark",
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFF59E0B)
+                                    color = Color(0xFFF59E0B),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
 
                             val isLast = state.currentQuestionIndex >= questions.size - 1
 
@@ -2244,13 +2323,15 @@ private fun ActiveMockTestQuestionScreen(
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = AceGreen),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = if (isLast) "Submit Test" else "Save & Next",
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -2523,7 +2604,7 @@ private fun TestResultReviewScreen(
                     }
                 }
 
-                // Two-Tab Switcher: A. Performance Overview | B. Solutions Review
+                // Two-Tab Switcher: Scorecard | Solutions Review
                 TabRow(
                     selectedTabIndex = selectedSectionTab,
                     containerColor = Color.White,
@@ -2534,10 +2615,12 @@ private fun TestResultReviewScreen(
                         onClick = { selectedSectionTab = 0 },
                         text = {
                             Text(
-                                text = "Performance & Scorecard",
+                                text = "Scorecard",
                                 fontFamily = FontFamily.Default,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     )
@@ -2549,7 +2632,9 @@ private fun TestResultReviewScreen(
                                 text = "Solutions (${activeReviewQuestions.size})",
                                 fontFamily = FontFamily.Default,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     )
@@ -2578,7 +2663,7 @@ private fun TestResultReviewScreen(
                 item {
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // SECTION A: Performance Overview & Progress Card
+                    // SECTION A: Clean Performance Scorecard Card
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = Color.White,
@@ -2586,25 +2671,9 @@ private fun TestResultReviewScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier.padding(18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(if (evaluation.percentage >= 50.0) Color(0xFFDCFCE7) else Color(0xFFFEF3C7)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (evaluation.percentage >= 50.0) Icons.Default.EmojiEvents else Icons.Default.TrendingUp,
-                                    contentDescription = "Result",
-                                    tint = if (evaluation.percentage >= 50.0) Color(0xFF16A34A) else Color(0xFFD97706),
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-
                             val motivationalText = when {
                                 evaluation.percentage >= 80.0 -> "Outstanding! You Aced It"
                                 evaluation.percentage >= 50.0 -> "Good Job! Keep Practicing"
@@ -2615,21 +2684,14 @@ private fun TestResultReviewScreen(
                                 text = motivationalText,
                                 fontFamily = FontFamily.Default,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
+                                fontSize = 16.sp,
                                 color = AceGreenDark,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
 
-                            val cleanSubj = config.subject.takeIf { it.isNotBlank() && !it.equals("General", true) && !it.equals("Pass", true) }
-                            Text(
-                                text = if (cleanSubj != null) "${config.title} • $cleanSubj" else config.title,
-                                fontFamily = FontFamily.Default,
-                                fontSize = 13.sp,
-                                color = AceTextMuted,
-                                textAlign = TextAlign.Center
-                            )
-
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
                             // Final Score X / Total Marks
                             Row(verticalAlignment = Alignment.Bottom) {
@@ -2637,14 +2699,14 @@ private fun TestResultReviewScreen(
                                     text = evaluation.scoreFormatted,
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 46.sp,
+                                    fontSize = 44.sp,
                                     color = AceGreen
                                 )
                                 Text(
                                     text = " / ${evaluation.maxMarksFormatted} Marks",
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp,
+                                    fontSize = 18.sp,
                                     color = AceTextMuted,
                                     modifier = Modifier.padding(bottom = 8.dp)
                                 )
@@ -2654,7 +2716,7 @@ private fun TestResultReviewScreen(
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
+                                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
                             ) {
                                 Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFDCFCE7)) {
                                     Text(
@@ -2662,6 +2724,8 @@ private fun TestResultReviewScreen(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF15803D),
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -2671,6 +2735,8 @@ private fun TestResultReviewScreen(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF0369A1),
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -2680,6 +2746,8 @@ private fun TestResultReviewScreen(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF334155),
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -2696,66 +2764,100 @@ private fun TestResultReviewScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Marking Scheme:", fontSize = 12.sp, color = Color(0xFF64748B))
                                         Text(
-                                            text = "+${config.marksPerCorrectFormatted} Correct  •  $negSchemeStr Wrong",
+                                            text = "Marking Scheme",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF64748B),
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "+${config.marksPerCorrectFormatted} Correct • $negSchemeStr",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = AceTextDark
+                                            color = AceTextDark,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Positive Marks Gained:", fontSize = 12.sp, color = Color(0xFF16A34A))
+                                        Text(
+                                            text = "Positive Marks",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF16A34A),
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
                                         Text(
                                             text = "+${evaluation.positiveMarksFormatted} (${evaluation.correctCount} × +${config.marksPerCorrectFormatted})",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF16A34A)
+                                            color = Color(0xFF16A34A),
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Negative Marks Deducted:", fontSize = 12.sp, color = Color(0xFFDC2626))
                                         Text(
-                                            text = if (negEnabled) "-${evaluation.negativeMarksFormatted} (${evaluation.incorrectCount} × -${config.negativeMarksFormatted})" else "0 (Negative Marking Off)",
+                                            text = "Negative Deducted",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFFDC2626),
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (negEnabled) "-${evaluation.negativeMarksFormatted} (${evaluation.incorrectCount} × -${config.negativeMarksFormatted})" else "0 (Off)",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (negEnabled) Color(0xFFDC2626) else Color(0xFF64748B)
+                                            color = if (negEnabled) Color(0xFFDC2626) else Color(0xFF64748B),
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
+                                    HorizontalDivider(color = Color(0xFFE2E8F0))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Final Score:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AceTextDark)
+                                        Text(
+                                            text = "Final Score",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AceTextDark,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            maxLines = 1
+                                        )
                                         Text(
                                             text = "${evaluation.scoreFormatted} / ${evaluation.maxMarksFormatted} (${evaluation.percentageFormatted}%)",
-                                            fontSize = 12.sp,
+                                            fontSize = 12.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = AceGreenDark
+                                            color = AceGreenDark,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(16.dp))
-                            com.example.ui.components.TestResultProgressCard(
-                                evaluation = evaluation,
-                                questions = activeReviewQuestions,
-                                userAnswers = state.answers,
-                                attemptHistory = attemptHistory
-                            )
                             if (!LocalModeConfig.OFFLINE_CATALOG_ONLY) {
                                 Spacer(modifier = Modifier.height(12.dp))
                                 com.example.ui.components.TestLeaderboardCard(
@@ -2767,38 +2869,42 @@ private fun TestResultReviewScreen(
                                     currentUserTimeSeconds = evaluation.timeSpentSeconds
                                 )
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
                             HorizontalDivider(color = Color(0xFFF1F5F9))
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            // Visual Breakdown of Correct (Green), Wrong (Red), Unattempted (Gray), Accuracy
+                            // Equal-width Breakdown Tiles: Correct, Wrong, Skipped, Accuracy
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 ResultStatBox(
                                     label = "Correct",
                                     value = "${evaluation.correctCount}",
                                     color = Color(0xFF16A34A),
-                                    icon = Icons.Default.Check
+                                    icon = Icons.Default.Check,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 ResultStatBox(
                                     label = "Wrong",
                                     value = "${evaluation.incorrectCount}",
                                     color = Color(0xFFEF4444),
-                                    icon = Icons.Default.Close
+                                    icon = Icons.Default.Close,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 ResultStatBox(
-                                    label = "Unattempted",
+                                    label = "Skipped",
                                     value = "${evaluation.unattemptedCount}",
                                     color = Color(0xFF64748B),
-                                    icon = Icons.Default.HelpOutline
+                                    icon = Icons.Default.HelpOutline,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 ResultStatBox(
                                     label = "Accuracy",
                                     value = "${evaluation.accuracyPercentage}%",
                                     color = Color(0xFF0288D1),
-                                    icon = Icons.Default.CheckCircle
+                                    icon = Icons.Default.CheckCircle,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
 
@@ -2812,26 +2918,42 @@ private fun TestResultReviewScreen(
                                     onClick = { selectedSectionTab = 1 },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = AceGreen),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp)
+                                        .height(46.dp)
                                 ) {
-                                    Icon(Icons.Default.Lightbulb, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("View Solutions", fontWeight = FontWeight.Bold, color = Color.White)
+                                    Icon(Icons.Default.Lightbulb, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Solutions",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
 
                                 OutlinedButton(
                                     onClick = onReattempt,
                                     shape = RoundedCornerShape(12.dp),
                                     border = androidx.compose.foundation.BorderStroke(1.5.dp, AceGreen),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp)
+                                        .height(46.dp)
                                 ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, tint = AceGreen, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Re-attempt", fontWeight = FontWeight.Bold, color = AceGreen)
+                                    Icon(Icons.Default.Refresh, contentDescription = null, tint = AceGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Re-attempt",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AceGreen,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
 
@@ -2853,7 +2975,9 @@ private fun TestResultReviewScreen(
                                     Text(
                                         text = "Review Wrong Questions (${evaluation.incorrectCount})",
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFDC2626)
+                                        color = Color(0xFFDC2626),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -2871,21 +2995,26 @@ private fun TestResultReviewScreen(
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(18.dp)) {
+                            Column(modifier = Modifier.padding(16.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.TrendingUp, contentDescription = null, tint = AceGreen, modifier = Modifier.size(22.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    ) {
+                                        Icon(Icons.Default.TrendingUp, contentDescription = null, tint = AceGreen, modifier = Modifier.size(20.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Column {
                                             Text(
                                                 text = "Attempt History & Progress",
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 15.sp,
-                                                color = AceTextDark
+                                                fontSize = 14.5.sp,
+                                                color = AceTextDark,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = "Total Attempts: ${attemptHistory.size}",
@@ -2905,17 +3034,19 @@ private fun TestResultReviewScreen(
                                             color = if (diff >= 0.0) Color(0xFFDCFCE7) else Color(0xFFFEF2F2)
                                         ) {
                                             Text(
-                                                text = "Attempt #1 vs Latest: $diffLabel",
+                                                text = diffLabel,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (diff >= 0.0) Color(0xFF15803D) else Color(0xFFDC2626),
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
 
                                 attemptHistory.reversed().take(5).forEachIndexed { idx, att ->
                                     val attemptNum = att.attemptNumber.takeIf { it > 0 } ?: (attemptHistory.size - idx)
@@ -2937,31 +3068,43 @@ private fun TestResultReviewScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 10.dp)
+                                            ) {
                                                 Text(
                                                     text = "Attempt #$attemptNum" + if (idx == 0) " (Latest)" else "",
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 13.sp,
-                                                    color = AceTextDark
+                                                    color = AceTextDark,
+                                                    maxLines = 1,
+                                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                 )
                                                 Text(
                                                     text = "${att.dateFormatted} • ${att.correctCount} Right • ${att.incorrectCount} Wrong • ${att.unattemptedCount} Left",
                                                     fontSize = 11.sp,
-                                                    color = Color(0xFF64748B)
+                                                    color = Color(0xFF64748B),
+                                                    maxLines = 1,
+                                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                 )
                                             }
                                             Column(horizontalAlignment = Alignment.End) {
                                                 Text(
                                                     text = "${att.scoreFormatted} / ${att.maxMarksFormatted}",
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 14.sp,
-                                                    color = AceGreenDark
+                                                    fontSize = 13.5.sp,
+                                                    color = AceGreenDark,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                                 Text(
                                                     text = "${att.percentageFormatted}% (${att.accuracyPercentage}% Acc)",
-                                                    fontSize = 11.sp,
+                                                    fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = AceGreen
+                                                    color = AceGreen,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
                                         }
@@ -3099,13 +3242,19 @@ private fun TestResultReviewScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            ) {
                                 Text(
                                     text = "Q${qIndex + 1}. [$cleanQSubj]",
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
-                                    color = AceGreenDark
+                                    color = AceGreenDark,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 IconButton(
                                     onClick = {
@@ -3144,7 +3293,7 @@ private fun TestResultReviewScreen(
                                 else -> Color(0xFFEF4444)
                             }
                             val badgeLabel = when {
-                                isSkipped -> "Unattempted (0)"
+                                isSkipped -> "Skipped (0)"
                                 isCorrect -> "Correct (+${config.marksPerCorrectFormatted})"
                                 else -> if (config.hasNegativeMarking && config.negativeMarks > 0.0) {
                                     "Wrong (-${config.negativeMarksFormatted})"
@@ -3163,6 +3312,8 @@ private fun TestResultReviewScreen(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = badgeColor,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -3372,12 +3523,13 @@ private fun ResultStatBox(
     label: String,
     value: String,
     color: Color,
-    icon: androidx.compose.ui.graphics.vector.ImageVector
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = color.copy(alpha = 0.08f),
-        modifier = Modifier.width(76.dp)
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
@@ -3390,13 +3542,17 @@ private fun ResultStatBox(
                 fontFamily = FontFamily.Default,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
-                color = color
+                color = color,
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = label,
                 fontFamily = FontFamily.Default,
                 fontSize = 10.sp,
-                color = AceTextMuted
+                color = AceTextMuted,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -3406,13 +3562,34 @@ private fun ResultStatBox(
 private fun ExamMetricItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    value: String
+    value: String,
+    modifier: Modifier = Modifier
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Icon(icon, contentDescription = null, tint = AceGreen, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.height(4.dp))
-        Text(text = title, fontFamily = FontFamily.Default, fontSize = 11.sp, color = AceTextMuted)
-        Text(text = value, fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = AceTextDark)
+        Text(
+            text = title,
+            fontFamily = FontFamily.Default,
+            fontSize = 11.sp,
+            color = AceTextMuted,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            fontFamily = FontFamily.Default,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.5.sp,
+            color = AceTextDark,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -3470,12 +3647,20 @@ private fun ComparativeBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            ) {
                 Text(
                     text = title,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = AceTextDark
+                    color = AceTextDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Surface(
@@ -3487,6 +3672,8 @@ private fun ComparativeBar(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = barColor,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
@@ -3496,7 +3683,9 @@ private fun ComparativeBar(
                 text = "%.1f / %.0f".format(score, max),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = barColor
+                color = barColor,
+                maxLines = 1,
+                softWrap = false
             )
         }
 

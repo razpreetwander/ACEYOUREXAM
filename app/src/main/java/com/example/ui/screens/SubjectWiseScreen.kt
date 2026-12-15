@@ -335,15 +335,6 @@ fun SubjectWiseHierarchyScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (currentFolder != null) {
-                            Text(
-                                text = currentFolder?.fullPath ?: "Subject Wise Study Matrix",
-                                fontSize = 11.sp,
-                                color = AceGold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 },
                 navigationIcon = {
@@ -692,15 +683,14 @@ private fun SubjectCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (folder.hindiTitle.isNotBlank()) {
-                        Text(
-                            text = folder.hindiTitle,
-                            fontSize = 11.sp,
-                            color = AceTextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = folder.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AceTextDark,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -723,7 +713,7 @@ private fun Step2LevelsView(
     ) {
         FolderExplorerHeaderCard(
             title = subjectTitle,
-            subtitle = subject?.fullPath ?: "Choose a folder below",
+            subtitle = "",
             iconType = "book",
             depthLabel = "SUBJECT FOLDER",
             accentColor = AceGreenPrimary,
@@ -736,7 +726,11 @@ private fun Step2LevelsView(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            itemsIndexed(childFolders, key = { _, folder -> folder.id }) { idx, levelFolder ->
+            itemsIndexed(
+                items = childFolders,
+                key = { _, folder -> folder.id },
+                contentType = { _, _ -> "subject_level_card" }
+            ) { idx, levelFolder ->
                 StaggeredEntrance(
                     index = idx,
                     style = EntranceStyle.SLIDE_START,
@@ -790,29 +784,15 @@ private fun LevelCard(
                     )
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = levelFolder.title,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AceTextDark
-                    )
-                    if (levelFolder.hindiTitle.isNotBlank()) {
-                        Text(
-                            text = levelFolder.hindiTitle,
-                            fontSize = 12.sp,
-                            color = AceTextMuted
-                        )
-                    } else {
-                        Text(
-                            text = levelFolder.fullPath,
-                            fontSize = 11.sp,
-                            color = AceTextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                Text(
+                    text = levelFolder.title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AceTextDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             Icon(
@@ -914,7 +894,7 @@ private fun SubjectTestsListView(
             val demoCount = testItems.count { !it.hasAnyLockPrice }
             FolderExplorerHeaderCard(
                 title = folder.title,
-                subtitle = folder.fullPath,
+                subtitle = "",
                 iconType = "book",
                 depthLabel = "TESTS FOLDER",
                 accentColor = AceGreenPrimary,

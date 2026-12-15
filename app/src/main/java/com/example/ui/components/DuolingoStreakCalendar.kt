@@ -431,7 +431,12 @@ fun DuolingoStreakModalDialog(
                             text = "Streak Calendar",
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E293B)
+                            color = Color(0xFF1E293B),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
 
                         if (highestStreak > streakCount) {
@@ -454,7 +459,9 @@ fun DuolingoStreakModalDialog(
                                         text = "Best: $highestStreak d",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFB45309)
+                                        color = Color(0xFFB45309),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -948,13 +955,19 @@ fun DuolingoStreakModalDialog(
                                                     if (nowRest) "Marked as Grace Rest Day" else "Rest day removed",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
-                                            }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .padding(end = 8.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                                         ) {
                                             Text(
                                                 text = if (isRestDay) "Remove Rest Day" else "Mark Rest Day (2/wk)",
                                                 fontSize = 12.sp,
                                                 color = Color(0xFF0284C7),
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
 
@@ -966,13 +979,16 @@ fun DuolingoStreakModalDialog(
                                                 Toast.makeText(context, "Note saved", Toast.LENGTH_SHORT).show()
                                             },
                                             shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                                         ) {
                                             Text(
                                                 text = if (noteSavedFeedback) "Saved" else "Save Note",
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 13.sp,
-                                                color = Color.White
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                     }

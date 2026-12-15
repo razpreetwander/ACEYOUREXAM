@@ -175,7 +175,12 @@ fun WidgetsHubScreen(
                     fontFamily = MinecraftFontFamily,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = AceTextDark
+                    color = AceTextDark,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (isWideAdded) {
                     Surface(
@@ -198,7 +203,9 @@ fun WidgetsHubScreen(
                                 text = "Added",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF166534)
+                                color = Color(0xFF166534),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -318,7 +325,12 @@ fun WidgetsHubScreen(
                     text = "2. Desert Streak Widget (Square)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = AceTextDark
+                    color = AceTextDark,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (isSquareAdded) {
                     Surface(
@@ -341,7 +353,9 @@ fun WidgetsHubScreen(
                                 text = "Added",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF166534)
+                                color = Color(0xFF166534),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

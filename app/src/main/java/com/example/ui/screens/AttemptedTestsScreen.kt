@@ -137,7 +137,12 @@ fun AttemptedTestsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .size(38.dp)
@@ -158,7 +163,9 @@ fun AttemptedTestsScreen(
                                         fontFamily = MinecraftFontFamily,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF475569)
+                                        color = Color(0xFF475569),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Surface(
@@ -170,6 +177,8 @@ fun AttemptedTestsScreen(
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF64748B),
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -197,7 +206,12 @@ fun AttemptedTestsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .size(38.dp)
@@ -219,12 +233,16 @@ fun AttemptedTestsScreen(
                                             fontFamily = MinecraftFontFamily,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFB45309)
+                                            color = Color(0xFFB45309),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = "Target Exam: $userGoal",
                                             fontSize = 11.sp,
-                                            color = Color(0xFF92400E)
+                                            color = Color(0xFF92400E),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -238,6 +256,8 @@ fun AttemptedTestsScreen(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFB45309),
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
@@ -274,7 +294,7 @@ fun AttemptedTestsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AttemptSummaryStatCard(
-                        title = "Tests Attempted",
+                        title = "Attempted",
                         value = "$totalAttempts",
                         color = AceGreenDark,
                         modifier = Modifier.weight(1f)
@@ -305,12 +325,19 @@ fun AttemptedTestsScreen(
                         text = "Detailed Test History",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AceTextDark
+                        color = AceTextDark,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${testAttempts.size} records",
                         fontSize = 12.sp,
-                        color = Color(0xFF64748B)
+                        color = Color(0xFF64748B),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -386,15 +413,16 @@ private fun AttemptSummaryStatCard(
         border = BorderStroke(1.dp, Color(0xFFE2E8F0))
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = title,
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color(0xFF64748B),
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(3.dp))
@@ -403,7 +431,9 @@ private fun AttemptSummaryStatCard(
                 fontFamily = MinecraftFontFamily,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
-                color = color
+                color = color,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -441,7 +471,7 @@ fun AttemptTestHistoryItem(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = attempt.testTitle,
                         fontSize = 14.sp,
@@ -452,9 +482,11 @@ fun AttemptTestHistoryItem(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${attempt.dateFormatted} • $timeSpentFormatted • Lang: ${attempt.language}",
+                        text = "${attempt.dateFormatted} • $timeSpentFormatted • ${attempt.language}",
                         fontSize = 11.sp,
-                        color = Color(0xFF64748B)
+                        color = Color(0xFF64748B),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -467,6 +499,8 @@ fun AttemptTestHistoryItem(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = AceGreenDark,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -479,18 +513,25 @@ fun AttemptTestHistoryItem(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                ) {
                     Text(
                         text = "Score: ",
                         fontSize = 12.sp,
-                        color = Color(0xFF64748B)
+                        color = Color(0xFF64748B),
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = "${attempt.scoreFormatted}/${attempt.maxMarksFormatted}",
                         fontFamily = MinecraftFontFamily,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AceGreenDark
+                        color = AceGreenDark,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
@@ -502,6 +543,8 @@ fun AttemptTestHistoryItem(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFB45309),
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -511,7 +554,7 @@ fun AttemptTestHistoryItem(
                     onClick = onReattempt,
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AceGreen),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier.height(32.dp)
                 ) {
                     Icon(
@@ -521,7 +564,14 @@ fun AttemptTestHistoryItem(
                         modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "Re-attempt", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        text = "Re-attempt",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }

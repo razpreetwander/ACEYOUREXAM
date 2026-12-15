@@ -132,7 +132,12 @@ fun TestLeaderboardCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Default.EmojiEvents,
                         contentDescription = "Leaderboard",
@@ -145,7 +150,9 @@ fun TestLeaderboardCard(
                         fontFamily = FontFamily.Default,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
-                        color = AceTextDark
+                        color = AceTextDark,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -160,6 +167,8 @@ fun TestLeaderboardCard(
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         color = AceGreenDark,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -202,7 +211,9 @@ fun TestLeaderboardCard(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
                                 ) {
                                     RankMedallionBadge(rank = rank)
                                     Spacer(modifier = Modifier.width(10.dp))
@@ -220,7 +231,9 @@ fun TestLeaderboardCard(
                                             text = "Accuracy ${entry.accuracy}%",
                                             fontFamily = FontFamily.Default,
                                             fontSize = 11.5.sp,
-                                            color = AceTextMuted
+                                            color = AceTextMuted,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }
@@ -230,7 +243,9 @@ fun TestLeaderboardCard(
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 13.5.sp,
-                                    color = if (entry.isCurrentUser) AceGreenDark else AceTextDark
+                                    color = if (entry.isCurrentUser) AceGreenDark else AceTextDark,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }

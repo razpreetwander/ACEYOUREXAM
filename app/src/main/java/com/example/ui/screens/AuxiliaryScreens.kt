@@ -458,7 +458,10 @@ fun NoticeBoardScreen(
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .padding(end = 8.dp)
                                         ) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
@@ -480,7 +483,9 @@ fun NoticeBoardScreen(
                                                         text = normalizedCategory.uppercase(),
                                                         fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = categoryFg
+                                                        color = categoryFg,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
@@ -505,7 +510,9 @@ fun NoticeBoardScreen(
                                                             text = "URGENT",
                                                             fontSize = 9.5.sp,
                                                             fontWeight = FontWeight.Black,
-                                                            color = Color.White
+                                                            color = Color.White,
+                                                            maxLines = 1,
+                                                            softWrap = false
                                                         )
                                                     }
                                                 }
@@ -532,7 +539,9 @@ fun NoticeBoardScreen(
                                                     text = notice.date,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFF64748B)
+                                                    color = Color(0xFF64748B),
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
                                         }
@@ -1419,11 +1428,11 @@ fun SupportScreen(
                             color = Color(0xFFEDE9FE)
                         ) {
                             Column(
-                                modifier = Modifier.padding(6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("1. Picture", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
-                                Text(adBanners.getOrNull(0)?.title?.take(12) ?: "Admin #1", fontSize = 9.sp, color = Color(0xFF7E22CE), maxLines = 1)
+                                Text("1. Picture", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text(adBanners.getOrNull(0)?.title?.take(12) ?: "Admin #1", fontSize = 9.sp, color = Color(0xFF7E22CE), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
 
@@ -1433,11 +1442,11 @@ fun SupportScreen(
                             color = Color(0xFFFEF3C7)
                         ) {
                             Column(
-                                modifier = Modifier.padding(6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("2. AdMob Ad", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
-                                Text("Banner Ad", fontSize = 9.sp, color = Color(0xFFB45309), maxLines = 1)
+                                Text("2. AdMob", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text("Banner Ad", fontSize = 9.sp, color = Color(0xFFB45309), maxLines = 1, softWrap = false)
                             }
                         }
 
@@ -1447,11 +1456,11 @@ fun SupportScreen(
                             color = Color(0xFFEDE9FE)
                         ) {
                             Column(
-                                modifier = Modifier.padding(6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("3. Picture", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
-                                Text(adBanners.getOrNull(1)?.title?.take(12) ?: "Admin #2", fontSize = 9.sp, color = Color(0xFF7E22CE), maxLines = 1)
+                                Text("3. Picture", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text(adBanners.getOrNull(1)?.title?.take(12) ?: "Admin #2", fontSize = 9.sp, color = Color(0xFF7E22CE), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
 
@@ -1461,11 +1470,11 @@ fun SupportScreen(
                             color = Color(0xFFFEF3C7)
                         ) {
                             Column(
-                                modifier = Modifier.padding(6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("4. AdMob Ad", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
-                                Text("Banner Ad", fontSize = 9.sp, color = Color(0xFFB45309), maxLines = 1)
+                                Text("4. AdMob", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text("Banner Ad", fontSize = 9.sp, color = Color(0xFFB45309), maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -1605,7 +1614,9 @@ private fun SupportActionCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -1645,6 +1656,8 @@ private fun SupportActionCard(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = AceTextDark,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
@@ -1928,7 +1941,12 @@ private fun SocialChannelRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            ) {
                 // Custom drawn vector logo
                 Box(
                     modifier = Modifier
@@ -1942,17 +1960,21 @@ private fun SocialChannelRow(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = platformName,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AceTextDark
+                        color = AceTextDark,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = followersCount,
                         fontSize = 11.sp,
-                        color = Color(0xFF64748B)
+                        color = Color(0xFF64748B),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1966,6 +1988,8 @@ private fun SocialChannelRow(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = AceGreenDark,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }

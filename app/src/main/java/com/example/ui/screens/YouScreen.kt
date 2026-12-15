@@ -666,17 +666,25 @@ fun YouScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    ) {
                                         Text(
                                             text = "$batchTitle Batch",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFF065F46)
+                                            color = Color(0xFF065F46),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = if (daysLeft > 0) "Valid till $expDateStr" else "Full Access",
                                             fontSize = 10.5.sp,
-                                            color = Color(0xFF047857)
+                                            color = Color(0xFF047857),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Surface(
@@ -692,6 +700,8 @@ fun YouScreen(
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
@@ -2446,7 +2456,12 @@ fun FullSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
                                 IconButton(onClick = { showQuickChipsSubScreen = false }) {
                                     Icon(
                                         imageVector = Icons.Default.ArrowBack,
@@ -2460,12 +2475,19 @@ fun FullSettingsScreen(
                                     fontFamily = MinecraftFontFamily,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1B3B36)
+                                    color = Color(0xFF1B3B36),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            TextButton(onClick = { repository.resetCustomQuickChips() }) {
+                            TextButton(
+                                onClick = { repository.resetCustomQuickChips() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
                                 Text(
                                     text = "Reset Default",
+                                    maxLines = 1,
+                                    softWrap = false,
                                     fontSize = 12.sp,
                                     color = Color(0xFF0F4739),
                                     fontWeight = FontWeight.Bold

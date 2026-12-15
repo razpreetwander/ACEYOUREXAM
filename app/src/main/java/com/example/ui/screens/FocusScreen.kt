@@ -963,7 +963,12 @@ fun FocusScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     val isTestSubj = subj.equals("Test", ignoreCase = true)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    ) {
                                         if (isTestSubj) {
                                             Icon(
                                                 imageVector = Icons.Default.Quiz,
@@ -977,14 +982,18 @@ fun FocusScreen(
                                             text = if (isTestSubj) "Test" else subj,
                                             fontSize = 13.sp,
                                             color = if (isTestSubj) Color(0xFF0F4739) else Color(0xFF334155),
-                                            fontWeight = if (isTestSubj) FontWeight.Bold else FontWeight.Medium
+                                            fontWeight = if (isTestSubj) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Text(
                                         text = ": ${repository.formatDurationExactSeconds(secs)}",
                                         fontSize = 13.sp,
                                         color = if (isTestSubj) Color(0xFF0F4739) else Color(0xFF334155),
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                                 HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 0.8.dp)
@@ -1025,7 +1034,12 @@ fun FocusScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
@@ -1041,17 +1055,21 @@ fun FocusScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Ambient & Focus Music",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp,
-                                        color = AceTextDark
+                                        color = AceTextDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "Cloud & Custom Streams",
                                         fontSize = 11.sp,
-                                        color = Color(0xFF64748B)
+                                        color = Color(0xFF64748B),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }

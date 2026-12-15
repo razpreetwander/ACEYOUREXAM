@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -237,7 +238,11 @@ private fun ChapterActionCard(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF334155),
-                    modifier = Modifier.width(68.dp)
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .widthIn(min = 68.dp)
+                        .padding(end = 8.dp)
                 )
                 Text(
                     text = chapter.title,
@@ -265,14 +270,18 @@ private fun ChapterActionCard(
                                 listOf(Color(0xFFFF6D00), Color(0xFFFF8F00))
                             )
                         )
-                        .clickable(onClick = onTestsClick),
+                        .clickable(onClick = onTestsClick)
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (testCount > 0) "Get Tests ($testCount)" else "Get Tests",
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -286,14 +295,17 @@ private fun ChapterActionCard(
                                 listOf(Color(0xFF22C55E), Color(0xFF16A34A))
                             )
                         )
-                        .clickable(onClick = onNotesClick),
+                        .clickable(onClick = onNotesClick)
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Notes",
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

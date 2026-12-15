@@ -603,7 +603,12 @@ fun OnboardingFlow(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.PhoneAndroid,
                                         contentDescription = null,
@@ -615,7 +620,9 @@ fun OnboardingFlow(
                                         text = "2. Phone Verification (OTP)",
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0F172A)
+                                        color = Color(0xFF0F172A),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
@@ -632,6 +639,8 @@ fun OnboardingFlow(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isPhoneVerified) Color(0xFF15803D) else Color(0xFFB45309),
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -777,7 +786,12 @@ fun OnboardingFlow(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.VerifiedUser,
                                             contentDescription = null,
@@ -789,7 +803,9 @@ fun OnboardingFlow(
                                             text = "Verified: $countryCodeInput $phoneNumberInput",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF15803D)
+                                            color = Color(0xFF15803D),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     TextButton(
@@ -799,13 +815,16 @@ fun OnboardingFlow(
                                             otpCodeInput = ""
                                             phoneAuthStatusMessage = null
                                             phoneAuthErrorMessage = null
-                                        }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                                     ) {
                                         Text(
                                             text = "Change Number",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0F4739)
+                                            color = Color(0xFF0F4739),
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }

@@ -463,7 +463,12 @@ fun LessonScreen(
                                 text = "Subject Wise Study Matrix",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = AceTextDark
+                                color = AceTextDark,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (subjectList.isNotEmpty()) {
                                 Tactile3DButton(
@@ -475,7 +480,7 @@ fun LessonScreen(
                                     shadowColor = Color(0xFF10392D),
                                     horizontalPadding = 10.dp,
                                     shapeRadius = 10.dp,
-                                    modifier = Modifier.width(120.dp)
+                                    modifier = Modifier.widthIn(min = 106.dp)
                                 )
                             }
                         }
@@ -566,6 +571,7 @@ fun LessonScreen(
                                                                 color = AceTextDark,
                                                                 maxLines = 1,
                                                                 softWrap = false,
+                                                                overflow = TextOverflow.Ellipsis,
                                                                 textAlign = TextAlign.Center
                                                             )
                                                         }
@@ -605,7 +611,12 @@ fun LessonScreen(
                                 text = "School Education (Classes 6–12)",
                                 fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = AceTextDark
+                                color = AceTextDark,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -616,6 +627,8 @@ fun LessonScreen(
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = AceGreenDark,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -1519,6 +1532,8 @@ fun SkillTrackCard(
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         color = item.accentColor,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
@@ -1568,6 +1583,8 @@ fun UniversityDegreeCard(
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         color = program.accentColor,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
@@ -1799,6 +1816,7 @@ private fun DailyStudyTargetCard(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .padding(end = 8.dp)
                         .clickable { onFeatureClick("set_target") }
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1806,7 +1824,9 @@ private fun DailyStudyTargetCard(
                             text = "Daily Study Target",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.9f)
+                            color = Color.White.copy(alpha = 0.9f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
@@ -1823,13 +1843,16 @@ private fun DailyStudyTargetCard(
                     val currentCycleTargetMins = (completedCycles + 1) * safeTargetMins
                     Text(
                         text = "${studiedMinsPart}m %02ds / $currentCycleTargetMins Min".format(studiedSecsPart),
-                        fontSize = 20.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(
                         onClick = { onFeatureClick("set_target") },
                         shape = RoundedCornerShape(14.dp),
@@ -1839,8 +1862,10 @@ private fun DailyStudyTargetCard(
                         Text(
                             text = "Set Target",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = Color.White
+                            fontSize = 11.5.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -1848,13 +1873,15 @@ private fun DailyStudyTargetCard(
                         onClick = { onFeatureClick("focus") },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = "Study Now",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = Color(0xFFEA580C)
+                            fontSize = 12.sp,
+                            color = Color(0xFFEA580C),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

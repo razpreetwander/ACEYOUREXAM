@@ -754,7 +754,11 @@ fun WorldScreen(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
                         Text(
                             text = "${currentUserName.ifBlank { "Student" }} (You)",
                             fontFamily = MinecraftFontFamily,
@@ -771,7 +775,9 @@ fun WorldScreen(
                                 "Attempt a test to get ranked"
                             },
                             fontSize = 11.sp,
-                            color = Color(0xFF64748B)
+                            color = Color(0xFF64748B),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -785,6 +791,8 @@ fun WorldScreen(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = currentUserBgColor,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -872,7 +880,11 @@ private fun LeaderboardRowItem(
         Spacer(modifier = Modifier.width(14.dp))
 
         // Aspirant Name & Points
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp)
+        ) {
             Text(
                 text = user.name,
                 fontFamily = MinecraftFontFamily,
@@ -885,7 +897,9 @@ private fun LeaderboardRowItem(
             Text(
                 text = user.pointsFormatted,
                 fontSize = 12.sp,
-                color = Color(0xFF64748B)
+                color = Color(0xFF64748B),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -896,14 +910,18 @@ private fun LeaderboardRowItem(
                 fontFamily = MinecraftFontFamily,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.Black
+                color = Color.Black,
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = user.studyTime,
                 fontFamily = MinecraftFontFamily,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF135A36)
+                color = Color(0xFF135A36),
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
