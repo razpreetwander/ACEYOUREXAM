@@ -481,7 +481,7 @@ fun ExamTestsListScreen(
                 "mock_tests" -> "Mock Test"
                 "practice_tests" -> "Short Practice Set"
                 "pyq" -> "PYQ"
-                "study_notes" -> "Study Notes"
+                "study_notes" -> "Notes"
                 else -> item.name
             }
             val normalizedItem = if (stdDisplayName != item.name) item.copy(name = stdDisplayName) else item

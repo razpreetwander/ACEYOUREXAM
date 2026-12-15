@@ -334,6 +334,7 @@ fun LessonScreen(
             when (activeCategory) {
                 // ------------------ CATEGORY 1: GOVERNMENT & COMPETITIVE EXAMS ------------------
                 MainExamSection.COMPETITIVE -> {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -581,6 +582,7 @@ fun LessonScreen(
                         }
                     }
                 }
+                    }
             }
 
             // ------------------ CATEGORY 2: SCHOOL EDUCATION (CLASSES 6-12) ------------------
