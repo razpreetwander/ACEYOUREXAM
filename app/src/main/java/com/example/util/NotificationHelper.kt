@@ -72,19 +72,28 @@ object NotificationHelper {
     }
 
     /**
-     * Clean, reliable notification that renders properly across all OEMs without phantom vibrations
+     * Custom Dino card notification (`custom_notification_small` + `custom_notification_large`)
+     * with character mascot avatar, speaker pill, Hinglish message, CTA pill, and target route.
      */
-    fun sendNotification(
+    fun sendCustomDinoNotification(
         context: Context,
+        voice: com.example.notifications.DinoVoice,
+        badgeText: String,
         title: String,
         message: String,
+        footerHint: String = "⚡ Open AceYourExam • Keep Your Prep Going",
+        ctaLabel: String = "OPEN ➔",
         channelId: String = CHANNEL_REMINDERS,
         notificationId: Int = 101,
-        streakBadgeText: String? = null
+        destinationRoute: String? = null
     ) {
         try {
+            initChannels(context)
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (!destinationRoute.isNullOrBlank()) {
+                    putExtra("navigate_to", destinationRoute)
+                }
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,
@@ -93,23 +102,63 @@ object NotificationHelper {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            val fullTitle = if (!streakBadgeText.isNullOrBlank()) "$title ($streakBadgeText)" else title
+            val smallView = RemoteViews(context.packageName, R.layout.custom_notification_small).apply {
+                setImageViewResource(R.id.notif_dino_icon, voice.avatarResId)
+                setTextViewText(R.id.notif_badge_streak, badgeText)
+                setTextViewText(R.id.notif_title, title)
+                setTextViewText(R.id.notif_message, message)
+            }
+
+            val largeView = RemoteViews(context.packageName, R.layout.custom_notification_large).apply {
+                setImageViewResource(R.id.notif_dino_icon_large, voice.avatarResId)
+                setTextViewText(R.id.notif_tagline, voice.subtitleTag)
+                setTextViewText(R.id.notif_large_badge, badgeText)
+                setTextViewText(R.id.notif_title_large, title)
+                setTextViewText(R.id.notif_message_large, message)
+                setTextViewText(R.id.notif_action_text, footerHint)
+                setTextViewText(R.id.notif_cta_pill_text, ctaLabel)
+            }
+
             val builder = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(fullTitle)
+                .setSmallIcon(R.drawable.ic_stat_ace_dino)
+                .setContentTitle(title)
                 .setContentText(message)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setCustomContentView(smallView)
+                .setCustomBigContentView(largeView)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setSilent(true)
                 .setVibrate(longArrayOf(0L))
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
 
-            val notificationManager = NotificationManagerCompat.from(context)
-            notificationManager.notify(notificationId, builder.build())
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         } catch (_: SecurityException) {
             // Permission not yet granted
         } catch (_: Exception) {}
+    }
+
+    /**
+     * Standard helper kept backwards-compatible; renders using the branded custom Dino card.
+     */
+    fun sendNotification(
+        context: Context,
+        title: String,
+        message: String,
+        channelId: String = CHANNEL_REMINDERS,
+        notificationId: Int = 101,
+        streakBadgeText: String? = null,
+        destinationRoute: String? = null
+    ) {
+        sendCustomDinoNotification(
+            context = context,
+            voice = com.example.notifications.DinoVoice.RAZZ,
+            badgeText = streakBadgeText?.takeIf { it.isNotBlank() } ?: "Ace Dino",
+            title = title,
+            message = message,
+            channelId = channelId,
+            notificationId = notificationId,
+            destinationRoute = destinationRoute
+        )
     }
 
     /**
@@ -133,7 +182,7 @@ object NotificationHelper {
             )
 
             val builder = NotificationCompat.Builder(context, CHANNEL_FOCUS_TIMER)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setSmallIcon(R.drawable.ic_stat_ace_dino)
                 .setContentTitle("Focus Session: $subject")
                 .setContentText("$timeRemainingFormatted remaining")
                 .setPriority(NotificationCompat.PRIORITY_LOW)

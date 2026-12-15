@@ -79,6 +79,7 @@ enum class ScreenRoute {
 fun MainAppScreen(
     repository: AppRepository,
     initialDestination: String? = null,
+    initialDestinationSeq: Int = 0,
     initialTestId: String? = null
 ) {
     val context = LocalContext.current
@@ -98,6 +99,7 @@ fun MainAppScreen(
     val onboardingCompleted by repository.onboardingCompleted.collectAsState()
     val isGuest by repository.isGuestMode.collectAsState()
     var handledDeepLinkTestId by rememberSaveable { mutableStateOf<String?>(null) }
+    var handledDestinationSeq by rememberSaveable { mutableIntStateOf(0) }
 
     // Keep SplashScreen 100% isolated so heavy Main Screen state & composables are never composed underneath SplashScreen
     if (currentRoute == ScreenRoute.SPLASH) {
@@ -281,10 +283,11 @@ fun MainAppScreen(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         if (results[Manifest.permission.POST_NOTIFICATIONS] == true) {
+            com.example.notifications.SmartNotificationScheduler.scheduleAll(context)
             NotificationHelper.sendNotification(
                 context,
                 "Notifications Enabled",
-                "You'll receive daily study reminders and goal alerts."
+                "You'll receive daily smart Dino study reminders and goal alerts."
             )
         }
     }
@@ -303,6 +306,99 @@ fun MainAppScreen(
             if (permsNeeded.isNotEmpty()) {
                 startupPermissionsLauncher.launch(permsNeeded.toTypedArray())
             }
+        }
+    }
+
+    val routeFeatureDestination: (String) -> Unit = { feature ->
+        if (feature.startsWith("http://") || feature.startsWith("https://")) {
+            try {
+                val intent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(feature)
+                )
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, "Opening link: $feature", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        when (feature) {
+            "notice_board" -> navigateTo(ScreenRoute.NOTICE_BOARD)
+            "focus" -> {
+                routeBackStack.clear()
+                currentRoute = ScreenRoute.MAIN
+                currentTab = AppTab.FOCUS
+            }
+            "widgets" -> navigateTo(ScreenRoute.WIDGETS_HUB)
+            "attempted_tests" -> navigateTo(ScreenRoute.ATTEMPTED_TESTS)
+            "saved_questions" -> navigateTo(ScreenRoute.SAVED_QUESTIONS)
+            "mock_tests", "tests" -> {
+                activeExamName = "Mock Tests"
+                activeExamIcon = "book"
+                isSubjectModeActive = false
+                navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+            }
+            "courses" -> {
+                activeExamName = "Paid Courses"
+                activeExamIcon = "certificate"
+                isSubjectModeActive = false
+                navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+            }
+            "videos", "video_sessions" -> navigateTo(ScreenRoute.VIDEO_SESSIONS)
+            "all_subjects" -> navigateTo(ScreenRoute.ALL_SUBJECTS)
+            "set_target" -> {
+                setTargetInitialTab = 1
+                navigateTo(ScreenRoute.SET_TARGET)
+            }
+            "buy_diamonds" -> {
+                setTargetInitialTab = 0
+                navigateTo(ScreenRoute.SET_TARGET)
+            }
+            "hero_start_test" -> {
+                val starterId = com.example.ui.components.HeroBannerRouter.pickStarterTestId(context, repository)
+                if (starterId != null) {
+                    launchTestWithRewardAd(starterId)
+                } else {
+                    activeExamName = "Mock Tests"
+                    activeExamIcon = "book"
+                    isSubjectModeActive = false
+                    navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                }
+            }
+            "hero_resume_test" -> {
+                val pausedId = com.example.ui.components.HeroBannerRouter.resolvePausedTestId(context, repository)
+                when {
+                    pausedId != null -> launchTestWithRewardAd(pausedId)
+                    repository.testAttempts.value.isNotEmpty() -> navigateTo(ScreenRoute.ATTEMPTED_TESTS)
+                    else -> {
+                        activeExamName = "Mock Tests"
+                        activeExamIcon = "book"
+                        isSubjectModeActive = false
+                        navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                    }
+                }
+            }
+            "hero_unlock_champ", "hero_unlock_ladki", "hero_see_poses", "hero_choose_character" -> {
+                pendingYouDinoAction = feature.removePrefix("hero_")
+                pendingYouDinoActionSeq += 1
+                routeBackStack.clear()
+                currentRoute = ScreenRoute.MAIN
+                currentTab = AppTab.YOU
+            }
+        }
+    }
+
+    LaunchedEffect(initialDestination, initialDestinationSeq, isHomeCatalogReady, currentRoute) {
+        val dest = initialDestination?.trim()
+        if (!dest.isNullOrBlank() &&
+            initialDestinationSeq > handledDestinationSeq &&
+            isHomeCatalogReady &&
+            currentRoute != ScreenRoute.SPLASH &&
+            currentRoute != ScreenRoute.SIGN_IN &&
+            currentRoute != ScreenRoute.ENTER_PASSKEY_LOGIN &&
+            currentRoute != ScreenRoute.ONBOARDING
+        ) {
+            handledDestinationSeq = initialDestinationSeq
+            routeFeatureDestination(dest)
         }
     }
 
@@ -463,81 +559,7 @@ fun MainAppScreen(
                                             isSubjectModeActive = true
                                             navigateTo(ScreenRoute.EXAM_TESTS_LIST)
                                         },
-                                        onFeatureClick = { feature ->
-                                            if (feature.startsWith("http://") || feature.startsWith("https://")) {
-                                                try {
-                                                    val intent = android.content.Intent(
-                                                        android.content.Intent.ACTION_VIEW,
-                                                        android.net.Uri.parse(feature)
-                                                    )
-                                                    context.startActivity(intent)
-                                                } catch (e: Exception) {
-                                                    android.widget.Toast.makeText(context, "Opening link: $feature", android.widget.Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                            when (feature) {
-                                                "notice_board" -> navigateTo(ScreenRoute.NOTICE_BOARD)
-                                                "focus" -> currentTab = AppTab.FOCUS
-                                                "widgets" -> navigateTo(ScreenRoute.WIDGETS_HUB)
-                                                "attempted_tests" -> navigateTo(ScreenRoute.ATTEMPTED_TESTS)
-                                                "saved_questions" -> navigateTo(ScreenRoute.SAVED_QUESTIONS)
-                                                "mock_tests", "tests" -> {
-                                                    activeExamName = "Mock Tests"
-                                                    activeExamIcon = "book"
-                                                    isSubjectModeActive = false
-                                                    navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                                }
-                                                "courses" -> {
-                                                    activeExamName = "Paid Courses"
-                                                    activeExamIcon = "certificate"
-                                                    isSubjectModeActive = false
-                                                    navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                                }
-                                                "videos", "video_sessions" -> {
-                                                    navigateTo(ScreenRoute.VIDEO_SESSIONS)
-                                                }
-                                                "all_subjects" -> navigateTo(ScreenRoute.ALL_SUBJECTS)
-                                                "set_target" -> {
-                                                    setTargetInitialTab = 1
-                                                    navigateTo(ScreenRoute.SET_TARGET)
-                                                }
-                                                "buy_diamonds" -> {
-                                                    setTargetInitialTab = 0
-                                                    navigateTo(ScreenRoute.SET_TARGET)
-                                                }
-                                                "hero_start_test" -> {
-                                                    val starterId = com.example.ui.components.HeroBannerRouter.pickStarterTestId(context, repository)
-                                                    if (starterId != null) {
-                                                        launchTestWithRewardAd(starterId)
-                                                    } else {
-                                                        activeExamName = "Mock Tests"
-                                                        activeExamIcon = "book"
-                                                        isSubjectModeActive = false
-                                                        navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                                    }
-                                                }
-                                                "hero_resume_test" -> {
-                                                    val pausedId = com.example.ui.components.HeroBannerRouter.resolvePausedTestId(context, repository)
-                                                    when {
-                                                        pausedId != null -> launchTestWithRewardAd(pausedId)
-                                                        repository.testAttempts.value.isNotEmpty() -> navigateTo(ScreenRoute.ATTEMPTED_TESTS)
-                                                        else -> {
-                                                            activeExamName = "Mock Tests"
-                                                            activeExamIcon = "book"
-                                                            isSubjectModeActive = false
-                                                            navigateTo(ScreenRoute.EXAM_TESTS_LIST)
-                                                        }
-                                                    }
-                                                }
-                                                "hero_unlock_champ", "hero_unlock_ladki", "hero_see_poses", "hero_choose_character" -> {
-                                                    pendingYouDinoAction = feature.removePrefix("hero_")
-                                                    pendingYouDinoActionSeq += 1
-                                                    routeBackStack.clear()
-                                                    currentRoute = ScreenRoute.MAIN
-                                                    currentTab = AppTab.YOU
-                                                }
-                                            }
-                                        }
+                                        onFeatureClick = routeFeatureDestination
                                     )
                                 }
 

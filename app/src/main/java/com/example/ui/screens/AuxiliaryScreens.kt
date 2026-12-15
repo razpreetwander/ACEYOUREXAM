@@ -3065,6 +3065,7 @@ fun NotificationSettingsDialog(
                         studyAlerts = it
                         prefs.edit().putBoolean("notif_study_alerts", it).apply()
                         repository.toggleReminder(it)
+                        com.example.notifications.SmartNotificationScheduler.scheduleAll(context)
                     }
                 )
 
@@ -3095,6 +3096,7 @@ fun NotificationSettingsDialog(
                     onCheckedChange = {
                         streakProtectionAlerts = it
                         prefs.edit().putBoolean("notif_streak_alerts", it).apply()
+                        com.example.notifications.SmartNotificationScheduler.scheduleAll(context)
                     }
                 )
 
@@ -3103,10 +3105,15 @@ fun NotificationSettingsDialog(
                 com.example.ui.components.Tactile3DButton(
                     text = "Done & Save Preferences",
                     onClick = {
-                        com.example.util.NotificationHelper.sendNotification(
-                            context,
-                            "Notification Preferences Saved",
-                            "Your chat, study, mock test, and streak alert settings are active."
+                        com.example.notifications.SmartNotificationScheduler.scheduleAll(context)
+                        com.example.util.NotificationHelper.sendCustomDinoNotification(
+                            context = context,
+                            voice = com.example.notifications.DinoVoice.RAZZ,
+                            badgeText = "Alerts Active",
+                            title = "Dino Notifications Active!",
+                            message = "Daily smart reminders & streak alerts are set at the right times.",
+                            footerHint = "⚡ Random daily tips from Razz, Champ, Hammu & Ladki",
+                            ctaLabel = "OPEN ➔"
                         )
                         onDismiss()
                     },

@@ -110,9 +110,10 @@
             android:paddingStart="6dp" />
 
         <TextView
+            android:id="@+id/notif_cta_pill_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="TAP TO OPEN ➔"
+            android:text="START ➔"
             android:textColor="#16A34A"
             android:textSize="11sp"
             android:textStyle="bold"

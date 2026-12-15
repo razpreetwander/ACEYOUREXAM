@@ -2469,6 +2469,7 @@ class AppRepository(private val context: Context) {
 
     fun setIsTakingTest(active: Boolean) {
         _isTakingTest.value = active
+        prefs.edit().putBoolean("notif_is_taking_test", active).apply()
         try {
             val uid = getEffectiveUserId()
             if (uid.isNotBlank()) {
@@ -8261,6 +8262,11 @@ class AppRepository(private val context: Context) {
     fun onAppForegrounded() {
         lastForegroundElapsedRealtimeMs = android.os.SystemClock.elapsedRealtime()
         _isAppInForeground.value = true
+        prefs.edit()
+            .putLong("last_active_epoch_ms", System.currentTimeMillis())
+            .putInt("notif_snapshot_streak", _userStreak.value)
+            .putInt("notif_snapshot_diamonds", _userDiamonds.value)
+            .apply()
         triggerSilentMetadataCheckOnResume()
     }
 
@@ -8270,6 +8276,9 @@ class AppRepository(private val context: Context) {
         prefs.edit()
             .putInt("today_study_seconds", _todayStudySeconds.value)
             .putInt("today_study_minutes", _todayStudyMinutes.value)
+            .putLong("last_active_epoch_ms", System.currentTimeMillis())
+            .putInt("notif_snapshot_streak", _userStreak.value)
+            .putInt("notif_snapshot_diamonds", _userDiamonds.value)
             .apply()
     }
 
@@ -11348,9 +11357,10 @@ class AppRepository(private val context: Context) {
             NotificationHelper.sendNotification(
                 context,
                 "⏰ Study Reminder Configured!",
-                "Your study mentor will remind you daily at %02d:%02d to Ace Your Exam!".format(hour, minute)
+                "Daily smart reminders active (with %02d:%02d reminder) to Ace Your Exam!".format(hour, minute)
             )
         }
+        com.example.notifications.SmartNotificationScheduler.scheduleAll(context)
     }
 
     fun toggleReminder(active: Boolean) {
@@ -11360,9 +11370,10 @@ class AppRepository(private val context: Context) {
             NotificationHelper.sendNotification(
                 context,
                 "Study Reminders Active",
-                "Your daily study reminders are now set. We will alert you at scheduled study hours."
+                "Your daily study reminders are now set at scheduled study hours."
             )
         }
+        com.example.notifications.SmartNotificationScheduler.scheduleAll(context)
     }
 
     fun toggleMotivation() {

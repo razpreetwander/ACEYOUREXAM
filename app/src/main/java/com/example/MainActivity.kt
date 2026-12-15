@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import com.example.data.AppRepository
@@ -17,6 +18,8 @@ import com.example.util.DeepLinkHelper
 class MainActivity : ComponentActivity() {
   private var appRepository: AppRepository? = null
   private val deepLinkTestIdState = mutableStateOf<String?>(null)
+  private val navigateToState = mutableStateOf<String?>(null)
+  private val navigateSeqState = mutableIntStateOf(0)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -44,6 +47,9 @@ class MainActivity : ComponentActivity() {
     } catch (_: Throwable) {}
     com.example.util.PlayBillingManager.initialize(applicationContext, repository)
     com.example.data.RemoteConfigManager.initAndFetch()
+    com.example.util.NotificationHelper.initChannels(applicationContext)
+    com.example.notifications.SmartNotificationScheduler.scheduleAll(applicationContext)
+    com.example.notifications.BatteryEventObserver.register(applicationContext)
 
     // Configure global Coil ImageLoader for smooth GIF animations and video frame poster decoding
     try {
@@ -62,14 +68,18 @@ class MainActivity : ComponentActivity() {
       coil.Coil.setImageLoader(imageLoader)
     } catch (_: Throwable) {}
 
-    val navigateTo = intent?.getStringExtra("navigate_to")
+    intent?.getStringExtra("navigate_to")?.takeIf { it.isNotBlank() }?.let { dest ->
+      navigateToState.value = dest
+      navigateSeqState.intValue += 1
+    }
     deepLinkTestIdState.value = DeepLinkHelper.extractTestIdFromIntent(intent)
     setContent {
       AceYourExamTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
           MainAppScreen(
             repository = repository,
-            initialDestination = navigateTo,
+            initialDestination = navigateToState.value,
+            initialDestinationSeq = navigateSeqState.intValue,
             initialTestId = deepLinkTestIdState.value
           )
         }
@@ -91,6 +101,10 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    intent.getStringExtra("navigate_to")?.takeIf { it.isNotBlank() }?.let { dest ->
+      navigateToState.value = dest
+      navigateSeqState.intValue += 1
+    }
     DeepLinkHelper.extractTestIdFromIntent(intent)?.let { id ->
       deepLinkTestIdState.value = id
     }
