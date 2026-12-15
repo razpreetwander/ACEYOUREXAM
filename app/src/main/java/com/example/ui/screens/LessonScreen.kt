@@ -1149,7 +1149,7 @@ fun CustomAdminBannerItem(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(150.dp)
+            .aspectRatio(2.5f)
             .shadow(4.dp, RoundedCornerShape(20.dp)),
         shape = RoundedCornerShape(20.dp),
         color = Color.White
@@ -1164,15 +1164,16 @@ fun CustomAdminBannerItem(
                 }
         ) {
             val hasImage = !banner.imageUrl.isNullOrBlank()
+            val shouldShowOverlay = banner.showTextOverlay && (banner.title.isNotBlank() || !hasImage)
             if (hasImage) {
                 AsyncImage(
                     model = banner.imageUrl,
                     contentDescription = banner.title.ifBlank { "Announcement Banner" },
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.FillBounds
+                    contentScale = ContentScale.Crop
                 )
-                // If title is provided, show soft gradient overlay
-                if (banner.title.isNotBlank()) {
+                // If overlay title is enabled for custom photo banners, show soft gradient scrim
+                if (banner.showTextOverlay && banner.title.isNotBlank()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1201,7 +1202,7 @@ fun CustomAdminBannerItem(
                 )
             }
 
-            if (banner.title.isNotBlank() || !hasImage) {
+            if (shouldShowOverlay) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

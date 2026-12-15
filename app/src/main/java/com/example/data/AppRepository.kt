@@ -1197,14 +1197,16 @@ class AppRepository(private val context: Context) {
     val adBanners: StateFlow<List<AdBanner>> = _adBanners.asStateFlow()
 
     private fun loadInitialAdBanners(): List<AdBanner> {
+        val heroCatalogVersion = 2
+        val savedVersion = prefs.getInt("hero_banners_catalog_version", 0)
         val savedJson = prefs.getString("custom_ad_banners_json", null)
+        val parsedSaved = mutableListOf<AdBanner>()
         if (!savedJson.isNullOrBlank()) {
             try {
-                val list = mutableListOf<AdBanner>()
                 val arr = org.json.JSONArray(savedJson)
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
-                    list.add(
+                    parsedSaved.add(
                         AdBanner(
                             id = obj.optString("id", "banner_$i"),
                             title = obj.optString("title", "Announcement"),
@@ -1213,44 +1215,28 @@ class AppRepository(private val context: Context) {
                             actionUrl = obj.optString("actionUrl", "mock_tests"),
                             badgeText = obj.optString("badgeText", "FEATURED"),
                             bgGradientStart = obj.optLong("bgGradientStart", 0xFF0F4739),
-                            bgGradientEnd = obj.optLong("bgGradientEnd", 0xFF10392D)
+                            bgGradientEnd = obj.optLong("bgGradientEnd", 0xFF10392D),
+                            showTextOverlay = obj.optBoolean("showTextOverlay", true)
                         )
                     )
                 }
-                if (list.isNotEmpty()) return list
-            } catch (e: Exception) {
-                // Fallback to defaults
+            } catch (_: Exception) {
+                // Fallback to bundled curated banners below
             }
         }
-        return listOf(
-            AdBanner(
-                id = "b1",
-                title = "All India Mega Scholarship Test 2026",
-                subtitle = "Attempt Free Live Test • Win 100% Course Fee Waivers & Cash Awards",
-                badgeText = "LIVE NOW",
-                actionUrl = "mock_tests",
-                bgGradientStart = 0xFF0F4739,
-                bgGradientEnd = 0xFF10392D
-            ),
-            AdBanner(
-                id = "b2",
-                title = "UPSC CSE 2026 Prelims Fast-Track Series",
-                subtitle = "Complete NCERTs + Current Affairs Mocks with Detailed Explanations",
-                badgeText = "NEW BATCH",
-                actionUrl = "courses",
-                bgGradientStart = 0xFF15803D,
-                bgGradientEnd = 0xFF166534
-            ),
-            AdBanner(
-                id = "b3",
-                title = "SSC CGL & Railway Speed Test Drills",
-                subtitle = "Boost Calculation Speed & Accuracy with Daily 15-Minute Sprints",
-                badgeText = "POPULAR",
-                actionUrl = "tests",
-                bgGradientStart = 0xFFB45309,
-                bgGradientEnd = 0xFF78350F
-            )
-        )
+        if (savedVersion >= heroCatalogVersion && parsedSaved.isNotEmpty()) {
+            return parsedSaved
+        }
+        val curatedDefaults = LocalStaticContentProvider.defaultBanners()
+        val legacyIds = setOf(
+            "b1", "b2", "b3",
+            "banner_offline_v1", "banner_notes_pdf", "banner_daily_leaderboard"
+        ) + curatedDefaults.map { it.id }
+        val customAdminBanners = parsedSaved.filter { it.id !in legacyIds }
+        val upgraded = curatedDefaults + customAdminBanners
+        prefs.edit().putInt("hero_banners_catalog_version", heroCatalogVersion).apply()
+        persistAdBanners(upgraded)
+        return upgraded
     }
 
     private fun persistAdBanners(banners: List<AdBanner>) {
@@ -1266,6 +1252,7 @@ class AppRepository(private val context: Context) {
                 obj.put("badgeText", b.badgeText)
                 obj.put("bgGradientStart", b.bgGradientStart)
                 obj.put("bgGradientEnd", b.bgGradientEnd)
+                obj.put("showTextOverlay", b.showTextOverlay)
                 arr.put(obj)
             }
             prefs.edit().putString("custom_ad_banners_json", arr.toString()).apply()

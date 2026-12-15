@@ -259,6 +259,8 @@ fun MainAppScreen(
     val reminderHour by repository.reminderHour.collectAsState()
     val reminderMinute by repository.reminderMinute.collectAsState()
     var setTargetInitialTab by remember { mutableStateOf(0) }
+    var pendingYouDinoAction by remember { mutableStateOf<String?>(null) }
+    var pendingYouDinoActionSeq by remember { mutableIntStateOf(0) }
 
     val launchTestWithRewardAd: (String) -> Unit = { testTitle ->
         if (accessControlState.isRestricted || !accessControlState.canAttemptExams) {
@@ -503,6 +505,37 @@ fun MainAppScreen(
                                                     setTargetInitialTab = 0
                                                     navigateTo(ScreenRoute.SET_TARGET)
                                                 }
+                                                "hero_start_test" -> {
+                                                    val starterId = com.example.ui.components.HeroBannerRouter.pickStarterTestId(context, repository)
+                                                    if (starterId != null) {
+                                                        launchTestWithRewardAd(starterId)
+                                                    } else {
+                                                        activeExamName = "Mock Tests"
+                                                        activeExamIcon = "book"
+                                                        isSubjectModeActive = false
+                                                        navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                                    }
+                                                }
+                                                "hero_resume_test" -> {
+                                                    val pausedId = com.example.ui.components.HeroBannerRouter.resolvePausedTestId(context, repository)
+                                                    when {
+                                                        pausedId != null -> launchTestWithRewardAd(pausedId)
+                                                        repository.testAttempts.value.isNotEmpty() -> navigateTo(ScreenRoute.ATTEMPTED_TESTS)
+                                                        else -> {
+                                                            activeExamName = "Mock Tests"
+                                                            activeExamIcon = "book"
+                                                            isSubjectModeActive = false
+                                                            navigateTo(ScreenRoute.EXAM_TESTS_LIST)
+                                                        }
+                                                    }
+                                                }
+                                                "hero_unlock_champ", "hero_see_poses", "hero_choose_character" -> {
+                                                    pendingYouDinoAction = feature.removePrefix("hero_")
+                                                    pendingYouDinoActionSeq += 1
+                                                    routeBackStack.clear()
+                                                    currentRoute = ScreenRoute.MAIN
+                                                    currentTab = AppTab.YOU
+                                                }
                                             }
                                         }
                                     )
@@ -550,6 +583,11 @@ fun MainAppScreen(
                                 AppTab.YOU -> {
                                     YouScreenFeature(
                                         repository = repository,
+                                        initialDinoAction = pendingYouDinoAction,
+                                        initialDinoActionSeq = pendingYouDinoActionSeq,
+                                        onConsumeInitialDinoAction = {
+                                            pendingYouDinoAction = null
+                                        },
                                         onNavigate = { dest ->
                                             when (dest) {
                                                 "view_profile" -> {

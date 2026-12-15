@@ -202,7 +202,8 @@ data class AdBanner(
     val actionUrl: String = "",
     val badgeText: String = "ANNOUNCEMENT",
     val bgGradientStart: Long = 0xFF0F4739,
-    val bgGradientEnd: Long = 0xFF0F172A
+    val bgGradientEnd: Long = 0xFF0F172A,
+    val showTextOverlay: Boolean = true
 ) {
     val targetUrl: String get() = actionUrl
 }

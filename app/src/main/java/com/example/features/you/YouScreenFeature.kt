@@ -15,11 +15,17 @@ import com.example.ui.screens.YouScreen
 fun YouScreenFeature(
     repository: AppRepository,
     modifier: Modifier = Modifier,
+    initialDinoAction: String? = null,
+    initialDinoActionSeq: Int = 0,
+    onConsumeInitialDinoAction: () -> Unit = {},
     onNavigate: (String) -> Unit = {},
     onOpenTest: (String) -> Unit = {}
 ) {
     YouScreen(
         repository = repository,
+        initialDinoAction = initialDinoAction,
+        initialDinoActionSeq = initialDinoActionSeq,
+        onConsumeInitialDinoAction = onConsumeInitialDinoAction,
         onNavigate = onNavigate,
         onOpenTest = onOpenTest
     )

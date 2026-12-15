@@ -131,7 +131,10 @@ val profileBgOptions = listOf(
 fun YouScreen(
     repository: AppRepository,
     onNavigate: (String) -> Unit,
-    onOpenTest: (String) -> Unit = {}
+    onOpenTest: (String) -> Unit = {},
+    initialDinoAction: String? = null,
+    initialDinoActionSeq: Int = 0,
+    onConsumeInitialDinoAction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val userName by repository.userName.collectAsState()
@@ -206,9 +209,31 @@ fun YouScreen(
     var showFullSettingsScreen by rememberSaveable { mutableStateOf(false) }
     var showCharacterPickerDialog by remember { mutableStateOf(false) }
     var showPosePickerDialog by remember { mutableStateOf(false) }
+    var posePreviewCharId by remember(userCharId) {
+        mutableIntStateOf(if (userCharId in 1..4) userCharId else 1)
+    }
     var showBackgroundPickerDialog by remember { mutableStateOf(false) }
     var showEditHandleDialog by remember { mutableStateOf(false) }
     var showSelectExamDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialDinoAction, initialDinoActionSeq) {
+        when (initialDinoAction) {
+            "unlock_champ" -> {
+                posePreviewCharId = 4
+                showPosePickerDialog = true
+                onConsumeInitialDinoAction()
+            }
+            "see_poses" -> {
+                posePreviewCharId = 3
+                showPosePickerDialog = true
+                onConsumeInitialDinoAction()
+            }
+            "choose_character" -> {
+                showCharacterPickerDialog = true
+                onConsumeInitialDinoAction()
+            }
+        }
+    }
 
     val isCurrentCharUnlocked = userCharId > 0 && userCharId in unlockedCharIds
     val activeChar = dinoCharactersList.firstOrNull { it.id == userCharId } ?: dinoCharactersList[0]
@@ -484,6 +509,7 @@ fun YouScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clickable {
+                            posePreviewCharId = if (userCharId in 1..4) userCharId else 1
                             showPosePickerDialog = true
                         }
                 ) {
@@ -800,6 +826,7 @@ fun YouScreen(
             onDismiss = { showFullEditProfile = false },
             onOpenCharacterPicker = { showCharacterPickerDialog = true },
             onOpenPosePicker = {
+                posePreviewCharId = if (userCharId in 1..4) userCharId else 1
                 showPosePickerDialog = true
             },
             onOpenBackgroundPicker = { showBackgroundPickerDialog = true },
@@ -1028,10 +1055,7 @@ fun YouScreen(
 
     // ================= POSE PICKER DIALOG (4 POSES FOR SELECTED CHARACTER) =================
     if (showPosePickerDialog) {
-        var previewCharId by remember(userCharId) {
-            mutableIntStateOf(if (userCharId in 1..4) userCharId else 1)
-        }
-        val previewChar = dinoCharactersList.firstOrNull { it.id == previewCharId } ?: dinoCharactersList[0]
+        val previewChar = dinoCharactersList.firstOrNull { it.id == posePreviewCharId } ?: dinoCharactersList[0]
         val isPreviewCharUnlocked = previewChar.id in unlockedCharIds
         val canAffordPreviewChar = userDiamonds >= previewChar.diamondPrice
 
@@ -1126,7 +1150,7 @@ fun YouScreen(
                                 color = if (isTabSelected) Color(0xFF1B3B36) else Color(0xFFF1F5F9),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { previewCharId = charItem.id }
+                                    .clickable { posePreviewCharId = charItem.id }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
