@@ -1342,17 +1342,34 @@ fun FocusScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
+                                            val subjectLogoUri = remember(subj) {
+                                                com.example.ui.components.BrandLogoResolver.resolveLogoAssetUri(title = subj)
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .size(40.dp)
                                                     .clip(RoundedCornerShape(10.dp))
-                                                    .background(if (isSelected) AceGreen else Color(0xFFE2E8F0)),
+                                                    .background(
+                                                        when {
+                                                            subjectLogoUri != null -> Color.White
+                                                            isSelected -> AceGreen
+                                                            else -> Color(0xFFE2E8F0)
+                                                        }
+                                                    ),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                AnimatedSubjectIcon(
-                                                    iconType = subj.lowercase(),
-                                                    modifier = Modifier.size(24.dp)
-                                                )
+                                                if (subjectLogoUri != null) {
+                                                    com.example.ui.components.BrandLogoImage(
+                                                        assetUri = subjectLogoUri,
+                                                        contentDescription = subj,
+                                                        modifier = Modifier.size(38.dp)
+                                                    )
+                                                } else {
+                                                    AnimatedSubjectIcon(
+                                                        iconType = subj.lowercase(),
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                }
                                             }
                                             Spacer(modifier = Modifier.width(14.dp))
                                             Text(

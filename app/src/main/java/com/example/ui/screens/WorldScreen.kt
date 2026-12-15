@@ -73,6 +73,7 @@ fun WorldScreen(
 
     val allUsers by repository.leaderboardUsers.collectAsState()
     val currentPeriod by repository.leaderboardPeriod.collectAsState()
+    val currentUserAvatarUrl by repository.userAvatarUrl.collectAsState()
 
     // State for selected user profile dialog
     var selectedUserProfile by remember { mutableStateOf<LeaderboardUser?>(null) }
@@ -257,7 +258,7 @@ fun WorldScreen(
                                                 userCharId = top2.userCharId,
                                                 userPoseIndex = top2.userPoseIndex,
                                                 avatarBgColor = top2.avatarBgColor,
-                                                photoUrl = "",
+                                                photoUrl = top2.photoUrl,
                                                 bgThemeIndex = top2.bgThemeIndex,
                                                 avatarCropMode = top2.avatarCropMode,
                                                 modifier = Modifier
@@ -305,28 +306,23 @@ fun WorldScreen(
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
                                                 Text(
-                                                    text = "Accuracy :- ${top2.accuracy}%",
+                                                    text = "Acc :- ${top2.accuracy}%",
                                                     fontFamily = MinecraftFontFamily,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 10.sp,
-                                                    color = Color.Black
+                                                    color = Color.Black,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        text = "| ",
-                                                        fontFamily = MinecraftFontFamily,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp,
-                                                        color = Color.Black
-                                                    )
-                                                    Text(
-                                                        text = top2.studyTime,
-                                                        fontFamily = MinecraftFontFamily,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp,
-                                                        color = Color(0xFF135A36)
-                                                    )
-                                                }
+                                                Text(
+                                                    text = top2.studyTime,
+                                                    fontFamily = MinecraftFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                    color = Color(0xFF135A36),
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
                                             }
                                         }
 
@@ -405,7 +401,7 @@ fun WorldScreen(
                                                 userCharId = top1.userCharId,
                                                 userPoseIndex = top1.userPoseIndex,
                                                 avatarBgColor = top1.avatarBgColor,
-                                                photoUrl = "",
+                                                photoUrl = top1.photoUrl,
                                                 bgThemeIndex = top1.bgThemeIndex,
                                                 avatarCropMode = top1.avatarCropMode,
                                                 modifier = Modifier
@@ -448,23 +444,27 @@ fun WorldScreen(
                                             color = Color(0xFFFFF0C2),
                                             border = BorderStroke(0.5.dp, Color(0xFFFDE68A))
                                         ) {
-                                            Row(
+                                            Column(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                                horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
                                                 Text(
-                                                    text = "Accuracy :- ${top1.accuracy}% | ",
+                                                    text = "Acc :- ${top1.accuracy}%",
                                                     fontFamily = MinecraftFontFamily,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 10.sp,
-                                                    color = Color.Black
+                                                    color = Color.Black,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                                 Text(
                                                     text = top1.studyTime,
                                                     fontFamily = MinecraftFontFamily,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 10.sp,
-                                                    color = Color(0xFF135A36)
+                                                    color = Color(0xFF135A36),
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
                                         }
@@ -540,7 +540,7 @@ fun WorldScreen(
                                                 userCharId = top3.userCharId,
                                                 userPoseIndex = top3.userPoseIndex,
                                                 avatarBgColor = top3.avatarBgColor,
-                                                photoUrl = "",
+                                                photoUrl = top3.photoUrl,
                                                 bgThemeIndex = top3.bgThemeIndex,
                                                 avatarCropMode = top3.avatarCropMode,
                                                 modifier = Modifier
@@ -588,28 +588,23 @@ fun WorldScreen(
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
                                                 Text(
-                                                    text = "Accuracy :-",
+                                                    text = "Acc :- ${top3.accuracy}%",
                                                     fontFamily = MinecraftFontFamily,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 10.sp,
-                                                    color = Color.Black
+                                                    color = Color.Black,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        text = "${top3.accuracy}% | ",
-                                                        fontFamily = MinecraftFontFamily,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp,
-                                                        color = Color.Black
-                                                    )
-                                                    Text(
-                                                        text = top3.studyTime,
-                                                        fontFamily = MinecraftFontFamily,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp,
-                                                        color = Color(0xFF135A36)
-                                                    )
-                                                }
+                                                Text(
+                                                    text = top3.studyTime,
+                                                    fontFamily = MinecraftFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                    color = Color(0xFF135A36),
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
                                             }
                                         }
 
@@ -751,7 +746,7 @@ fun WorldScreen(
                         userCharId = currentUserCharId,
                         userPoseIndex = currentUserPoseIdx,
                         avatarBgColor = currentUserBgColorLong,
-                        photoUrl = "",
+                        photoUrl = currentUserAvatarUrl.orEmpty(),
                         bgThemeIndex = currentUserBgThemeIdx,
                         avatarCropMode = currentUserCropMode,
                         modifier = Modifier.size(44.dp)
@@ -868,7 +863,7 @@ private fun LeaderboardRowItem(
             userCharId = user.userCharId,
             userPoseIndex = user.userPoseIndex,
             avatarBgColor = user.avatarBgColor,
-            photoUrl = "",
+            photoUrl = user.photoUrl,
             bgThemeIndex = user.bgThemeIndex,
             avatarCropMode = user.avatarCropMode,
             modifier = Modifier.size(48.dp)
@@ -1010,7 +1005,7 @@ private fun UserProfileInspectionDialog(
                     userCharId = user.userCharId,
                     userPoseIndex = user.userPoseIndex,
                     avatarBgColor = user.avatarBgColor,
-                    photoUrl = "",
+                    photoUrl = user.photoUrl,
                     bgThemeIndex = user.bgThemeIndex,
                     avatarCropMode = user.avatarCropMode,
                     modifier = Modifier.size(80.dp)

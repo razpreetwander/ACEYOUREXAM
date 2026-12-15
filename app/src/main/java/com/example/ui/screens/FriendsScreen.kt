@@ -80,6 +80,12 @@ fun UserAvatarBox(
 
     val displayCharRes = poseRes ?: R.drawable.dino_char1_main
 
+    val cleanPhotoUrl = photoUrl.trim()
+    val hasRealPhoto = cleanPhotoUrl.startsWith("http://", ignoreCase = true) ||
+        cleanPhotoUrl.startsWith("https://", ignoreCase = true) ||
+        cleanPhotoUrl.startsWith("content://", ignoreCase = true) ||
+        cleanPhotoUrl.startsWith("file://", ignoreCase = true)
+
     Surface(
         shape = CircleShape,
         color = Color(if (avatarBgColor != 0L) avatarBgColor else 0xFF2563EB),
@@ -141,6 +147,17 @@ fun UserAvatarBox(
                             .padding(2.dp)
                     )
                 }
+            }
+
+            if (hasRealPhoto) {
+                AsyncImage(
+                    model = cleanPhotoUrl,
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
             }
         }
     }

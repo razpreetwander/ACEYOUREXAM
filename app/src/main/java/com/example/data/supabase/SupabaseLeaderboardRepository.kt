@@ -58,6 +58,7 @@ object SupabaseLeaderboardRepository {
         totalScoreToday: Double,
         accuracyPercent: Int,
         streakDays: Int,
+        photoUrl: String = "",
         forceImmediate: Boolean = false
     ) {
         if (!SupabaseClient.isConfigured || uid.isBlank()) return
@@ -75,6 +76,7 @@ object SupabaseLeaderboardRepository {
             put("avatar_bg_color", avatarBgColor)
             put("user_char_id", userCharId)
             put("user_pose_index", userPoseIndex)
+            if (photoUrl.isNotBlank()) put("photo_url", photoUrl)
             put("study_minutes", studyMinutesToday.coerceAtLeast(0))
             put("tests_completed", testsCompletedToday.coerceAtLeast(0))
             put("total_score", totalScoreToday.coerceAtLeast(0.0))
@@ -159,7 +161,8 @@ object SupabaseLeaderboardRepository {
                     userDigit = o.optInt("user_digit", i + 1),
                     avatarBgColor = o.optLong("avatar_bg_color", 0xFF0284C7L),
                     userCharId = o.optInt("user_char_id", 0),
-                    userPoseIndex = o.optInt("user_pose_index", 1)
+                    userPoseIndex = o.optInt("user_pose_index", 1),
+                    photoUrl = o.optString("photo_url", o.optString("photoUrl", ""))
                 )
             )
         }

@@ -227,8 +227,14 @@ object BrandLogoResolver {
         "chemistry" to "subjects/chemistry.svg",
         "biology" to "subjects/biology.svg",
         "maths" to "subjects/mathematics.svg",
+        "math" to "subjects/mathematics.svg",
         "mathematics" to "subjects/mathematics.svg",
+        "aptitude" to "subjects/mathematics.svg",
         "reasoning" to "subjects/reasoning.svg",
+        "science" to "subjects/chemistry.svg",
+        "general science" to "subjects/chemistry.svg",
+        "general knowledge" to "subjects/static_gk.svg",
+        "gk" to "subjects/static_gk.svg",
         "english" to "subjects/english_grammar.svg",
         "english grammar" to "subjects/english_grammar.svg",
         "english core" to "subjects/english_grammar.svg",
@@ -237,7 +243,8 @@ object BrandLogoResolver {
         "hindi" to "subjects/hindi_grammar.svg",
         "hindi grammar" to "subjects/hindi_grammar.svg",
         "computer" to "subjects/computer.svg",
-        "computer awareness" to "subjects/computer.svg"
+        "computer awareness" to "subjects/computer.svg",
+        "python" to "subjects/computer.svg"
     )
 
     fun resolveLogoAssetUri(title: String, nodeId: String? = null): String? {

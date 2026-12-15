@@ -8346,6 +8346,7 @@ class AppRepository(private val context: Context) {
                                                 totalScoreToday = validAttempts.sumOf { it.score.coerceAtLeast(0.0) },
                                                 accuracyPercent = avgAcc,
                                                 streakDays = _userStreak.value,
+                                                photoUrl = _userAvatarUrl.value.orEmpty(),
                                                 forceImmediate = false
                                             )
                                         }
@@ -8495,7 +8496,7 @@ class AppRepository(private val context: Context) {
                                 userCharId = _userCharId.value,
                                 userPoseIndex = _userPoseIndex.value,
                                 bio = _userBio.value,
-                                photoUrl = "",
+                                photoUrl = _userAvatarUrl.value.orEmpty(),
                                 bgThemeIndex = _userBgThemeIndex.value,
                                 avatarCropMode = _userAvatarCropMode.value
                             )
@@ -8539,6 +8540,11 @@ class AppRepository(private val context: Context) {
                     val docJoined = doc.getString("joinedDate") ?: "Jan 2026"
                     val docBgTheme = doc.getLong("bgThemeIndex")?.toInt() ?: doc.getLong("userBgThemeIndex")?.toInt() ?: 1
                     val docCropMode = doc.getString("avatarCropMode") ?: "full"
+                    val docPhotoUrl = (doc.getString("photoUrl")?.takeIf { it.isNotBlank() }
+                        ?: doc.getString("avatarUrl")?.takeIf { it.isNotBlank() }
+                        ?: "").let { url ->
+                        if (url.isBlank() && uid == currentUid) _userAvatarUrl.value.orEmpty() else url
+                    }
 
                     val remoteAttemptPairs = userAttemptsByUid[uid].orEmpty()
                     val docTotalTests = if (uid == currentUid && myLocalAttempts.isNotEmpty()) {
@@ -8609,7 +8615,7 @@ class AppRepository(private val context: Context) {
                         userCharId = docCharId,
                         userPoseIndex = docPoseIndex,
                         bio = docBio,
-                        photoUrl = "",
+                        photoUrl = docPhotoUrl,
                         bgThemeIndex = docBgTheme,
                         avatarCropMode = docCropMode
                     )
@@ -8642,7 +8648,7 @@ class AppRepository(private val context: Context) {
                                 userCharId = _userCharId.value,
                                 userPoseIndex = _userPoseIndex.value,
                                 bio = _userBio.value,
-                                photoUrl = "",
+                                photoUrl = _userAvatarUrl.value.orEmpty(),
                                 bgThemeIndex = _userBgThemeIndex.value,
                                 avatarCropMode = _userAvatarCropMode.value
                             )
@@ -10790,6 +10796,7 @@ class AppRepository(private val context: Context) {
                         totalScoreToday = validToday.sumOf { it.score.coerceAtLeast(0.0) },
                         accuracyPercent = avgAcc,
                         streakDays = _userStreak.value,
+                        photoUrl = _userAvatarUrl.value.orEmpty(),
                         forceImmediate = true
                     )
                 }

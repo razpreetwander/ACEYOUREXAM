@@ -668,6 +668,10 @@ fun SetTargetScreen(
                     }
                 }
             } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                 // ================= TAB 2: ⏱️ STUDY TIMER (EARN FREE DIAMONDS) =================
                 // 3D Elevated Orange Selected-Time Card (Tap to enter custom time, Swipe Up/Down on unit for Hours/Minutes)
                 Box(
@@ -1065,6 +1069,7 @@ fun SetTargetScreen(
                         baseColor = orangeDeep,
                         shadowColor = orangeShadow
                     )
+                }
                 }
             }
             }

@@ -73,6 +73,9 @@ fun UserProfileScreen(
     val currentUserName by repository.userName.collectAsState()
     val currentUserHandle by repository.userHandle.collectAsState()
     val currentTargetExam by repository.userGoal.collectAsState()
+    val currentUserAvatarUrl by repository.userAvatarUrl.collectAsState()
+    val todayStudySeconds by repository.todayStudySeconds.collectAsState()
+    val subjectSecondsMap by repository.subjectSecondsMap.collectAsState()
 
     val streakProtectorCount by repository.streakProtectorCount.collectAsState()
     val userDiamonds by repository.userDiamonds.collectAsState()
@@ -84,11 +87,36 @@ fun UserProfileScreen(
     val userBio by repository.userBio.collectAsState()
     val joinedDate by repository.joinedDate.collectAsState()
 
-    val user = remember(userId, allUsers, leaderboardUsers, currentUserName, currentUserHandle, currentTargetExam, userCharId, userPoseIndex, userProfileBgColor, userBgThemeIndex, userBio, joinedDate) {
+    val effectiveUid = remember(repository) { repository.getEffectiveUserId() }
+    val matchedLeaderboardUser = remember(userId, leaderboardUsers, currentUserName, effectiveUid) {
+        leaderboardUsers.find {
+            it.uid == userId ||
+                "leaderboard_${it.rank}" == userId ||
+                it.name.equals(userId, ignoreCase = true) ||
+                ((userId.isBlank() || userId == effectiveUid || userId.equals(currentUserName, ignoreCase = true)) && it.isUser)
+        }
+    }
+
+    val isOwnProfile = remember(userId, effectiveUid, currentUserName, currentUserHandle, matchedLeaderboardUser) {
+        userId.isBlank() ||
+            userId == effectiveUid ||
+            userId.equals(currentUserName, ignoreCase = true) ||
+            userId.equals(currentUserHandle, ignoreCase = true) ||
+            (matchedLeaderboardUser?.isUser == true)
+    }
+
+    val liveTodayFormatted = remember(todayStudySeconds) {
+        repository.formatDurationExactSeconds(todayStudySeconds)
+    }
+
+    val user = remember(userId, allUsers, matchedLeaderboardUser, currentUserName, currentUserHandle, currentTargetExam, currentUserAvatarUrl, liveTodayFormatted, isOwnProfile, userCharId, userPoseIndex, userProfileBgColor, userBgThemeIndex, userBio, joinedDate) {
         allUsers.find { it.id == userId || it.name.equals(userId, ignoreCase = true) || it.username.equals(userId, ignoreCase = true) }
-            ?: leaderboardUsers.find {
-                it.uid == userId || "leaderboard_${it.rank}" == userId || it.name.equals(userId, ignoreCase = true)
-            }?.let { lb ->
+            ?.let { matched ->
+                if (isOwnProfile && matched.photoUrl.isBlank() && !currentUserAvatarUrl.isNullOrBlank()) {
+                    matched.copy(photoUrl = currentUserAvatarUrl.orEmpty())
+                } else matched
+            }
+            ?: matchedLeaderboardUser?.let { lb ->
                 DirectChatUser(
                     id = lb.uid.ifBlank { "leaderboard_${lb.rank}" },
                     name = lb.name,
@@ -96,7 +124,7 @@ fun UserProfileScreen(
                     targetExam = lb.targetExam.ifBlank { "UPSC" },
                     bio = "Rank #${lb.rank} • Accuracy ${lb.accuracy}%",
                     lastMessage = "Tap to start chatting",
-                    lastMessageTime = lb.studyTime.ifBlank { "2h 2min" },
+                    lastMessageTime = if (isOwnProfile) liveTodayFormatted else lb.studyTime.ifBlank { "0m" },
                     requestStatus = ChatRequestStatus.ACCEPTED,
                     joinYear = lb.joinedDate.takeLast(4).ifBlank { "2023" },
                     streak = lb.streakDays,
@@ -104,18 +132,19 @@ fun UserProfileScreen(
                     userCharId = lb.userCharId,
                     userPoseIndex = lb.userPoseIndex,
                     avatarBgColor = lb.avatarBgColor,
-                    photoUrl = lb.photoUrl,
-                    bgThemeIndex = lb.bgThemeIndex
+                    photoUrl = lb.photoUrl.ifBlank { if (isOwnProfile) currentUserAvatarUrl.orEmpty() else "" },
+                    bgThemeIndex = lb.bgThemeIndex,
+                    avatarCropMode = lb.avatarCropMode
                 )
             }
             ?: DirectChatUser(
-                id = userId.ifBlank { currentUserName },
-                name = if (userId.isBlank() || userId == currentUserName) currentUserName else userId,
-                username = currentUserHandle.ifBlank { "@SAMANDEEPS330654" },
+                id = userId.ifBlank { effectiveUid.ifBlank { currentUserName } },
+                name = if (isOwnProfile) currentUserName else userId,
+                username = if (isOwnProfile) currentUserHandle.ifBlank { "@ASPIRANT" } else "@${userId.replace(" ", "").uppercase()}",
                 targetExam = currentTargetExam.ifBlank { "UPSC" },
-                bio = userBio,
+                bio = if (isOwnProfile) userBio else "",
                 lastMessage = "",
-                lastMessageTime = "2h 2min",
+                lastMessageTime = if (isOwnProfile) liveTodayFormatted else "0m",
                 requestStatus = ChatRequestStatus.ACCEPTED,
                 joinYear = joinedDate.takeLast(4).ifBlank { "2023" },
                 streak = userStreak,
@@ -123,6 +152,7 @@ fun UserProfileScreen(
                 userCharId = userCharId,
                 userPoseIndex = userPoseIndex,
                 avatarBgColor = userProfileBgColor,
+                photoUrl = if (isOwnProfile) currentUserAvatarUrl.orEmpty() else "",
                 bgThemeIndex = userBgThemeIndex
             )
     }
@@ -414,6 +444,22 @@ fun UserProfileScreen(
                                     .clip(CircleShape)
                             )
                         }
+
+                        val cleanProfilePhoto = user.photoUrl.trim()
+                        val hasRealProfilePhoto = cleanProfilePhoto.startsWith("http://", ignoreCase = true) ||
+                            cleanProfilePhoto.startsWith("https://", ignoreCase = true) ||
+                            cleanProfilePhoto.startsWith("content://", ignoreCase = true) ||
+                            cleanProfilePhoto.startsWith("file://", ignoreCase = true)
+                        if (hasRealProfilePhoto) {
+                            AsyncImage(
+                                model = cleanProfilePhoto,
+                                contentDescription = user.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(18.dp))
@@ -634,45 +680,21 @@ fun UserProfileScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // ================= 3. DINOSAURS HERO BANNER WITH CHAT BUBBLE BUTTON OVERLAY =================
+                // ================= 3. HERO BANNER (ACEYOUREXAM BRAND BANNER) =================
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .aspectRatio(2070f / 1270f)
+                        .aspectRatio(1500f / 960f)
                         .clip(RoundedCornerShape(24.dp))
                         .border(BorderStroke(1.dp, Color(0xFF1E293B)), RoundedCornerShape(24.dp))
                 ) {
-                    Image(
-                        painter = painterResource(id = targetBgTheme.profileResId),
-                        contentDescription = "Theme Background Banner",
+                    AsyncImage(
+                        model = "file:///android_asset/vault_media/banners/profile_saath_banner.webp",
+                        contentDescription = "AceYourExam Banner",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
-
-                    // Center-bottom Rounded Pill Button with Speech Bubble Icon
-                    Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = Color(0xFFF1F5F9),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 16.dp)
-                            .width(80.dp)
-                            .height(50.dp)
-                            .clickable {
-                                onStartChat(user.id)
-                            }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.ChatBubble,
-                                contentDescription = "Open Chat",
-                                tint = Color(0xFF1E293B),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
@@ -786,7 +808,40 @@ fun UserProfileScreen(
 
                 Spacer(modifier = Modifier.height(34.dp))
 
-                // ================= 5. "Today's activity" SECTION (Screenshot 2) =================
+                // ================= 5. "Today's activity" SECTION (REAL LIVE DATA) =================
+                val displayActivityTime = if (isOwnProfile) {
+                    liveTodayFormatted
+                } else {
+                    matchedLeaderboardUser?.studyTime?.takeIf { it.isNotBlank() }
+                        ?: user.lastMessageTime.takeIf { it.isNotBlank() && it != "2h 2min" }
+                        ?: "0m"
+                }
+
+                val activityRows: List<Pair<String, String>> = remember(isOwnProfile, subjectSecondsMap, matchedLeaderboardUser, user) {
+                    if (isOwnProfile) {
+                        val realSubjects = subjectSecondsMap.entries
+                            .filter { it.value > 0 }
+                            .sortedByDescending { it.value }
+                            .map { (subject, secs) -> subject to repository.formatDurationExactSeconds(secs) }
+                        if (realSubjects.isNotEmpty()) {
+                            realSubjects
+                        } else {
+                            listOf("Study Timer" to "0s recorded today")
+                        }
+                    } else if (matchedLeaderboardUser != null) {
+                        listOf(
+                            "Leaderboard Rank" to "#${matchedLeaderboardUser.rank}",
+                            "Accuracy" to "${matchedLeaderboardUser.accuracy}%",
+                            "Tests Attempted" to "${matchedLeaderboardUser.totalTests}"
+                        )
+                    } else {
+                        listOf(
+                            "Target Exam" to user.targetExam.ifBlank { "Competitive" },
+                            "Active Streak" to "${user.streak} days"
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -809,7 +864,7 @@ fun UserProfileScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "2h 2min",
+                        text = displayActivityTime,
                         fontFamily = MinecraftFontFamily,
                         fontSize = 38.sp,
                         fontWeight = FontWeight.Bold,
@@ -819,18 +874,13 @@ fun UserProfileScreen(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Subject Breakdown Table
-                val subjectsActivity = listOf(
-                    "Math" to "50min",
-                    "History" to "13min",
-                    "English" to "3min"
-                )
+                // Real Subject / User Metrics Table
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp)
                 ) {
-                    subjectsActivity.forEach { (subject, duration) ->
+                    activityRows.forEach { (subject, duration) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
