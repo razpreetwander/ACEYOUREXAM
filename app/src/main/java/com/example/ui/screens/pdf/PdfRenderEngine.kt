@@ -58,6 +58,28 @@ class PdfRenderEngine(
             return@withContext targetFile
         }
 
+        // Copy bundled offline PDF asset directly into cache
+        val assetPath = when {
+            pdfUrl.startsWith("file:///android_asset/") ->
+                pdfUrl.removePrefix("file:///android_asset/").trimStart('/')
+            pdfUrl.startsWith("asset://") ->
+                pdfUrl.removePrefix("asset://").trimStart('/')
+            else -> null
+        }
+        if (assetPath != null) {
+            val tempFile = File(cacheDir, "$hash.tmp")
+            context.assets.open(assetPath).use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (tempFile.exists() && tempFile.length() > 0) {
+                if (targetFile.exists()) targetFile.delete()
+                tempFile.renameTo(targetFile)
+            }
+            return@withContext targetFile
+        }
+
         // Download from URL
         val url = URL(pdfUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
